@@ -63,7 +63,7 @@ own feature directories; the mapping is recorded below once created.
 - **Completion:** live read-only scan of a real host completes; fixture tests show
   live-parent MCP, gateway-like daemon, decoy argv text and multiplexer are never
   `orphan-candidate`; redaction tests pass; CI green.
-- **Status:** planned.
+- **Status:** in review (PR #12).
 
 ### F02 — Process cleanup plans with revalidated execution and audit
 
@@ -411,7 +411,7 @@ dependency references an earlier slice; F01 has no prerequisites.
 
 | Roadmap ID | Native directory | Issue | PR |
 | --- | --- | --- | --- |
-| F01 | — | — | — |
+| F01 | `specs/001-process-inventory` | #1 | #12 |
 
 ## Recommended Starting Invocation
 
