@@ -79,18 +79,6 @@ func ParseCPUTime(s string) (time.Duration, error) {
 	return time.Duration(total * float64(time.Second)), nil
 }
 
-// cpuPercent computes CPU utilisation (percent of one core) between samples.
-func cpuPercent(a, b sample, window time.Duration) float64 {
-	if window <= 0 {
-		return 0
-	}
-	d := b.CPU - a.CPU
-	if d < 0 {
-		d = 0
-	}
-	return float64(d) / float64(window) * 100
-}
-
 // parseLaunchctlList parses `launchctl list` output into PID → label for jobs
 // that currently have a PID.
 func parseLaunchctlList(out []byte) (map[int]string, error) {

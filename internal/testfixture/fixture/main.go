@@ -31,6 +31,7 @@ func main() {
 	ttl := fs.Duration("ttl", 120*time.Second, "self-exit after this duration")
 	pidfile := fs.String("pidfile", "", "write child pid here")
 	child := fs.String("child", "sleep", "child mode for orphan/parent")
+	childExe := fs.String("child-exe", "", "executable for the child (default: this binary)")
 	_ = fs.Parse(os.Args[2:])
 	deadline := time.Now().Add(*ttl)
 
@@ -48,7 +49,7 @@ func main() {
 		time.Sleep(time.Until(deadline))
 		_ = c.Process.Kill()
 	case "orphan", "parent":
-		c := spawn(*child, time.Until(deadline), fs.Args()...)
+		c := spawnExe(*childExe, *child, time.Until(deadline), fs.Args()...)
 		if *pidfile != "" {
 			tmp := *pidfile + ".tmp"
 			if err := os.WriteFile(tmp, []byte(strconv.Itoa(c.Process.Pid)), 0o600); err != nil {
@@ -70,10 +71,17 @@ func main() {
 }
 
 func spawn(mode string, ttl time.Duration, decoys ...string) *exec.Cmd {
-	self, err := os.Executable()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	return spawnExe("", mode, ttl, decoys...)
+}
+
+func spawnExe(exe, mode string, ttl time.Duration, decoys ...string) *exec.Cmd {
+	self := exe
+	if self == "" {
+		var err error
+		if self, err = os.Executable(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	}
 	args := []string{mode, "--ttl", ttl.String()}
 	if len(decoys) > 0 {

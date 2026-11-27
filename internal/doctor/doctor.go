@@ -77,6 +77,9 @@ func Run(ctx context.Context, pr Probes) []Capability {
 	snap, err := pr.Collect(ctx, proc.Options{SampleWindow: 200 * time.Millisecond, Home: home})
 	if err != nil {
 		add("process-table", Unavailable, err.Error())
+		for _, n := range []string{"own-process-details", "other-user-details", "activity-sampling", "service-manager"} {
+			add(n, Unavailable, "process collection failed: "+err.Error())
+		}
 	} else {
 		add("process-table", Available, fmt.Sprintf("%d processes visible", len(snap.Processes)))
 		self := snap.Processes[snap.SelfPID]

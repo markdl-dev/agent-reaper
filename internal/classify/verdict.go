@@ -402,6 +402,10 @@ func (c *classifier) memberBlock(d *Item) string {
 		return "state " + string(p.State)
 	case p.HasTTY:
 		return "has a controlling terminal"
+	case d.Role != taxonomy.RoleNone && !taxonomy.WorkerRole(d.Role):
+		return "has non-worker role " + string(d.Role)
+	case c.s.Taken.Sub(p.StartTime) < c.pol.GracePeriod:
+		return "is within the start-up grace period"
 	}
 	if class, _, _ := c.ownProtection(d); class != "" {
 		return "protected (" + class + ")"

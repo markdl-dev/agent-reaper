@@ -69,3 +69,20 @@ func TestTableBannerAndOrder(t *testing.T) {
 		t.Error("footer missing")
 	}
 }
+
+// R6: explain JSON lists active overrides.
+func TestExplainJSONOverrides(t *testing.T) {
+	r := result(t)
+	var b bytes.Buffer
+	if err := WriteExplainJSON(&b, r, r.Items[100]); err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b.Bytes(), &m); err != nil {
+		t.Fatal(err)
+	}
+	ov, ok := m["policy_overrides"].([]any)
+	if !ok || len(ov) != 1 || ov[0].(map[string]any)["name"] != "lab" {
+		t.Fatalf("overrides missing: %v", m["policy_overrides"])
+	}
+}

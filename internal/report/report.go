@@ -113,7 +113,7 @@ func ToProcessJSON(r *classify.Result, it *classify.Item) ProcessJSON {
 	p := it.Process
 	pj := ProcessJSON{
 		PID: p.PID, PPID: p.PPID, PGID: p.PGID, StartTime: p.StartTime.UTC(), UID: p.UID,
-		User: userName(p.UID), Executable: p.Executable, Argv: p.Argv, TTY: p.HasTTY, State: string(p.State),
+		User: userName(p.UID), Executable: displayPath(p.Executable), Argv: p.Argv, TTY: p.HasTTY, State: string(p.State),
 		RSSKiB: p.RSSKiB, CPUPercent: p.CPUPercent,
 		AgeSeconds: int64(r.Snapshot.Taken.Sub(p.StartTime) / time.Second),
 		Harness:    string(it.Harness), Role: string(it.Role), Rule: it.Rule, Lineage: it.Lineage,

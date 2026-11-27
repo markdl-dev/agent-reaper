@@ -181,7 +181,7 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 				p.ReadError = "process environment unreadable: " + err2.Error()
 			default:
 				if err3 == nil {
-					p.Executable = r.Path(exe)
+					p.Executable = exe // raw; redacted only when rendered
 				}
 				p.Argv = r.Argv(splitNUL(cmd))
 				for _, kv := range splitNUL(env) {
@@ -204,7 +204,14 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 		snap.Processes[pid] = p
 	}
 
+	var cpu0 map[int]statEntry
+	var begin time.Time
 	if opt.SampleWindow > 0 {
+		cpu0, err = c.readStats() // fresh counters taken after all detail reads
+		if err != nil {
+			return nil, err
+		}
+		begin = time.Now()
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -218,24 +225,32 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 	if err != nil {
 		return nil, err
 	}
+	elapsed := time.Since(begin)
 	for pid, p := range snap.Processes {
 		e, ok := t1[pid]
 		if !ok {
 			delete(snap.Processes, pid)
 			continue
 		}
-		if !startOf(e).Equal(p.StartTime) {
+		exeAfter := ""
+		if p.DetailsReadable {
+			exeAfter, _ = os.Readlink(filepath.Join(c.root, strconv.Itoa(pid), "exe"))
+		}
+		exeBefore := ""
+		if p.DetailsReadable && p.Executable != p.Comm {
+			exeBefore = p.Executable
+		}
+		if !startOf(e).Equal(p.StartTime) || !SameImage(p.Comm, e.comm, exeBefore, exeAfter) {
 			delete(snap.Processes, pid)
 			snap.Changed[pid] = true
 			continue
 		}
-		if opt.SampleWindow > 0 {
-			before := t0[pid].cpuTicks
-			delta := float64(0)
-			if e.cpuTicks > before {
-				delta = float64(e.cpuTicks - before)
+		if b, ok := cpu0[pid]; ok && opt.SampleWindow > 0 {
+			var delta time.Duration
+			if e.cpuTicks > b.cpuTicks {
+				delta = time.Duration(e.cpuTicks-b.cpuTicks) * time.Second / clkTck
 			}
-			cpu := delta / clkTck / opt.SampleWindow.Seconds() * 100
+			cpu := CPUPercentOver(delta, elapsed)
 			p.CPUPercent = &cpu
 		}
 		p.PPID, p.PGID, p.State, p.HasTTY = e.ppid, e.pgid, e.state, e.tty

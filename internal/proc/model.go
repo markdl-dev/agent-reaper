@@ -47,7 +47,7 @@ var AllowlistedEnvValues = map[string]bool{
 
 // Process is one observation (data-model.md Observation). Argv is always redacted.
 type Process struct {
-	Identity
+	Identity        // Executable is the raw path; renderers must pass it through redact.Path
 	PPID            int
 	PGID            int
 	Comm            string
@@ -100,6 +100,25 @@ type Options struct {
 // Collector produces snapshots.
 type Collector interface {
 	Collect(ctx context.Context, opt Options) (*Snapshot, error)
+}
+
+// SameImage reports whether two reads of the same pid show the same program
+// image. An exec keeps pid, start time and uid but changes the command name or
+// executable path; such a process is treated as a different identity.
+func SameImage(commBefore, commAfter, exeBefore, exeAfter string) bool {
+	if commBefore != commAfter {
+		return false
+	}
+	return exeBefore == "" || exeAfter == "" || exeBefore == exeAfter
+}
+
+// CPUPercentOver converts a CPU-time delta into percent of one core over the
+// actually elapsed wall-clock interval.
+func CPUPercentOver(cpu, elapsed time.Duration) float64 {
+	if elapsed <= 0 || cpu <= 0 {
+		return 0
+	}
+	return float64(cpu) / float64(elapsed) * 100
 }
 
 // Ancestors returns the live ancestor chain of pid, nearest first, stopping at

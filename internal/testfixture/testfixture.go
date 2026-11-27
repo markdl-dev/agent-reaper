@@ -124,8 +124,19 @@ func Orphan(t testing.TB, exe string, env []string, childMode string, decoys ...
 // (parent, child).
 func Parent(t testing.TB, exe string, env []string, childMode string) (*Fixture, *Fixture) {
 	t.Helper()
+	return ParentWithChild(t, exe, "", env, childMode)
+}
+
+// ParentWithChild is Parent with a different executable for the child, so a
+// parent named like a harness session can own a plain worker child.
+func ParentWithChild(t testing.TB, exe, childExe string, env []string, childMode string) (*Fixture, *Fixture) {
+	t.Helper()
 	pidfile := filepath.Join(t.TempDir(), "child.pid")
-	par := Start(t, exe, env, "parent", "--pidfile", pidfile, "--child", childMode, "--ttl", "120s")
+	args := []string{"parent", "--pidfile", pidfile, "--child", childMode, "--ttl", "120s"}
+	if childExe != "" {
+		args = append(args, "--child-exe", childExe)
+	}
+	par := Start(t, exe, env, args...)
 	pid := readPID(t, pidfile)
 	child := &Fixture{PID: pid, Start: startTime(t, pid)}
 	t.Cleanup(func() { child.Stop(t) })

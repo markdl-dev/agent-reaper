@@ -112,3 +112,19 @@ func TestNoFalsePositivesOnOrdinaryArgs(t *testing.T) {
 		t.Errorf("ordinary args changed: %q", got)
 	}
 }
+
+// R4: authorization values are redacted regardless of length.
+func TestShortAuthorizationValues(t *testing.T) {
+	r := New(home)
+	for _, in := range []string{"Authorization: Basic dTpw", "authorization=abc", "Bearer x1", "Cookie: sid=a1", "x-api-key: k9"} {
+		out := r.String(in)
+		for _, v := range []string{"dTpw", "abc", "x1", "sid=a1", "k9"} {
+			if strings.Contains(in, v) && strings.Contains(out, v) {
+				t.Errorf("%q leaked in %q", v, out)
+			}
+		}
+	}
+	if got := r.String("Authorization: Basic dTpw"); got != "Authorization: Basic "+Mask {
+		t.Errorf("scheme lost: %q", got)
+	}
+}

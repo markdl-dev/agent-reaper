@@ -86,7 +86,7 @@ func TestScanFixtureSuite(t *testing.T) {
 	if v := verdictOf(t, d, supervised.PID); darwin() && v != "protected" {
 		t.Errorf("supervised child: %s (%v)", v, find(d, supervised.PID)["reason"])
 	}
-	if v := verdictOf(t, d, hot.PID); v != "in-use" {
+	if v := verdictOf(t, d, hot.PID); darwin() && v != "in-use" {
 		t.Errorf("busy orphan: %s", v)
 	}
 

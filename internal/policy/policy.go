@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"slices"
 	"strings"
@@ -112,7 +113,20 @@ func Load(path string, explicit bool) (*Policy, error) {
 		return nil, errf("%s: %v", path, strings.TrimPrefix(err.Error(), "policy: "))
 	}
 	p.Source = path
+	if home, err := os.UserHomeDir(); err == nil {
+		p.ExpandHome(home)
+	}
 	return p, nil
+}
+
+// ExpandHome rewrites "~/" executable rules to absolute paths so they match the
+// raw executable paths the collector records.
+func (p *Policy) ExpandHome(home string) {
+	for i := range p.Protect {
+		if rest, ok := strings.CutPrefix(p.Protect[i].Executable, "~/"); ok && home != "" {
+			p.Protect[i].Executable = strings.TrimRight(home, "/") + "/" + rest
+		}
+	}
 }
 
 // Parse validates policy TOML strictly.
@@ -142,7 +156,7 @@ func Parse(b []byte) (*Policy, error) {
 	}
 	if f.Sampling.IdleCPUPercent != nil {
 		v := *f.Sampling.IdleCPUPercent
-		if v < 0 || v > 100 {
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 100 {
 			return nil, errf("sampling.idle_cpu_percent must be between 0 and 100")
 		}
 		p.IdleCPUPercent = v

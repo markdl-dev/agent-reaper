@@ -72,7 +72,12 @@ func TestDoctorFailuresAndPermissions(t *testing.T) {
 	pr.Collect = func(context.Context, proc.Options) (*proc.Snapshot, error) { return nil, errors.New("no /proc") }
 	pr.Stat = func(string) (fs.FileInfo, error) { return fakeInfo{mode: 0o755}, nil }
 	m := byName(Run(context.Background(), pr))
-	if m["process-table"].Status != Unavailable || m["state-dir"].Status != Partial || m["platform"].Status != Partial {
+	for _, n := range []string{"process-table", "own-process-details", "other-user-details", "activity-sampling", "service-manager"} {
+		if c, ok := m[n]; !ok || c.Status != Unavailable {
+			t.Errorf("%s must be reported unavailable after collection failure: %+v", n, c)
+		}
+	}
+	if m["state-dir"].Status != Partial || m["platform"].Status != Partial {
 		t.Errorf("unexpected: %+v", m)
 	}
 	if _, ok := m["helper:launchctl"]; ok {

@@ -30,9 +30,10 @@ func testSleep() { time.Sleep(50 * time.Millisecond) }
 
 func TestExplain(t *testing.T) {
 	e := newEnv(t)
-	_, fx := fixtures(t)
+	dir, fx := fixtures(t)
+	claude := testfixture.CopyAs(t, dir, "claude") // deterministic agent session parent
 	orphan := testfixture.Orphan(t, fx, testfixture.CleanEnv("CLAUDECODE=1"), "sleep")
-	_, attached := testfixture.Parent(t, fx, testfixture.CleanEnv("CLAUDECODE=1"), "sleep")
+	_, attached := testfixture.ParentWithChild(t, claude, fx, testfixture.CleanEnv("CLAUDECODE=1"), "sleep")
 
 	r := e.run("explain", itoa(attached.PID))
 	if r.code != 0 {

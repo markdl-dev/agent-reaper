@@ -280,3 +280,40 @@ func TestOrphanLauncherTree(t *testing.T) {
 		t.Errorf("tree root %d", it.TreeRoot)
 	}
 }
+
+// R2: absolute executable rules match raw (unshortened) paths.
+func TestRuleMatchesRawHomePath(t *testing.T) {
+	pol, err := policy.Parse([]byte("version = 1\n[[protect]]\nname = \"w\"\nexecutable = \"/home/op/bin/worker\"\nreason = \"keep\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := orphanMCP(2000, "CLAUDECODE")
+	p.Executable = "/home/op/bin/worker"
+	if it := classify(t, pol, p).Items[2000]; it.Verdict != taxonomy.VerdictProtected {
+		t.Errorf("absolute rule did not match raw path: %s", it.Verdict)
+	}
+	pol2, _ := policy.Parse([]byte("version = 1\n[[protect]]\nname = \"w\"\nexecutable = \"~/bin/worker\"\nreason = \"keep\"\n"))
+	pol2.ExpandHome("/home/op")
+	if it := classify(t, pol2, p).Items[2000]; it.Verdict != taxonomy.VerdictProtected {
+		t.Errorf("tilde rule did not match after expansion: %s", it.Verdict)
+	}
+}
+
+// R3: young or non-worker descendants block the whole tree.
+func TestTreeDescendantEligibility(t *testing.T) {
+	root := orphanMCP(2100, "CLAUDECODE")
+	young := fp(2101, 2100, "/opt/homebrew/bin/node", []string{"node", "w.js"})
+	young.StartTime = time.Now().Add(-30 * time.Second)
+	r := classify(t, nil, root, young)
+	want(t, r, 2100, taxonomy.VerdictUnknown)
+	if r.Items[2101].Verdict == taxonomy.VerdictOrphanCandidate {
+		t.Error("young descendant promoted")
+	}
+	root2 := orphanMCP(2200, "CLAUDECODE")
+	sess := fp(2201, 2200, "~/.local/bin/claude", []string{"claude"})
+	r2 := classify(t, nil, root2, sess)
+	want(t, r2, 2200, taxonomy.VerdictUnknown)
+	if r2.Items[2201].Verdict == taxonomy.VerdictOrphanCandidate {
+		t.Error("session descendant promoted")
+	}
+}

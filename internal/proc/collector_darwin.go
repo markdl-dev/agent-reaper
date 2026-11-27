@@ -101,7 +101,7 @@ func (darwinCollector) Collect(ctx context.Context, opt Options) (*Snapshot, err
 		} else if pa, err := ParseProcArgs2(buf); err != nil {
 			p.ReadError = "process details malformed: " + err.Error()
 		} else {
-			p.Executable = r.Path(pa.Executable)
+			p.Executable = pa.Executable // raw; redacted only when rendered
 			p.Argv = r.Argv(pa.Argv)
 			p.EnvKeys = pa.EnvKeys
 			if v := pa.EnvIDs["XPC_SERVICE_NAME"]; v != "" && v != "0" {
@@ -117,8 +117,10 @@ func (darwinCollector) Collect(ctx context.Context, opt Options) (*Snapshot, err
 
 	if opt.SampleWindow > 0 {
 		s1, err1 := psSample(ctx)
+		begin := time.Now()
 		var s2 map[int]sample
 		var err2 error
+		var elapsed time.Duration
 		if err1 == nil {
 			select {
 			case <-ctx.Done():
@@ -126,6 +128,7 @@ func (darwinCollector) Collect(ctx context.Context, opt Options) (*Snapshot, err
 			case <-time.After(opt.SampleWindow):
 			}
 			s2, err2 = psSample(ctx)
+			elapsed = time.Since(begin)
 		}
 		switch {
 		case err1 != nil:
@@ -139,7 +142,7 @@ func (darwinCollector) Collect(ctx context.Context, opt Options) (*Snapshot, err
 				b, okB := s2[pid]
 				if okA && okB {
 					rss := b.RSSKiB
-					cpu := cpuPercent(a, b, opt.SampleWindow)
+					cpu := CPUPercentOver(b.CPU-a.CPU, elapsed)
 					p.RSSKiB, p.CPUPercent = &rss, &cpu
 				}
 			}
@@ -180,7 +183,19 @@ func (darwinCollector) Collect(ctx context.Context, opt Options) (*Snapshot, err
 			delete(snap.Processes, pid)
 			continue
 		}
-		if e.uid != p.UID || !e.start.Equal(p.StartTime) {
+		exeAfter := ""
+		if p.DetailsReadable {
+			if buf, err := unix.SysctlRaw("kern.procargs2", pid); err == nil {
+				if pa, err := ParseProcArgs2(buf); err == nil {
+					exeAfter = pa.Executable
+				}
+			}
+		}
+		exeBefore := ""
+		if p.DetailsReadable {
+			exeBefore = p.Executable
+		}
+		if e.uid != p.UID || !e.start.Equal(p.StartTime) || !SameImage(p.Comm, e.comm, exeBefore, exeAfter) {
 			delete(snap.Processes, pid)
 			snap.Changed[pid] = true
 			continue

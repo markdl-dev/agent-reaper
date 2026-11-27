@@ -42,14 +42,34 @@ func TestParsePSSamples(t *testing.T) {
 	}
 }
 
-func TestCPUPercent(t *testing.T) {
-	a := sample{CPU: time.Second}
-	b := sample{CPU: 1500 * time.Millisecond}
-	if got := cpuPercent(a, b, time.Second); got < 49.9 || got > 50.1 {
+func TestCPUPercentOver(t *testing.T) {
+	if got := CPUPercentOver(500*time.Millisecond, time.Second); got < 49.9 || got > 50.1 {
 		t.Fatalf("got %v", got)
 	}
-	if got := cpuPercent(b, a, time.Second); got != 0 {
-		t.Fatalf("negative delta must clamp to 0, got %v", got)
+	// A longer real interval than the nominal window must lower the estimate.
+	if got := CPUPercentOver(500*time.Millisecond, 2*time.Second); got > 25.1 {
+		t.Fatalf("elapsed not used: %v", got)
+	}
+	if CPUPercentOver(-time.Second, time.Second) != 0 || CPUPercentOver(time.Second, 0) != 0 {
+		t.Fatal("non-positive inputs must yield 0")
+	}
+}
+
+func TestSameImage(t *testing.T) {
+	cases := []struct {
+		cb, ca, eb, ea string
+		want           bool
+	}{
+		{"node", "node", "/a/node", "/a/node", true},
+		{"node", "sleep", "/a/node", "/bin/sleep", false},
+		{"node", "node", "/a/node", "/b/node", false},
+		{"node", "node", "", "/b/node", true},
+		{"python3", "python3", "/a/python3", "", true},
+	}
+	for _, c := range cases {
+		if got := SameImage(c.cb, c.ca, c.eb, c.ea); got != c.want {
+			t.Errorf("SameImage(%+v) = %v", c, got)
+		}
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/classify"
+	"github.com/markdl-dev/agent-reaper/internal/policy"
 )
 
 // AncestorJSON is one link of the ancestry chain.
@@ -21,11 +22,12 @@ type AncestorJSON struct {
 
 // ExplainDocument is the JSON form of `explain`.
 type ExplainDocument struct {
-	SchemaVersion int            `json:"schema_version"`
-	Process       ProcessJSON    `json:"process"`
-	Ancestry      []AncestorJSON `json:"ancestry"`
-	EnvKeyCount   int            `json:"env_key_count"`
-	PolicySource  string         `json:"policy_source"`
+	SchemaVersion int               `json:"schema_version"`
+	Process       ProcessJSON       `json:"process"`
+	Ancestry      []AncestorJSON    `json:"ancestry"`
+	EnvKeyCount   int               `json:"env_key_count"`
+	PolicySource  string            `json:"policy_source"`
+	Overrides     []policy.Override `json:"policy_overrides"`
 }
 
 func ancestry(r *classify.Result, pid int) []AncestorJSON {
@@ -48,6 +50,10 @@ func WriteExplainJSON(w io.Writer, r *classify.Result, it *classify.Item) error 
 		Ancestry:      ancestry(r, it.Process.PID),
 		EnvKeyCount:   len(it.Process.EnvKeys),
 		PolicySource:  displayPath(r.Policy.Source),
+		Overrides:     r.Policy.Overrides,
+	}
+	if d.Overrides == nil {
+		d.Overrides = []policy.Override{}
 	}
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
@@ -60,7 +66,7 @@ func WriteExplain(w io.Writer, r *classify.Result, it *classify.Item) error {
 	if b := OverrideBanner(r.Policy); b != "" {
 		fmt.Fprint(w, b+"\n")
 	}
-	fmt.Fprintf(w, "Process %d  %s\n", p.PID, p.Executable)
+	fmt.Fprintf(w, "Process %d  %s\n", p.PID, displayPath(p.Executable))
 	fmt.Fprintf(w, "  started   %s (age %s)\n", p.StartTime.Local().Format(time.RFC3339), fmtAge(r.Snapshot.Taken.Sub(p.StartTime)))
 	fmt.Fprintf(w, "  owner     %s (uid %d)\n", userName(p.UID), p.UID)
 	fmt.Fprintf(w, "  parent    %d   group %d   tty %v   state %s\n", p.PPID, p.PGID, p.HasTTY, p.State)

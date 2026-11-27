@@ -129,3 +129,23 @@ func TestNoHostSpecificDefaults(t *testing.T) {
 		}
 	}
 }
+
+// R8: NaN and infinite thresholds are rejected.
+func TestNaNThresholdRejected(t *testing.T) {
+	for _, v := range []string{"nan", "inf", "-inf"} {
+		if _, err := Parse([]byte("version = 1\n[sampling]\nidle_cpu_percent = " + v + "\n")); err == nil {
+			t.Errorf("%s accepted", v)
+		}
+	}
+}
+
+func TestExpandHome(t *testing.T) {
+	p, err := Parse([]byte("version = 1\n[[protect]]\nname = \"a\"\nexecutable = \"~/bin/x\"\nreason = \"r\"\n[[protect]]\nname = \"b\"\nexecutable = \"x\"\nreason = \"r\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.ExpandHome("/home/op/")
+	if p.Protect[0].Executable != "/home/op/bin/x" || p.Protect[1].Executable != "x" {
+		t.Fatalf("expand: %+v", p.Protect)
+	}
+}
