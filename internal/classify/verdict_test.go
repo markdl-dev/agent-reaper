@@ -1,6 +1,7 @@
 package classify
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -51,7 +52,7 @@ func TestGenuineOrphanCandidate(t *testing.T) {
 	for _, e := range it.Evidence {
 		codes[e.Code] = true
 	}
-	for _, c := range []string{"detached", "not-service", "idle", "past-grace", "no-tty", "owned", "worker-role", "no-protection"} {
+	for _, c := range []string{"detached", "details", "not-service", "idle", "past-grace", "no-tty", "owned", "worker-role", "no-protection"} {
 		if !codes[c] {
 			t.Errorf("missing supporting evidence %q: %+v", c, it.Evidence)
 		}
@@ -344,5 +345,28 @@ func TestTreeMemberEvidence(t *testing.T) {
 		if !codes[c] {
 			t.Errorf("member evidence missing %q: %+v", c, it.Evidence)
 		}
+	}
+}
+
+// Pass 3: env identifier values and service labels are redacted in evidence;
+// candidates carry positive details evidence.
+func TestIdentifierRedactionAndDetailsEvidence(t *testing.T) {
+	p := orphanMCP(2400, "CLAUDECODE")
+	p.LaunchedUnder = "[REDACTED]" // collectors redact the raw env value before storing it
+	it := want(t, classify(t, nil, p), 2400, taxonomy.VerdictOrphanCandidate)
+	found := false
+	for _, e := range it.Evidence {
+		if e.Code == "details" && e.Effect == Supports {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("candidate lacks supporting details evidence")
+	}
+	svc := orphanMCP(2401, "CLAUDECODE")
+	svc.ServiceLabel = "com.example.sk-proj-ABCDEFGHIJKLMNOPQRSTUV123"
+	it2 := want(t, classify(t, nil, svc), 2401, taxonomy.VerdictProtected)
+	if strings.Contains(it2.Reason, "sk-proj-ABCDEFGHIJKLMNOPQRSTUV123") {
+		t.Errorf("service label leaked: %s", it2.Reason)
 	}
 }

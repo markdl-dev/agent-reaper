@@ -219,7 +219,7 @@ func (c *classifier) ownProtection(it *Item) (class, rule, reason string) {
 	active := c.pol.ClassActive
 	switch {
 	case p.ServiceLabel != "" && active(taxonomy.ClassService):
-		return taxonomy.ClassService, "", "managed by the service manager as " + p.ServiceLabel
+		return taxonomy.ClassService, "", "managed by the service manager as " + nameRedactor.String(p.ServiceLabel)
 	case it.Role == taxonomy.RoleGateway && active(taxonomy.ClassGateway):
 		return taxonomy.ClassGateway, "", "agent gateway (" + string(it.Harness) + ")"
 	case it.Role == taxonomy.RoleMultiplexer && active(taxonomy.ClassMultiplexer):
@@ -338,6 +338,8 @@ func (c *classifier) decide(it *Item) {
 	}
 	if !p.DetailsReadable {
 		it.miss("details", "process details unreadable: "+p.ReadError, "procargs")
+	} else {
+		it.add("details", "process details fully read", "procargs", Supports)
 	}
 	if !c.s.ServiceMapAvailable {
 		it.miss("service-map", "service-manager membership unavailable: "+c.s.ServiceMapError, "service-manager")

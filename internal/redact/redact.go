@@ -74,8 +74,8 @@ var (
 	queryParam  = regexp.MustCompile(`(?i)([?&;][A-Za-z0-9_.\-]*(?:token|key|secret|password|passwd|auth|sig|signature|session)[A-Za-z0-9_.\-]*=)[^&;\s#]+`)
 	highEntropy = regexp.MustCompile(`[A-Za-z0-9_\-+=]{32,}`)
 	schemeWord  = regexp.MustCompile(`(?i)^(bearer|basic|digest|negotiate)$`)
-	namedOption = regexp.MustCompile(`(^|\s)(--?[A-Za-z0-9][A-Za-z0-9_.\-]*)(=|\s+)([^\s"'\-][^\s"']*)`)
-	envInString = regexp.MustCompile(`(^|\s)([A-Za-z_][A-Za-z0-9_]*)=([^\s"']+)`)
+	namedOption = regexp.MustCompile(`(^|\s)(--?[A-Za-z0-9][A-Za-z0-9_.\-]*)(=|\s+)("[^"]*"|'[^']*'|[^\s"'\-][^\s"']*)`)
+	envInString = regexp.MustCompile(`(^|\s)([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|'[^']*'|[^\s"']+)`)
 )
 
 // Argv returns a redacted, sanitised and size-bounded copy of argv.
@@ -146,11 +146,18 @@ func maskNamed(s string, re *regexp.Regexp, nameGroup, valueGroup int) string {
 	for _, m := range idx {
 		name := s[m[2*nameGroup]:m[2*nameGroup+1]]
 		vs, ve := m[2*valueGroup], m[2*valueGroup+1]
-		if !SecretName(name) || s[vs:ve] == Mask {
+		val := s[vs:ve]
+		if !SecretName(name) || val == Mask {
 			continue
 		}
 		b.WriteString(s[last:vs])
-		b.WriteString(Mask)
+		if n := len(val); n >= 2 && (val[0] == '"' || val[0] == '\'') && val[n-1] == val[0] {
+			b.WriteByte(val[0]) // keep the quoting delimiters
+			b.WriteString(Mask)
+			b.WriteByte(val[0])
+		} else {
+			b.WriteString(Mask)
+		}
 		last = ve
 	}
 	b.WriteString(s[last:])

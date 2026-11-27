@@ -85,3 +85,22 @@ func TestOrphanFixtureIsReparented(t *testing.T) {
 		t.Fatal("orphan still attached to test process")
 	}
 }
+
+// Pass 3: the allowlisted XPC_SERVICE_NAME value is process-controlled and is
+// redacted before it is stored.
+func TestCollectorRedactsIdentifierValue(t *testing.T) {
+	exe := testfixture.Binary(t)
+	env := []string{"PATH=/usr/bin:/bin", "HOME=" + os.Getenv("HOME"), "XPC_SERVICE_NAME=com.example.sk-proj-ABCDEFGHIJKLMNOPQRSTUV123"}
+	f := testfixture.Start(t, exe, env, "sleep", "--ttl", "60s")
+	snap, err := proc.NewCollector().Collect(context.Background(), proc.Options{Home: os.Getenv("HOME")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := snap.Processes[f.PID]
+	if p == nil {
+		t.Fatal("fixture missing")
+	}
+	if strings.Contains(p.LaunchedUnder, "sk-proj-ABCDEFGHIJKLMNOPQRSTUV123") || p.LaunchedUnder == "" {
+		t.Fatalf("LaunchedUnder not redacted: %q", p.LaunchedUnder)
+	}
+}

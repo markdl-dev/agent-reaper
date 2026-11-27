@@ -105,14 +105,27 @@ type program struct {
 
 var inlineFlags = map[string]bool{"-c": true, "-e": true, "--eval": true, "-p": true, "--print": true}
 
+// valueFlags are interpreter options whose next token is a value, not a script.
+var valueFlags = map[string]bool{
+	"-r": true, "--require": true, "--import": true, "--loader": true, "--experimental-loader": true,
+	"--env-file": true, "--inspect-port": true, "-C": true, "--conditions": true, "-W": true, "-X": true,
+}
+
 func scriptOf(argv []string) program {
 	for i := 1; i < len(argv); i++ {
 		a := argv[i]
+		flagName, _, hasValue := strings.Cut(a, "=")
 		switch {
-		case inlineFlags[a]:
-			return program{}
+		case inlineFlags[a] || (hasValue && inlineFlags[flagName]):
+			return program{} // inline code: the remaining tokens are arguments, not a program
+		case len(a) > 2 && a[0] == '-' && a[1] != '-' && (a[1] == 'c' || a[1] == 'e') && !hasValue:
+			return program{} // bundled inline code, e.g. python -cCODE
 		case a == "-m" && i+1 < len(argv):
 			return program{identity: "module:" + argv[i+1], positionals: positionals(argv[i+2:])}
+		case len(a) > 2 && strings.HasPrefix(a, "-m") && a[1] != '-':
+			return program{identity: "module:" + a[2:], positionals: positionals(argv[i+1:])}
+		case valueFlags[a]:
+			i++ // skip the option's value
 		case strings.HasPrefix(a, "-"):
 			continue
 		default:
@@ -228,6 +241,9 @@ func recognize(p *proc.Process, s *proc.Snapshot) Recognition {
 	if r, ok := recognizeBrowser(exe, argv); ok {
 		return r
 	}
+	if !interpreterRe.MatchString(lb) && mcpTokenRe.MatchString(b) {
+		return rec(markerHarness(p, taxonomy.HarnessMCP), taxonomy.RoleMCPServer, "exe:mcp")
+	}
 
 	var prog program
 	if lp, ok := launcherProgram(argv); ok {
@@ -253,6 +269,16 @@ func recognize(p *proc.Process, s *proc.Snapshot) Recognition {
 		}
 	}
 	return none
+}
+
+// markerHarness returns the harness named by the first marker key, or def.
+func markerHarness(p *proc.Process, def taxonomy.Harness) taxonomy.Harness {
+	for _, m := range envMarkers {
+		if p.HasEnvKey(m.key) {
+			return m.harness
+		}
+	}
+	return def
 }
 
 func argvFrom(argv []string, i int) []string {
@@ -297,14 +323,7 @@ func recognizeProgram(p *proc.Process, prog program) (Recognition, bool) {
 	}
 	name := identityName(id)
 	if mcpTokenRe.MatchString(id) || (len(prog.positionals) > 0 && prog.positionals[0] == "mcp") {
-		h := taxonomy.HarnessMCP
-		for _, m := range envMarkers {
-			if p.HasEnvKey(m.key) {
-				h = m.harness
-				break
-			}
-		}
-		return rec(h, taxonomy.RoleMCPServer, "program:mcp"), true
+		return rec(markerHarness(p, taxonomy.HarnessMCP), taxonomy.RoleMCPServer, "program:mcp"), true
 	}
 	if devServers[name] || (name == "rails" && len(prog.positionals) > 0 && (prog.positionals[0] == "server" || prog.positionals[0] == "s")) {
 		return rec(taxonomy.HarnessDevServer, taxonomy.RoleDevServer, "program:"+name), true

@@ -80,7 +80,7 @@ func WriteExplain(w io.Writer, r *classify.Result, it *classify.Item) error {
 		fmt.Fprintf(w, "  env       %d variable names (values never read except allowlisted identifiers)\n", len(p.EnvKeys))
 	}
 	if p.ServiceLabel != "" {
-		fmt.Fprintf(w, "  service   %s\n", p.ServiceLabel)
+		fmt.Fprintf(w, "  service   %s\n", displayPath(p.ServiceLabel))
 	}
 	fmt.Fprintln(w, "\nAncestry:")
 	chain := ancestry(r, p.PID)

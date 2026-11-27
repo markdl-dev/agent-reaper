@@ -150,3 +150,22 @@ func TestEmbeddedSecretOptions(t *testing.T) {
 		t.Errorf("over-redacted: %q", got)
 	}
 }
+
+// Pass 3: quoted values in embedded commands are redacted, delimiters kept.
+func TestQuotedEmbeddedValues(t *testing.T) {
+	r := New(home)
+	for in, want := range map[string]string{
+		`tool --password "hunter2" --x`:  `tool --password "` + Mask + `" --x`,
+		`tool --token='abc' ok`:          `tool --token='` + Mask + `' ok`,
+		`API_SECRET="s3cr3t" make`:       `API_SECRET="` + Mask + `" make`,
+		`tool --label "not a secret" ok`: `tool --label "not a secret" ok`,
+	} {
+		if got := r.String(in); got != want {
+			t.Errorf("String(%q) = %q, want %q", in, got, want)
+		}
+	}
+	out := strings.Join(r.Argv([]string{"sh", "-c", `tool --password "hunter2"`}), " ")
+	if strings.Contains(out, "hunter2") {
+		t.Errorf("leak: %q", out)
+	}
+}

@@ -115,3 +115,30 @@ func TestServiceLabelNamespace(t *testing.T) {
 		}
 	}
 }
+
+// Pass 3: inline-eval forms never yield a program identity; native MCP binaries are recognised.
+func TestInlineEvalAndNativeMCP(t *testing.T) {
+	none := []*proc.Process{
+		fp(70, 1, "/opt/homebrew/bin/node", []string{"node", "--eval=1", "github-mcp-server"}),
+		fp(71, 1, "/usr/bin/python3", []string{"python3", "-cimport x", "mcp-server-fetch"}),
+		fp(72, 1, "/opt/homebrew/bin/node", []string{"node", "-e=1", "vite"}),
+	}
+	for _, p := range none {
+		s := proc.NewFakeSnapshot(1000, 501, time.Now(), p)
+		if r := recognize(p, s); r.Harness != taxonomy.HarnessNone {
+			t.Errorf("%v recognised as %s/%s", p.Argv, r.Harness, r.Role)
+		}
+	}
+	req := fp(73, 9, "/opt/homebrew/bin/node", []string{"node", "-r", "ts-node/register", "/w/node_modules/vite/bin/vite.js"})
+	if r := recognize(req, proc.NewFakeSnapshot(1000, 501, time.Now(), req)); r.Role != taxonomy.RoleDevServer {
+		t.Errorf("value flag not skipped: %s/%s", r.Harness, r.Role)
+	}
+	mod := fp(74, 9, "/usr/bin/python3", []string{"python3", "-mhttp.server", "8000"})
+	if r := recognize(mod, proc.NewFakeSnapshot(1000, 501, time.Now(), mod)); r.Role != taxonomy.RoleDevServer {
+		t.Errorf("bundled -m: %s/%s", r.Harness, r.Role)
+	}
+	native := fp(75, 9, "/usr/local/bin/github-mcp-server", []string{"github-mcp-server", "stdio"}, "CLAUDECODE")
+	if r := recognize(native, proc.NewFakeSnapshot(1000, 501, time.Now(), native)); r.Role != taxonomy.RoleMCPServer || r.Harness != taxonomy.HarnessClaude {
+		t.Errorf("native MCP: %s/%s", r.Harness, r.Role)
+	}
+}

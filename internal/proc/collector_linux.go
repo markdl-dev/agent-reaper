@@ -188,7 +188,7 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 					if k, v, ok := strings.Cut(kv, "="); ok && k != "" {
 						p.EnvKeys = append(p.EnvKeys, k)
 						if k == "XPC_SERVICE_NAME" && v != "" && v != "0" {
-							p.LaunchedUnder = v
+							p.LaunchedUnder = r.String(v) // process-controlled value: sanitise + redact
 						}
 					}
 				}
@@ -240,7 +240,12 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 		if p.DetailsReadable && p.Executable != p.Comm {
 			exeBefore = p.Executable
 		}
-		if !startOf(e).Equal(p.StartTime) || !SameImage(p.Comm, e.comm, exeBefore, exeAfter) {
+		uidAfter, uerr := readUID(filepath.Join(c.root, strconv.Itoa(pid), "status"))
+		if uerr != nil { // exited between reads: gone, not changed
+			delete(snap.Processes, pid)
+			continue
+		}
+		if uidAfter != p.UID || !startOf(e).Equal(p.StartTime) || !SameImage(p.Comm, e.comm, exeBefore, exeAfter) {
 			delete(snap.Processes, pid)
 			snap.Changed[pid] = true
 			continue

@@ -105,7 +105,7 @@ func (darwinCollector) Collect(ctx context.Context, opt Options) (*Snapshot, err
 			p.Argv = r.Argv(pa.Argv)
 			p.EnvKeys = pa.EnvKeys
 			if v := pa.EnvIDs["XPC_SERVICE_NAME"]; v != "" && v != "0" {
-				p.LaunchedUnder = v
+				p.LaunchedUnder = r.String(v) // process-controlled value: sanitise + redact
 			}
 			p.DetailsReadable = true
 		}

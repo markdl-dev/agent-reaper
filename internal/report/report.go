@@ -130,7 +130,7 @@ func ToProcessJSON(r *classify.Result, it *classify.Item) ProcessJSON {
 		pj.Missing = []classify.Evidence{}
 	}
 	if p.ServiceLabel != "" {
-		l := p.ServiceLabel
+		l := displayPath(p.ServiceLabel)
 		pj.ServiceLabel = &l
 	}
 	if it.TreeRoot != 0 {
