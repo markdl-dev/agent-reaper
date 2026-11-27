@@ -1,0 +1,99 @@
+package doctor
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/paths"
+	"github.com/markdl-dev/agent-reaper/internal/proc"
+)
+
+type fakeInfo struct {
+	fs.FileInfo
+	mode fs.FileMode
+}
+
+func (f fakeInfo) IsDir() bool       { return true }
+func (f fakeInfo) Mode() fs.FileMode { return f.mode | fs.ModeDir }
+
+func probes(t *testing.T, goos string) Probes {
+	home := t.TempDir()
+	self := proc.FakeProcess(10, 1, 501, "/usr/local/bin/agent-reaper", nil)
+	other := proc.FakeProcess(11, 1, 0, "launchd", nil)
+	other.DetailsReadable = false
+	snap := proc.NewFakeSnapshot(10, 501, time.Now(), self, other)
+	return Probes{
+		GOOS:       goos,
+		Paths:      paths.Env{GOOS: goos, Getenv: func(k string) string { return map[string]string{"HOME": home}[k] }},
+		PolicyPath: filepath.Join(home, "absent.toml"),
+		Collect:    func(context.Context, proc.Options) (*proc.Snapshot, error) { return snap, nil },
+		Stat:       func(string) (fs.FileInfo, error) { return nil, fs.ErrNotExist },
+		LookPath: func(n string) (string, error) {
+			if n == "docker" {
+				return "", errors.New("missing")
+			}
+			return "/usr/bin/" + n, nil
+		},
+		OpenReadOnly: func(string) error { return fs.ErrPermission },
+	}
+}
+
+func byName(caps []Capability) map[string]Capability {
+	m := map[string]Capability{}
+	for _, c := range caps {
+		m[c.Name] = c
+	}
+	return m
+}
+
+func TestDoctorDarwin(t *testing.T) {
+	m := byName(Run(context.Background(), probes(t, "darwin")))
+	expect := map[string]string{
+		"process-table": Available, "own-process-details": Available, "other-user-details": Partial,
+		"activity-sampling": Available, "service-manager": Available, "privacy-protected-folders": Unavailable,
+		"policy-file": Available, "config-dir": Available, "state-dir": Available, "helper:docker": Unavailable,
+		"helper:launchctl": Available, "platform": Available,
+	}
+	for name, status := range expect {
+		if m[name].Status != status {
+			t.Errorf("%s: %+v want %s", name, m[name], status)
+		}
+	}
+}
+
+func TestDoctorFailuresAndPermissions(t *testing.T) {
+	pr := probes(t, "linux")
+	pr.Collect = func(context.Context, proc.Options) (*proc.Snapshot, error) { return nil, errors.New("no /proc") }
+	pr.Stat = func(string) (fs.FileInfo, error) { return fakeInfo{mode: 0o755}, nil }
+	m := byName(Run(context.Background(), pr))
+	if m["process-table"].Status != Unavailable || m["state-dir"].Status != Partial || m["platform"].Status != Partial {
+		t.Errorf("unexpected: %+v", m)
+	}
+	if _, ok := m["helper:launchctl"]; ok {
+		t.Error("launchctl must not be probed on linux")
+	}
+	bad := filepath.Join(t.TempDir(), "p.toml")
+	if err := os.WriteFile(bad, []byte("nope = ="), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pr.PolicyPath = bad
+	if m := byName(Run(context.Background(), pr)); m["policy-file"].Status != Unavailable {
+		t.Errorf("invalid policy: %+v", m["policy-file"])
+	}
+}
+
+func TestDoctorShortensHomePaths(t *testing.T) {
+	pr := probes(t, "darwin")
+	home, _ := pr.Paths.Home()
+	for _, c := range Run(context.Background(), pr) {
+		if strings.Contains(c.Reason, home) {
+			t.Errorf("%s reason leaks home path: %s", c.Name, c.Reason)
+		}
+	}
+}

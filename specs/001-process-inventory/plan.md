@@ -93,8 +93,9 @@ internal/proc/               # Snapshot model, Collector interface
 ├── collector_darwin.go      # sysctl kern.proc.all + kern.procargs2; ps sampler
 ├── collector_linux.go       # /proc collector
 ├── sampler.go               # CPU/RSS sampling via read-only `ps` (darwin)
-├── service_darwin.go        # read-only `launchctl list` query
+├── helper_darwin.go         # bounded read-only helper runner (`ps`, `launchctl list`)
 └── fake.go                  # test collector
+internal/taxonomy/           # shared vocabularies: harness, role, verdict, protection class
 internal/classify/           # harness recognition rules + verdict engine
 internal/policy/             # built-in classes, TOML loading/validation, overrides
 internal/redact/             # argv/URL/path redaction

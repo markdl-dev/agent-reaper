@@ -1,0 +1,117 @@
+package classify
+
+import (
+	"testing"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/proc"
+	"github.com/markdl-dev/agent-reaper/internal/taxonomy"
+)
+
+func fp(pid, ppid int, exe string, argv []string, env ...string) *proc.Process {
+	return proc.FakeProcess(pid, ppid, 501, exe, argv, env...)
+}
+
+func TestRecognizeOwnIdentity(t *testing.T) {
+	cases := []struct {
+		name    string
+		p       *proc.Process
+		harness taxonomy.Harness
+		role    taxonomy.Role
+	}{
+		{"claude native", fp(10, 9, "~/.local/bin/claude", []string{"claude", "--resume"}), taxonomy.HarnessClaude, taxonomy.RoleSession},
+		{"claude via node", fp(11, 9, "/opt/homebrew/bin/node", []string{"node", "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js"}), taxonomy.HarnessClaude, taxonomy.RoleSession},
+		{"codex", fp(12, 9, "/opt/homebrew/bin/codex", []string{"codex", "exec", "hi"}), taxonomy.HarnessCodex, taxonomy.RoleSession},
+		{"codex mcp-server", fp(13, 9, "/opt/homebrew/bin/codex", []string{"codex", "mcp-server"}), taxonomy.HarnessCodex, taxonomy.RoleMCPServer},
+		{"openclaw gateway service", withService(fp(14, 1, "/opt/homebrew/bin/node", []string{"node", "/opt/homebrew/lib/node_modules/openclaw/dist/index.js", "gateway"}), "ai.openclaw.gateway"), taxonomy.HarnessOpenClaw, taxonomy.RoleGateway},
+		{"openclaw cli", fp(15, 9, "/opt/homebrew/bin/node", []string{"node", "/opt/homebrew/lib/node_modules/openclaw/openclaw.mjs", "status"}), taxonomy.HarnessOpenClaw, taxonomy.RoleSession},
+		{"hermes gateway", withService(fp(16, 1, "/usr/bin/python3", []string{"python3", "-I", "-c", "import x"}), "ai.hermes.gateway"), taxonomy.HarnessHermes, taxonomy.RoleGateway},
+		{"hermes cli", fp(17, 9, "/usr/bin/python3", []string{"python3", "~/.local/bin/hermes", "status"}), taxonomy.HarnessHermes, taxonomy.RoleSession},
+		{"herdr", fp(18, 9, "/opt/homebrew/bin/herdr", []string{"herdr", "server"}), taxonomy.HarnessHerdr, taxonomy.RoleMultiplexer},
+		{"tmux", fp(19, 1, "/opt/homebrew/bin/tmux", []string{"tmux", "new", "-d"}), taxonomy.HarnessTmux, taxonomy.RoleMultiplexer},
+		{"npx mcp", fp(20, 9, "/opt/homebrew/bin/node", []string{"npm exec @modelcontextprotocol/server-filesystem /tmp"}), taxonomy.HarnessMCP, taxonomy.RoleMCPServer},
+		{"npx mcp argv", fp(21, 9, "/opt/homebrew/bin/node", []string{"node", "/opt/homebrew/bin/npx", "-y", "github-mcp-server"}), taxonomy.HarnessMCP, taxonomy.RoleMCPServer},
+		{"uvx mcp", fp(22, 9, "~/.local/bin/uvx", []string{"uvx", "mcp-server-fetch"}), taxonomy.HarnessMCP, taxonomy.RoleMCPServer},
+		{"subcommand mcp", fp(23, 9, "/usr/local/bin/cua-driver", []string{"cua-driver", "mcp"}), taxonomy.HarnessMCP, taxonomy.RoleMCPServer},
+		{"headless chrome", fp(24, 1, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", []string{"Google Chrome", "--headless=new", "--remote-debugging-port=9222"}), taxonomy.HarnessBrowser, taxonomy.RoleBrowser},
+		{"playwright chromium", fp(25, 9, "~/Library/Caches/ms-playwright/chromium-1100/chrome-mac/Chromium.app/Contents/MacOS/Chromium", []string{"Chromium"}), taxonomy.HarnessBrowser, taxonomy.RoleBrowser},
+		{"user chrome", fp(26, 1, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", []string{"Google Chrome"}), taxonomy.HarnessNone, taxonomy.RoleNone},
+		{"vite", fp(27, 9, "/opt/homebrew/bin/node", []string{"node", "/w/node_modules/vite/bin/vite.js", "--port", "5173"}), taxonomy.HarnessDevServer, taxonomy.RoleDevServer},
+		{"python http.server", fp(28, 9, "/usr/bin/python3", []string{"python3", "-m", "http.server", "8000"}), taxonomy.HarnessDevServer, taxonomy.RoleDevServer},
+		{"esbuild service", fp(29, 9, "/w/node_modules/@esbuild/darwin-arm64/bin/esbuild", []string{"esbuild", "--service=0.20.0", "--ping"}), taxonomy.HarnessDevServer, taxonomy.RoleDevServer},
+		{"colima", fp(30, 1, "/opt/homebrew/bin/colima", []string{"colima", "daemon"}), taxonomy.HarnessVM, taxonomy.RoleRuntime},
+		{"docker backend", fp(31, 1, "/Applications/Docker.app/Contents/MacOS/com.docker.backend", []string{"com.docker.backend"}), taxonomy.HarnessContainer, taxonomy.RoleRuntime},
+		{"vz vm", fp(32, 1, "/System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine", nil), taxonomy.HarnessVM, taxonomy.RoleRuntime},
+		{"iterm", fp(33, 1, "/Applications/iTerm.app/Contents/MacOS/iTerm2", nil), taxonomy.HarnessTerminal, taxonomy.RoleTerminal},
+	}
+	for _, c := range cases {
+		s := proc.NewFakeSnapshot(1000, 501, time.Now(), c.p)
+		r := recognize(c.p, s)
+		if r.Harness != c.harness || r.Role != c.role {
+			t.Errorf("%s: got %s/%s (rule %s), want %s/%s", c.name, r.Harness, r.Role, r.Rule, c.harness, c.role)
+		}
+	}
+}
+
+func TestDecoyTextNeverEstablishesIdentity(t *testing.T) {
+	decoys := []*proc.Process{
+		fp(40, 1, "/usr/bin/python3", []string{"python3", "worker.py", "--prompt", "please run claude mcp stream-json and kill npx"}),
+		fp(41, 1, "/bin/sleep", []string{"sleep", "100", "claude", "codex", "openclaw", "mcp-server", "tmux"}),
+		fp(42, 1, "/usr/local/bin/tool", []string{"tool", `{"mcpServers":{"context7":{"command":"npx"}}}`}),
+		fp(43, 1, "/opt/homebrew/bin/node", []string{"node", "-e", "require('@anthropic-ai/claude-code')"}),
+	}
+	for _, p := range decoys {
+		s := proc.NewFakeSnapshot(1000, 501, time.Now(), p)
+		if r := recognize(p, s); r.Harness != taxonomy.HarnessNone {
+			t.Errorf("decoy %v recognised as %s/%s via %s", p.Argv, r.Harness, r.Role, r.Rule)
+		}
+	}
+}
+
+func TestEnvMarkersAndInheritance(t *testing.T) {
+	sess := fp(50, 1, "~/.local/bin/claude", []string{"claude"})
+	child := fp(51, 50, "/bin/zsh", []string{"zsh", "-c", "make"})
+	grand := fp(52, 51, "/usr/bin/make", []string{"make"})
+	marked := fp(53, 1, "/bin/sleep", []string{"sleep", "9"}, "CLAUDECODE")
+	hermesChild := fp(54, 1, "/usr/bin/python3", []string{"python3", "-m", "browser_harness.daemon"}, "HERMES_SPAWN")
+	chrome := fp(55, 1, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", []string{"Google Chrome", "--headless"})
+	helper := fp(56, 55, "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)", []string{"Google Chrome Helper (Renderer)", "--type=renderer"})
+	tm := fp(57, 1, "/opt/homebrew/bin/tmux", []string{"tmux"})
+	underTmux := fp(58, 57, "/bin/zsh", []string{"zsh"})
+	s := proc.NewFakeSnapshot(1000, 501, time.Now(), sess, child, grand, marked, hermesChild, chrome, helper, tm, underTmux)
+	res := Classify(s, nil)
+	check := func(pid int, h taxonomy.Harness, r taxonomy.Role) {
+		t.Helper()
+		it := res.Items[pid]
+		if it.Harness != h || it.Role != r {
+			t.Errorf("pid %d: got %s/%s, want %s/%s", pid, it.Harness, it.Role, h, r)
+		}
+	}
+	check(51, taxonomy.HarnessClaude, taxonomy.RoleSubprocess)
+	check(52, taxonomy.HarnessClaude, taxonomy.RoleSubprocess)
+	check(53, taxonomy.HarnessClaude, taxonomy.RoleSubprocess)
+	check(54, taxonomy.HarnessHermes, taxonomy.RoleHelper)
+	check(56, taxonomy.HarnessBrowser, taxonomy.RoleBrowser)
+	check(58, taxonomy.HarnessNone, taxonomy.RoleNone)
+}
+
+func withService(p *proc.Process, label string) *proc.Process {
+	p.ServiceLabel = label
+	p.LaunchedUnder = label
+	return p
+}
+
+func TestServiceLabelNamespace(t *testing.T) {
+	tunnel := withService(fp(60, 1, "/opt/homebrew/bin/cloudflared", []string{"cloudflared", "tunnel"}), "ai.openclaw.cloudflared")
+	gw := withService(fp(61, 1, "/opt/homebrew/bin/node", []string{"node", "/x/index.js"}), "ai.openclaw.dev")
+	wrapper := withService(fp(62, 1, "/usr/bin/osascript", []string{"osascript", "-e", "x"}), "ai.hermes.gateway")
+	for _, c := range []struct {
+		p    *proc.Process
+		role taxonomy.Role
+	}{{tunnel, taxonomy.RoleHelper}, {gw, taxonomy.RoleGateway}, {wrapper, taxonomy.RoleGateway}} {
+		s := proc.NewFakeSnapshot(1000, 501, time.Now(), c.p)
+		if r := recognize(c.p, s); r.Role != c.role {
+			t.Errorf("%s: role %s want %s", c.p.Executable, r.Role, c.role)
+		}
+	}
+}

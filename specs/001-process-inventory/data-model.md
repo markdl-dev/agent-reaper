@@ -68,6 +68,8 @@ Equality: all four fields equal. Two snapshots disagree ⇒ process treated as g
    override removes that class) ⇒ `protected`.
 5. Detached + supervised-child marker + harness supervisor running ⇒ `protected`
    (`harness-supervised`).
+5a. Detached with a non-worker role (session, gateway, multiplexer, runtime) ⇒ `unknown`
+   ("detached agent session; abandonment cannot be established").
 6. Attached to a live parent ⇒ `in-use`.
 7. Any required evidence missing ⇒ `unknown`.
 8. Busy, younger than grace, has TTY, zombie/stopped ⇒ `in-use` (zombie/stopped: `unknown`).
@@ -81,12 +83,14 @@ Equality: all four fields equal. Two snapshots disagree ⇒ process treated as g
 | version | int | 1 |
 | sampling.window | duration | 1s (bounds 0–10s; 0 disables ⇒ activity unknown) |
 | sampling.idle_cpu_percent | float | 1.0 (bounds 0–100) |
-| classify.grace_period | duration | 10m (bounds 1m–24h) |
+| classify.grace_period | duration | 10m (bounds 5s–24h) |
 | protect | []Rule {name, executable?, service_label?, harness?, role?, reason} | [] |
 | override | []Override {name, unprotect_class, reason} | [] |
 
 Built-in classes: `self`, `other-user`, `service`, `gateway`, `harness-supervised`,
-`multiplexer`, `runtime`, `terminal`, `live-parent-mcp` (descendant of a live session).
+`multiplexer`, `runtime`, `terminal`, `live-parent-mcp` (descendant of a live session),
+`harness-browser` (automation browser attached under a live agent harness),
+`live-session-child` (agent subprocess/helper whose agent parent is alive).
 
 ## Capability
 

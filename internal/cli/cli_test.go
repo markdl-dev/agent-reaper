@@ -1,0 +1,85 @@
+package cli
+
+import (
+	"bytes"
+	"errors"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/proc"
+)
+
+func withFake(t *testing.T, snap *proc.Snapshot, err error) {
+	t.Helper()
+	old := newCollector
+	newCollector = func() proc.Collector { return proc.FakeCollector{Snap: snap, Err: err} }
+	t.Cleanup(func() { newCollector = old })
+}
+
+func run(args ...string) (int, string, string) {
+	var so, se bytes.Buffer
+	code := Main(args, &so, &se)
+	return code, so.String(), se.String()
+}
+
+func noPolicy(t *testing.T) string { return filepath.Join(t.TempDir(), "absent.toml") }
+
+func TestExplainIdentityChangedAndGone(t *testing.T) {
+	s := proc.NewFakeSnapshot(1, 501, time.Now())
+	s.Changed[4242] = true
+	withFake(t, s, nil)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if code, _, se := run("explain", "4242"); code != ExitNotFound || !strings.Contains(se, "changed identity") {
+		t.Errorf("changed: %d %q", code, se)
+	}
+	if code, _, se := run("explain", "4243"); code != ExitNotFound || !strings.Contains(se, "not found (gone)") {
+		t.Errorf("gone: %d %q", code, se)
+	}
+}
+
+func TestExplainShowsUnknownReasons(t *testing.T) {
+	p := proc.FakeProcess(77, 1, 501, "/opt/homebrew/bin/node", []string{"npm exec @x/mcp-server"}, "CLAUDECODE")
+	p.CPUPercent = nil
+	s := proc.NewFakeSnapshot(1, 501, time.Now(), p)
+	s.SamplingAvailable = false
+	s.SamplingError = "ps failed"
+	withFake(t, s, nil)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	code, so, _ := run("explain", strconv.Itoa(77))
+	if code != ExitOK || !strings.Contains(so, "Verdict: UNKNOWN") || !strings.Contains(so, "Missing evidence:") || !strings.Contains(so, "ps failed") {
+		t.Errorf("explain unknown: %d\n%s", code, so)
+	}
+}
+
+func TestCollectorFailure(t *testing.T) {
+	withFake(t, nil, errors.New("sysctl denied"))
+	// explicit missing policy is a policy error (exit 4) before collection
+	if code, _, _ := run("scan", "--policy", noPolicy(t)); code != ExitPolicy {
+		t.Errorf("explicit missing policy: %d", code)
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if code, _, se := run("scan"); code != ExitRuntime || !strings.Contains(se, "sysctl denied") {
+		t.Errorf("collector failure: %d %q", code, se)
+	}
+}
+
+func TestParse(t *testing.T) {
+	o, err := parse([]string{"--json", "explain", "12", "--sample=2s", "--policy", "/x.toml"})
+	if err != nil || o.cmd != "explain" || o.positional[0] != "12" || !o.json || *o.sample != 2*time.Second || o.policy != "/x.toml" || !o.policySet {
+		t.Fatalf("parse: %+v %v", o, err)
+	}
+	for _, bad := range [][]string{{"--policy"}, {"--json=1"}, {"--sample", "x"}, {"--verdict", "maybe"}, {"--nope"}, {"--policy="}} {
+		if _, err := parse(bad); err == nil {
+			t.Errorf("expected error for %v", bad)
+		}
+	}
+	if code, so, _ := run("--help"); code != ExitOK || !strings.Contains(so, "read-only") {
+		t.Errorf("help: %d", code)
+	}
+	if code, _, _ := run(); code != ExitUsage {
+		t.Errorf("no args: %d", code)
+	}
+}

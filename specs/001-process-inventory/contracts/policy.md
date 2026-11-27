@@ -10,7 +10,7 @@ window = "1s"             # 0s..10s; "0s" disables activity sampling
 idle_cpu_percent = 1.0    # 0..100
 
 [classify]
-grace_period = "10m"      # 1m..24h
+grace_period = "10m"      # 5s..24h
 
 [[protect]]
 name = "my-backup-agent"
@@ -28,5 +28,6 @@ reason = "Testing only"
 
 Rules: each `[[protect]]` needs `name`, `reason` and at least one matcher; matchers within
 one rule are ANDed. Built-in classes: `self`, `other-user`, `service`, `gateway`,
-`harness-supervised`, `multiplexer`, `runtime`, `terminal`, `live-parent-mcp`.
+`harness-supervised`, `multiplexer`, `runtime`, `terminal`, `live-parent-mcp`,
+`harness-browser`, `live-session-child`.
 `self` and `other-user` cannot be overridden (error).

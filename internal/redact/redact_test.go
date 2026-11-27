@@ -1,0 +1,114 @@
+package redact
+
+import (
+	"strings"
+	"testing"
+)
+
+const home = "/Users/alice"
+
+func TestArgvSecretFlags(t *testing.T) {
+	r := New(home)
+	cases := []struct {
+		in   []string
+		want []string
+	}{
+		{[]string{"tool", "--token=abc123"}, []string{"tool", "--token=" + Mask}},
+		{[]string{"tool", "--api-key", "abc123", "--verbose"}, []string{"tool", "--api-key", Mask, "--verbose"}},
+		{[]string{"tool", "-password", "hunter2"}, []string{"tool", "-password", Mask}},
+		{[]string{"tool", "--client_secret=xyz"}, []string{"tool", "--client_secret=" + Mask}},
+		{[]string{"tool", "--auth", "--next"}, []string{"tool", "--auth", "--next"}},
+		{[]string{"env", "OPENAI_API_KEY=sk-live", "GITHUB_TOKEN=x", "PATH=/bin"}, []string{"env", "OPENAI_API_KEY=" + Mask, "GITHUB_TOKEN=" + Mask, "PATH=/bin"}},
+		{[]string{"tool", "--port", "8080"}, []string{"tool", "--port", "8080"}},
+	}
+	for _, c := range cases {
+		got := r.Argv(c.in)
+		if strings.Join(got, " ") != strings.Join(c.want, " ") {
+			t.Errorf("Argv(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestStringTokenFormats(t *testing.T) {
+	r := New(home)
+	secrets := []string{
+		"sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWx",
+		"sk-proj-ABCDEFGHIJKLMNOPQRSTUV123",
+		"ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123",
+		"github_pat_11ABCDEFG0123456789_abcdefghijkl",
+		"xoxb-1234567890-abcdefghij",
+		"AKIAABCDEFGHIJKLMNOP",
+		"AIzaSyA1234567890abcdefghijklmnopqrstu",
+		"glpat-abcdefghij0123456789",
+		"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+		"Q2hhbmdlTWVQbGVhc2VUaGlzSXNBU2VjcmV0MTIzNDU2Nzg5",
+	}
+	for _, s := range secrets {
+		out := r.String("value " + s + " end")
+		if strings.Contains(out, s) {
+			t.Errorf("secret %q not redacted: %q", s, out)
+		}
+		if !strings.Contains(out, Mask) {
+			t.Errorf("mask missing for %q: %q", s, out)
+		}
+	}
+}
+
+func TestBearerAndURLs(t *testing.T) {
+	r := New(home)
+	in := "curl -H Authorization: Bearer abcdefghijklmnop https://user:pa55word@example.com/x?token=zzz&page=2"
+	out := r.String(in)
+	for _, bad := range []string{"abcdefghijklmnop", "pa55word", "user:", "token=zzz"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("%q leaked in %q", bad, out)
+		}
+	}
+	if !strings.Contains(out, "page=2") || !strings.Contains(out, "example.com") {
+		t.Errorf("over-redacted: %q", out)
+	}
+}
+
+func TestHomePath(t *testing.T) {
+	r := New(home)
+	if got := r.String("/Users/alice/code/x and /Users/alicex/y"); got != "~/code/x and /Users/alicex/y" {
+		t.Errorf("got %q", got)
+	}
+	if got := r.Path("/Users/alice"); got != "~" {
+		t.Errorf("got %q", got)
+	}
+	if got := New("").String("/Users/alice/x"); got != "/Users/alice/x" {
+		t.Errorf("empty home changed string: %q", got)
+	}
+}
+
+func TestSanitizeAndTruncate(t *testing.T) {
+	r := New(home)
+	got := r.Argv([]string{"a\nb\x00c\xff"})
+	if strings.ContainsAny(got[0], "\n\x00") || !strings.Contains(got[0], `\n`) {
+		t.Errorf("not sanitized: %q", got[0])
+	}
+	long := make([]string, 0, 100)
+	for i := 0; i < 100; i++ {
+		long = append(long, strings.Repeat("x", 100))
+	}
+	out := r.Argv(long)
+	total := 0
+	for _, a := range out {
+		total += len(a)
+	}
+	if total > MaxArgvBytes+len(TruncatedMarker) {
+		t.Errorf("not truncated: %d bytes", total)
+	}
+	if out[len(out)-1] != TruncatedMarker {
+		t.Errorf("missing truncation marker: %q", out[len(out)-1])
+	}
+}
+
+func TestNoFalsePositivesOnOrdinaryArgs(t *testing.T) {
+	r := New(home)
+	in := []string{"node", "/opt/app/server.js", "--port=3000", "--host", "127.0.0.1", "build", "short-hash-abc123"}
+	got := r.Argv(in)
+	if strings.Join(got, " ") != strings.Join(in, " ") {
+		t.Errorf("ordinary args changed: %q", got)
+	}
+}

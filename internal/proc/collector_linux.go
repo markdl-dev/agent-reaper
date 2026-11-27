@@ -1,0 +1,257 @@
+//go:build linux
+
+package proc
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/redact"
+)
+
+// clkTck is USER_HZ, fixed at 100 on all mainstream Linux ABIs.
+const clkTck = 100
+
+// NewCollector returns the platform collector.
+func NewCollector() Collector { return linuxCollector{root: "/proc"} }
+
+type linuxCollector struct{ root string }
+
+type statEntry struct {
+	pid, ppid, pgid int
+	state           State
+	tty             bool
+	startTicks      uint64
+	cpuTicks        uint64
+	rssPages        int64
+	comm            string
+}
+
+func parseStat(b []byte) (statEntry, error) {
+	var e statEntry
+	open := bytes.IndexByte(b, '(')
+	closeIdx := bytes.LastIndexByte(b, ')')
+	if open < 0 || closeIdx < open {
+		return e, fmt.Errorf("malformed stat")
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b[:open])))
+	if err != nil {
+		return e, err
+	}
+	e.pid, e.comm = pid, string(b[open+1:closeIdx])
+	f := strings.Fields(string(b[closeIdx+1:]))
+	if len(f) < 22 {
+		return e, fmt.Errorf("short stat")
+	}
+	switch f[0] {
+	case "R":
+		e.state = StateRunning
+	case "S", "D", "I":
+		e.state = StateSleeping
+	case "T", "t":
+		e.state = StateStopped
+	case "Z", "X":
+		e.state = StateZombie
+	default:
+		e.state = StateUnknown
+	}
+	e.ppid, _ = strconv.Atoi(f[1])
+	e.pgid, _ = strconv.Atoi(f[2])
+	tty, _ := strconv.Atoi(f[4])
+	e.tty = tty != 0
+	ut, _ := strconv.ParseUint(f[11], 10, 64)
+	st, _ := strconv.ParseUint(f[12], 10, 64)
+	e.cpuTicks = ut + st
+	e.startTicks, _ = strconv.ParseUint(f[19], 10, 64)
+	e.rssPages, _ = strconv.ParseInt(f[21], 10, 64)
+	return e, nil
+}
+
+func (c linuxCollector) bootTime() (time.Time, error) {
+	b, err := os.ReadFile(filepath.Join(c.root, "stat"))
+	if err != nil {
+		return time.Time{}, err
+	}
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	for sc.Scan() {
+		if v, ok := strings.CutPrefix(sc.Text(), "btime "); ok {
+			n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			if err != nil {
+				return time.Time{}, err
+			}
+			return time.Unix(n, 0), nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("btime not found")
+}
+
+func (c linuxCollector) readStats() (map[int]statEntry, error) {
+	ents, err := os.ReadDir(c.root)
+	if err != nil {
+		return nil, err
+	}
+	out := map[int]statEntry{}
+	for _, d := range ents {
+		pid, err := strconv.Atoi(d.Name())
+		if err != nil {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(c.root, d.Name(), "stat"))
+		if err != nil {
+			continue
+		}
+		if e, err := parseStat(b); err == nil && e.pid == pid {
+			out[pid] = e
+		}
+	}
+	return out, nil
+}
+
+func readUID(path string) (int, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return -1, err
+	}
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	for sc.Scan() {
+		if v, ok := strings.CutPrefix(sc.Text(), "Uid:"); ok {
+			f := strings.Fields(v)
+			if len(f) >= 2 {
+				return strconv.Atoi(f[1]) // effective uid
+			}
+		}
+	}
+	return -1, fmt.Errorf("uid not found")
+}
+
+func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, error) {
+	r := redact.New(opt.Home)
+	boot, err := c.bootTime()
+	if err != nil {
+		return nil, fmt.Errorf("boot time: %w", err)
+	}
+	pageKiB := int64(os.Getpagesize() / 1024)
+	t0, err := c.readStats()
+	if err != nil {
+		return nil, err
+	}
+	snap := &Snapshot{
+		Taken:           time.Now(),
+		Platform:        "linux",
+		SelfPID:         os.Getpid(),
+		CurrentUID:      os.Getuid(),
+		Processes:       map[int]*Process{},
+		Changed:         map[int]bool{},
+		SamplingWindow:  opt.SampleWindow,
+		ServiceMapError: "service-manager membership is not available on linux",
+		SubreaperPIDs:   map[int]bool{},
+	}
+	startOf := func(e statEntry) time.Time {
+		return boot.Add(time.Duration(e.startTicks) * time.Second / clkTck)
+	}
+	for pid, e := range t0 {
+		dir := filepath.Join(c.root, strconv.Itoa(pid))
+		uid, err := readUID(filepath.Join(dir, "status"))
+		if err != nil {
+			continue
+		}
+		p := &Process{
+			Identity: Identity{PID: pid, StartTime: startOf(e), UID: uid},
+			PPID:     e.ppid, PGID: e.pgid, Comm: e.comm, HasTTY: e.tty, State: e.state,
+		}
+		rss := e.rssPages * pageKiB
+		p.RSSKiB = &rss
+		if uid != snap.CurrentUID {
+			p.ReadError = "owned by another user"
+		} else {
+			cmd, err1 := os.ReadFile(filepath.Join(dir, "cmdline"))
+			env, err2 := os.ReadFile(filepath.Join(dir, "environ"))
+			exe, err3 := os.Readlink(filepath.Join(dir, "exe"))
+			switch {
+			case err1 != nil:
+				p.ReadError = "process details unreadable: " + err1.Error()
+			case err2 != nil:
+				p.ReadError = "process environment unreadable: " + err2.Error()
+			default:
+				if err3 == nil {
+					p.Executable = r.Path(exe)
+				}
+				p.Argv = r.Argv(splitNUL(cmd))
+				for _, kv := range splitNUL(env) {
+					if k, v, ok := strings.Cut(kv, "="); ok && k != "" {
+						p.EnvKeys = append(p.EnvKeys, k)
+						if k == "XPC_SERVICE_NAME" && v != "" && v != "0" {
+							p.LaunchedUnder = v
+						}
+					}
+				}
+				p.DetailsReadable = true
+			}
+		}
+		if p.Executable == "" {
+			p.Executable = e.comm
+		}
+		if e.comm == "systemd" && e.pid != 1 {
+			snap.SubreaperPIDs[pid] = true
+		}
+		snap.Processes[pid] = p
+	}
+
+	if opt.SampleWindow > 0 {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(opt.SampleWindow):
+		}
+		snap.SamplingAvailable = true
+	} else {
+		snap.SamplingError = "sampling disabled"
+	}
+	t1, err := c.readStats()
+	if err != nil {
+		return nil, err
+	}
+	for pid, p := range snap.Processes {
+		e, ok := t1[pid]
+		if !ok {
+			delete(snap.Processes, pid)
+			continue
+		}
+		if !startOf(e).Equal(p.StartTime) {
+			delete(snap.Processes, pid)
+			snap.Changed[pid] = true
+			continue
+		}
+		if opt.SampleWindow > 0 {
+			before := t0[pid].cpuTicks
+			delta := float64(0)
+			if e.cpuTicks > before {
+				delta = float64(e.cpuTicks - before)
+			}
+			cpu := delta / clkTck / opt.SampleWindow.Seconds() * 100
+			p.CPUPercent = &cpu
+		}
+		p.PPID, p.PGID, p.State, p.HasTTY = e.ppid, e.pgid, e.state, e.tty
+	}
+	return snap, nil
+}
+
+func splitNUL(b []byte) []string {
+	b = bytes.TrimRight(b, "\x00")
+	if len(b) == 0 {
+		return nil
+	}
+	parts := bytes.Split(b, []byte{0})
+	out := make([]string, len(parts))
+	for i, p := range parts {
+		out[i] = string(p)
+	}
+	return out
+}

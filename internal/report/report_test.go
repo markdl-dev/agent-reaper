@@ -1,0 +1,71 @@
+package report
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/classify"
+	"github.com/markdl-dev/agent-reaper/internal/policy"
+	"github.com/markdl-dev/agent-reaper/internal/proc"
+)
+
+func result(t *testing.T) *classify.Result {
+	t.Helper()
+	orphan := proc.FakeProcess(100, 1, 501, "/opt/homebrew/bin/node", []string{"npm exec @x/mcp-server"}, "CLAUDECODE")
+	other := proc.FakeProcess(101, 1, 501, "/bin/cat", []string{"cat"})
+	pol, err := policy.Parse([]byte("version = 1\n[[override]]\nname = \"lab\"\nunprotect_class = \"multiplexer\"\nreason = \"why\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return classify.Classify(proc.NewFakeSnapshot(9, 501, time.Now(), orphan, other), pol)
+}
+
+func TestJSONDocument(t *testing.T) {
+	var b bytes.Buffer
+	if err := WriteJSON(&b, result(t), Filter{}); err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b.Bytes(), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m["schema_version"].(float64) != 1 || m["generated_at"] == nil {
+		t.Fatalf("top level: %v", m)
+	}
+	if _, dup := m["GeneratedAt"]; dup {
+		t.Fatal("GeneratedAt must not be emitted twice")
+	}
+	procs := m["processes"].([]any)
+	if len(procs) != 1 {
+		t.Fatalf("default filter should hide not-agent: %d", len(procs))
+	}
+	if len(m["policy"].(map[string]any)["overrides"].([]any)) != 1 {
+		t.Fatal("overrides missing")
+	}
+	b.Reset()
+	_ = WriteJSON(&b, result(t), Filter{All: true})
+	_ = json.Unmarshal(b.Bytes(), &m)
+	if len(m["processes"].([]any)) != 2 {
+		t.Fatal("--all should include not-agent")
+	}
+}
+
+func TestTableBannerAndOrder(t *testing.T) {
+	var b bytes.Buffer
+	if err := WriteTable(&b, result(t), Filter{All: true}); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	if !strings.HasPrefix(out, "WARNING: built-in protections disabled") {
+		t.Errorf("banner missing:\n%s", out)
+	}
+	if strings.Index(out, "orphan-candidate") > strings.Index(out, "not-agent") {
+		t.Errorf("orphan candidates must be listed first:\n%s", out)
+	}
+	if !strings.Contains(out, "read-only") {
+		t.Error("footer missing")
+	}
+}

@@ -1,0 +1,211 @@
+// Package redact removes secrets from process command lines and free text
+// before anything is rendered, stored or logged (constitution Principle VI).
+package redact
+
+import (
+	"regexp"
+	"strings"
+	"unicode/utf8"
+)
+
+// Mask replaces every redacted value.
+const Mask = "[REDACTED]"
+
+// MaxArgvBytes bounds the total size of a rendered argument list.
+const MaxArgvBytes = 4096
+
+// TruncatedMarker is appended when an argument list is truncated.
+const TruncatedMarker = "…[truncated]"
+
+// Redactor redacts secrets and shortens home-directory paths.
+type Redactor struct {
+	home string
+}
+
+// New returns a Redactor; home may be empty to disable path shortening.
+func New(home string) *Redactor {
+	return &Redactor{home: strings.TrimRight(home, "/")}
+}
+
+var secretWords = []string{
+	"token", "secret", "passw", "pwd", "apikey", "api_key", "api-key", "credential",
+	"cookie", "bearer", "jwt", "privatekey", "private_key", "private-key", "dsn",
+}
+
+var secretParts = map[string]bool{
+	"key": true, "auth": true, "authorization": true, "session": true, "sessionid": true,
+	"pass": true, "sig": true, "signature": true, "private": true,
+}
+
+// SecretName reports whether an option or variable name suggests a secret value.
+func SecretName(name string) bool {
+	n := strings.ToLower(strings.TrimLeft(name, "-"))
+	if n == "" {
+		return false
+	}
+	for _, w := range secretWords {
+		if strings.Contains(n, w) {
+			return true
+		}
+	}
+	for _, p := range strings.FieldsFunc(n, func(r rune) bool { return r == '-' || r == '_' || r == '.' }) {
+		if secretParts[p] {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	envAssign = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)=`)
+	patterns  = []*regexp.Regexp{
+		regexp.MustCompile(`sk-(?:ant-|proj-)?[A-Za-z0-9_\-]{16,}`),
+		regexp.MustCompile(`gh[pousr]_[A-Za-z0-9]{20,}`),
+		regexp.MustCompile(`github_pat_[A-Za-z0-9_]{20,}`),
+		regexp.MustCompile(`xox[abprs]-[A-Za-z0-9\-]{10,}`),
+		regexp.MustCompile(`AKIA[0-9A-Z]{16}`),
+		regexp.MustCompile(`AIza[0-9A-Za-z_\-]{30,}`),
+		regexp.MustCompile(`glpat-[A-Za-z0-9_\-]{20,}`),
+		regexp.MustCompile(`eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}`),
+	}
+	schemeValue = regexp.MustCompile(`(?i)\b(bearer|basic|token)\s+[A-Za-z0-9._~+/=\-]{8,}`)
+	urlUserinfo = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.\-]*://)[^/@\s]+@`)
+	queryParam  = regexp.MustCompile(`(?i)([?&;][A-Za-z0-9_.\-]*(?:token|key|secret|password|passwd|auth|sig|signature|session)[A-Za-z0-9_.\-]*=)[^&;\s#]+`)
+	highEntropy = regexp.MustCompile(`[A-Za-z0-9_\-+=]{32,}`)
+)
+
+// Argv returns a redacted, sanitised and size-bounded copy of argv.
+func (r *Redactor) Argv(argv []string) []string {
+	out := make([]string, 0, len(argv))
+	maskNext := false
+	for i, a := range argv {
+		a = sanitize(a)
+		switch {
+		case maskNext && !strings.HasPrefix(a, "-"):
+			a = Mask
+		case i > 0 && strings.HasPrefix(a, "-") && strings.Contains(a, "="):
+			name, _, _ := strings.Cut(a, "=")
+			if SecretName(name) {
+				a = name + "=" + Mask
+			}
+		case i > 0 && strings.HasPrefix(a, "-"):
+			// handled below via maskNext
+		default:
+			if m := envAssign.FindStringSubmatch(a); m != nil && SecretName(m[1]) {
+				a = m[1] + "=" + Mask
+			}
+		}
+		maskNext = i > 0 && strings.HasPrefix(a, "-") && !strings.Contains(a, "=") && SecretName(a)
+		out = append(out, r.String(a))
+	}
+	return truncate(out)
+}
+
+// String redacts secrets inside free text and shortens home-directory paths.
+func (r *Redactor) String(s string) string {
+	s = sanitize(s)
+	s = urlUserinfo.ReplaceAllString(s, "${1}"+Mask+"@")
+	s = queryParam.ReplaceAllString(s, "${1}"+Mask)
+	s = schemeValue.ReplaceAllString(s, "${1} "+Mask)
+	for _, p := range patterns {
+		s = p.ReplaceAllString(s, Mask)
+	}
+	s = highEntropy.ReplaceAllStringFunc(s, func(tok string) string {
+		if tok == Mask || !hasLetterAndDigit(tok) {
+			return tok
+		}
+		return Mask
+	})
+	return r.Path(s)
+}
+
+// Path replaces occurrences of the home directory with "~".
+func (r *Redactor) Path(s string) string {
+	if r.home == "" || r.home == "/" {
+		return s
+	}
+	var b strings.Builder
+	for {
+		i := strings.Index(s, r.home)
+		if i < 0 {
+			b.WriteString(s)
+			return b.String()
+		}
+		end := i + len(r.home)
+		if end == len(s) || s[end] == '/' || !isPathChar(s[end]) {
+			b.WriteString(s[:i])
+			b.WriteString("~")
+		} else {
+			b.WriteString(s[:end])
+		}
+		s = s[end:]
+	}
+}
+
+func isPathChar(c byte) bool {
+	return c == '-' || c == '_' || c == '.' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+func hasLetterAndDigit(s string) bool {
+	var l, d bool
+	for _, c := range s {
+		switch {
+		case c >= '0' && c <= '9':
+			d = true
+		case (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'):
+			l = true
+		}
+	}
+	return l && d
+}
+
+func sanitize(s string) string {
+	if !utf8.ValidString(s) {
+		s = strings.ToValidUTF8(s, "�")
+	}
+	if !strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return s
+	}
+	var b strings.Builder
+	for _, c := range s {
+		switch {
+		case c == '\n':
+			b.WriteString(`\n`)
+		case c == '\t':
+			b.WriteString(`\t`)
+		case c == '\r':
+			b.WriteString(`\r`)
+		case c < 0x20 || c == 0x7f:
+			b.WriteString(`\x`)
+			b.WriteString(hex2(byte(c)))
+		default:
+			b.WriteRune(c)
+		}
+	}
+	return b.String()
+}
+
+func hex2(c byte) string {
+	const digits = "0123456789abcdef"
+	return string([]byte{digits[c>>4], digits[c&0xf]})
+}
+
+func truncate(argv []string) []string {
+	total := 0
+	for i, a := range argv {
+		if total+len(a) > MaxArgvBytes {
+			rest := MaxArgvBytes - total
+			out := append([]string{}, argv[:i]...)
+			if rest > 0 {
+				cut := a[:rest]
+				for !utf8.ValidString(cut) && len(cut) > 0 {
+					cut = cut[:len(cut)-1]
+				}
+				out = append(out, cut)
+			}
+			return append(out, TruncatedMarker)
+		}
+		total += len(a)
+	}
+	return argv
+}

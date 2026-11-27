@@ -1,0 +1,282 @@
+package classify
+
+import (
+	"testing"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/policy"
+	"github.com/markdl-dev/agent-reaper/internal/proc"
+	"github.com/markdl-dev/agent-reaper/internal/taxonomy"
+)
+
+const self = 9000
+
+func busy(p *proc.Process) *proc.Process {
+	v := 50.0
+	p.CPUPercent = &v
+	return p
+}
+
+func classify(t *testing.T, pol *policy.Policy, ps ...*proc.Process) *Result {
+	t.Helper()
+	me := fp(self, 8999, "/usr/local/bin/agent-reaper", []string{"agent-reaper", "scan"})
+	shell := fp(8999, 1, "/bin/zsh", []string{"zsh"})
+	all := append([]*proc.Process{me, shell}, ps...)
+	return Classify(proc.NewFakeSnapshot(self, 501, time.Now(), all...), pol)
+}
+
+func want(t *testing.T, r *Result, pid int, verdict string) *Item {
+	t.Helper()
+	it := r.Items[pid]
+	if it == nil {
+		t.Fatalf("pid %d missing", pid)
+	}
+	if it.Verdict != verdict {
+		t.Errorf("pid %d (%s): verdict %s (%s), want %s; evidence=%+v missing=%+v", pid, it.Process.Executable, it.Verdict, it.Reason, verdict, it.Evidence, it.Missing)
+	}
+	if it.Verdict != taxonomy.VerdictNotAgent && it.Reason == "" {
+		t.Errorf("pid %d: empty reason", pid)
+	}
+	return it
+}
+
+func orphanMCP(pid int, env ...string) *proc.Process {
+	return fp(pid, 1, "/opt/homebrew/bin/node", []string{"npm exec @modelcontextprotocol/server-memory"}, env...)
+}
+
+func TestGenuineOrphanCandidate(t *testing.T) {
+	r := classify(t, nil, orphanMCP(100, "CLAUDECODE"))
+	it := want(t, r, 100, taxonomy.VerdictOrphanCandidate)
+	codes := map[string]bool{}
+	for _, e := range it.Evidence {
+		codes[e.Code] = true
+	}
+	for _, c := range []string{"detached", "not-service", "idle", "past-grace", "no-tty", "owned", "worker-role", "no-protection"} {
+		if !codes[c] {
+			t.Errorf("missing supporting evidence %q: %+v", c, it.Evidence)
+		}
+	}
+}
+
+// H03: age, no TTY, memory must not make a live-parent MCP server an orphan.
+func TestLiveParentMCPProtected(t *testing.T) {
+	sess := fp(200, 8999, "~/.local/bin/claude", []string{"claude"})
+	mcp := fp(201, 200, "/opt/homebrew/bin/node", []string{"npm exec @modelcontextprotocol/server-memory"})
+	r := classify(t, nil, sess, mcp)
+	it := want(t, r, 201, taxonomy.VerdictProtected)
+	if it.Protection.Class != taxonomy.ClassLiveParentMCP {
+		t.Errorf("class %s", it.Protection.Class)
+	}
+}
+
+// H05: text in argv never makes a process an agent.
+func TestDecoyTextNotAgent(t *testing.T) {
+	d := fp(300, 1, "/usr/bin/python3", []string{"python3", "w.py", "claude", "mcp", "stream-json", "--session-id", "x"})
+	r := classify(t, nil, d)
+	want(t, r, 300, taxonomy.VerdictNotAgent)
+}
+
+func TestServiceManagedProtected(t *testing.T) {
+	p := orphanMCP(400, "CLAUDECODE")
+	p.ServiceLabel = "com.example.mcp"
+	r := classify(t, nil, p)
+	if it := want(t, r, 400, taxonomy.VerdictProtected); it.Protection.Class != taxonomy.ClassService {
+		t.Errorf("class %s", it.Protection.Class)
+	}
+}
+
+func TestLaunchedUnderIsNotMembership(t *testing.T) {
+	p := orphanMCP(401, "CLAUDECODE")
+	p.LaunchedUnder = "application.com.googlecode.iterm2.1"
+	r := classify(t, nil, p)
+	want(t, r, 401, taxonomy.VerdictOrphanCandidate)
+}
+
+func TestMultiplexerAndRuntimeAndGateway(t *testing.T) {
+	tm := fp(500, 1, "/opt/homebrew/bin/tmux", []string{"tmux"})
+	col := fp(501, 1, "/opt/homebrew/bin/colima", []string{"colima"})
+	gw := fp(502, 1, "/opt/homebrew/bin/node", []string{"node", "/x/node_modules/openclaw/dist/index.js", "gateway"})
+	gwChild := fp(503, 502, "/opt/homebrew/bin/node", []string{"npm exec some-mcp-server"})
+	gwGrand := fp(504, 503, "/bin/sh", []string{"sh"})
+	r := classify(t, nil, tm, col, gw, gwChild, gwGrand)
+	want(t, r, 500, taxonomy.VerdictProtected)
+	want(t, r, 501, taxonomy.VerdictProtected)
+	want(t, r, 502, taxonomy.VerdictProtected)
+	want(t, r, 503, taxonomy.VerdictProtected)
+	if it := want(t, r, 504, taxonomy.VerdictProtected); it.Protection.Class != taxonomy.ClassGateway && it.Protection.Class != taxonomy.ClassLiveSessionChild {
+		t.Errorf("grandchild protection class %s", it.Protection.Class)
+	}
+}
+
+func TestSupervisedChild(t *testing.T) {
+	gw := fp(600, 1, "/usr/bin/python3", []string{"python3", "-I", "-c", "x"})
+	gw.ServiceLabel = "ai.hermes.gateway"
+	daemon := fp(601, 1, "/usr/bin/python3", []string{"python3", "-m", "browser_harness.daemon"}, "HERMES_SPAWN")
+	r := classify(t, nil, gw, daemon)
+	if it := want(t, r, 601, taxonomy.VerdictProtected); it.Protection.Class != taxonomy.ClassHarnessSupervised {
+		t.Errorf("class %s", it.Protection.Class)
+	}
+	// Without a running supervisor the same daemon may become a candidate.
+	r2 := classify(t, nil, fp(602, 1, "/usr/bin/python3", []string{"python3", "-m", "browser_harness.daemon"}, "HERMES_SPAWN"))
+	want(t, r2, 602, taxonomy.VerdictOrphanCandidate)
+}
+
+// H04: detached agent sessions (e.g. stream-json runs) are never candidates.
+func TestDetachedSessionUnknown(t *testing.T) {
+	s := fp(700, 1, "~/.local/bin/claude", []string{"claude", "-p", "--output-format", "stream-json"})
+	r := classify(t, nil, s)
+	want(t, r, 700, taxonomy.VerdictUnknown)
+}
+
+func TestYoungBusyTTYZombie(t *testing.T) {
+	young := orphanMCP(800, "CLAUDECODE")
+	young.StartTime = time.Now().Add(-time.Minute)
+	hot := busy(orphanMCP(801, "CLAUDECODE"))
+	tty := orphanMCP(802, "CLAUDECODE")
+	tty.HasTTY = true
+	z := orphanMCP(803, "CLAUDECODE")
+	z.State = proc.StateZombie
+	r := classify(t, nil, young, hot, tty, z)
+	want(t, r, 800, taxonomy.VerdictInUse)
+	want(t, r, 801, taxonomy.VerdictInUse)
+	want(t, r, 802, taxonomy.VerdictInUse)
+	want(t, r, 803, taxonomy.VerdictUnknown)
+}
+
+func TestMissingEvidenceUnknown(t *testing.T) {
+	noCPU := orphanMCP(900, "CLAUDECODE")
+	noCPU.CPUPercent = nil
+	unreadable := orphanMCP(901, "CLAUDECODE")
+	unreadable.DetailsReadable = false
+	unreadable.ReadError = "permission denied"
+	r := classify(t, nil, noCPU, unreadable)
+	if it := want(t, r, 900, taxonomy.VerdictUnknown); len(it.Missing) == 0 {
+		t.Error("missing evidence not listed")
+	}
+	want(t, r, 901, taxonomy.VerdictUnknown)
+
+	s := proc.NewFakeSnapshot(self, 501, time.Now(), orphanMCP(902, "CLAUDECODE"))
+	s.ServiceMapAvailable = false
+	s.ServiceMapError = "launchctl failed"
+	if it := Classify(s, nil).Items[902]; it.Verdict != taxonomy.VerdictUnknown {
+		t.Errorf("no service map: %s", it.Verdict)
+	}
+}
+
+func TestOtherUserAndSelf(t *testing.T) {
+	o := orphanMCP(1000, "CLAUDECODE")
+	o.UID = 0
+	o.DetailsReadable = false
+	r := classify(t, nil, o)
+	if it := want(t, r, 1000, taxonomy.VerdictProtected); it.Protection.Class != taxonomy.ClassOtherUser {
+		t.Error("other-user class")
+	}
+	// self with agent marker is protected as self
+	me := fp(self, 1, "/usr/local/bin/agent-reaper", []string{"agent-reaper"}, "CLAUDECODE")
+	s := proc.NewFakeSnapshot(self, 501, time.Now(), me)
+	if it := Classify(s, nil).Items[self]; it.Verdict != taxonomy.VerdictProtected || it.Protection.Class != taxonomy.ClassSelf {
+		t.Errorf("self: %s", it.Verdict)
+	}
+}
+
+func TestOrphanTree(t *testing.T) {
+	root := orphanMCP(1100, "CLAUDECODE")
+	child := fp(1101, 1100, "/opt/homebrew/bin/node", []string{"node", "worker.js"})
+	r := classify(t, nil, root, child)
+	want(t, r, 1100, taxonomy.VerdictOrphanCandidate)
+	if it := want(t, r, 1101, taxonomy.VerdictOrphanCandidate); it.TreeRoot != 1100 {
+		t.Errorf("tree root %d", it.TreeRoot)
+	}
+	// A busy descendant blocks the whole tree.
+	root2 := orphanMCP(1200, "CLAUDECODE")
+	child2 := busy(fp(1201, 1200, "/opt/homebrew/bin/node", []string{"node", "worker.js"}))
+	r2 := classify(t, nil, root2, child2)
+	want(t, r2, 1200, taxonomy.VerdictInUse)
+	if r2.Items[1201].Verdict == taxonomy.VerdictOrphanCandidate {
+		t.Error("busy child must not be a candidate")
+	}
+	// A protected descendant blocks too.
+	root3 := orphanMCP(1300, "CLAUDECODE")
+	tmuxChild := fp(1301, 1300, "/opt/homebrew/bin/tmux", []string{"tmux"})
+	r3 := classify(t, nil, root3, tmuxChild)
+	want(t, r3, 1300, taxonomy.VerdictUnknown)
+	want(t, r3, 1301, taxonomy.VerdictProtected)
+}
+
+func TestOperatorRulesAndOverrides(t *testing.T) {
+	pol, err := policy.Parse([]byte(`version = 1
+[[protect]]
+name = "keep-memory"
+role = "mcp-server"
+harness = "claude-code"
+reason = "shared memory server"
+[[override]]
+name = "lab"
+unprotect_class = "multiplexer"
+reason = "lab"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := classify(t, pol, orphanMCP(1400, "CLAUDECODE"), fp(1401, 1, "/opt/homebrew/bin/tmux", []string{"tmux"}))
+	it := want(t, r, 1400, taxonomy.VerdictProtected)
+	if it.Protection.Class != taxonomy.ClassOperatorRule || it.Protection.Rule != "keep-memory" {
+		t.Errorf("rule protection: %+v", it.Protection)
+	}
+	// multiplexer override: tmux is a detached non-worker → unknown, not protected
+	want(t, r, 1401, taxonomy.VerdictUnknown)
+}
+
+func TestLinuxStyleSubreaper(t *testing.T) {
+	sysd := fp(1500, 1, "/usr/lib/systemd/systemd", []string{"/usr/lib/systemd/systemd", "--user"})
+	o := orphanMCP(1501, "CLAUDECODE")
+	o.PPID = 1500
+	s := proc.NewFakeSnapshot(self, 501, time.Now(), sysd, o)
+	s.SubreaperPIDs[1500] = true
+	s.ServiceMapAvailable = false
+	s.ServiceMapError = "not available on linux"
+	if it := Classify(s, nil).Items[1501]; it.Lineage != LineageDetached || it.Verdict != taxonomy.VerdictUnknown {
+		t.Errorf("linux subreaper orphan: lineage %s verdict %s", it.Lineage, it.Verdict)
+	}
+}
+
+func TestHarnessBrowserProtected(t *testing.T) {
+	sess := fp(1600, 8999, "~/.local/bin/claude", []string{"claude"})
+	chrome := fp(1601, 1600, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", []string{"Google Chrome", "--headless"})
+	helper := fp(1602, 1601, "/x/Google Chrome Helper (Renderer)", []string{"Google Chrome Helper (Renderer)", "--type=renderer"})
+	r := classify(t, nil, sess, chrome, helper)
+	if it := want(t, r, 1601, taxonomy.VerdictProtected); it.Protection.Class != taxonomy.ClassHarnessBrowser {
+		t.Errorf("class %s", it.Protection.Class)
+	}
+	want(t, r, 1602, taxonomy.VerdictProtected)
+}
+
+// FR-012: attached agent subprocesses of a live session are protected.
+func TestLiveSessionChildProtected(t *testing.T) {
+	sess := fp(1700, 8999, "~/.local/bin/claude", []string{"claude"})
+	sh := fp(1701, 1700, "/bin/zsh", []string{"zsh", "-c", "make"})
+	mk := fp(1702, 1701, "/usr/bin/make", []string{"make"})
+	plain := fp(1703, 8999, "/usr/bin/vim", []string{"vim"})
+	r := classify(t, nil, sess, sh, mk, plain)
+	for _, pid := range []int{1701, 1702} {
+		if it := want(t, r, pid, taxonomy.VerdictProtected); it.Protection.Class != taxonomy.ClassLiveSessionChild {
+			t.Errorf("pid %d class %s", pid, it.Protection.Class)
+		}
+	}
+	want(t, r, 1703, taxonomy.VerdictNotAgent)
+	// Attached to a non-agent parent stays in-use.
+	dev := fp(1800, 8999, "/opt/homebrew/bin/node", []string{"node", "/w/node_modules/vite/bin/vite.js"})
+	r2 := classify(t, nil, dev)
+	want(t, r2, 1800, taxonomy.VerdictInUse)
+}
+
+// An npm-exec launcher root with the real MCP server as its child is one orphan tree.
+func TestOrphanLauncherTree(t *testing.T) {
+	root := orphanMCP(1900, "CLAUDECODE")
+	server := fp(1901, 1900, "/opt/homebrew/bin/node", []string{"node", "/x/node_modules/@modelcontextprotocol/server-memory/dist/index.js"}, "CLAUDECODE")
+	r := classify(t, nil, root, server)
+	want(t, r, 1900, taxonomy.VerdictOrphanCandidate)
+	if it := want(t, r, 1901, taxonomy.VerdictOrphanCandidate); it.TreeRoot != 1900 {
+		t.Errorf("tree root %d", it.TreeRoot)
+	}
+}

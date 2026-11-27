@@ -220,7 +220,10 @@ nothing is written.
   `protected`, `in-use`, `orphan-candidate`, or `unknown`; non-agent processes MUST be
   reported as `not-agent` and are hidden from the default view.
 - **FR-009**: A process MUST be `orphan-candidate` only if all of the following hold:
-  it is agent-related; it is owned by the invoking user; its details were fully read; it
+  it is agent-related with a worker role (agent subprocess, helper, MCP server, browser,
+  or dev server — never an agent session, gateway, multiplexer or runtime itself, since a
+  detached session may be a deliberate background run); it is owned by the invoking user;
+  its details were fully read; it
   is detached (its launching parent has exited and it has been reparented to the init
   process); it is not managed by the service manager; it is idle over the sampling
   window; it is older than the start-up grace period; it has no controlling terminal; and
@@ -327,8 +330,9 @@ nothing is written.
 
 ## Assumptions
 
-- The start-up grace period defaults to 10 minutes and the activity-sampling window to 1
-  second; both are configurable within documented bounds. These defaults are assumptions
+- The start-up grace period defaults to 10 minutes (configurable from 5 seconds to 24
+  hours) and the activity-sampling window to 1 second (0–10 seconds); both are
+  configurable within documented bounds. These defaults are assumptions
   chosen to cover helpers that exit on their own shortly after losing their parent.
 - "Idle" means CPU time consumed during the sampling window is below a small threshold
   (default 1% of one core); the threshold is configurable.

@@ -1,0 +1,447 @@
+package classify
+
+import (
+	"fmt"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/policy"
+	"github.com/markdl-dev/agent-reaper/internal/proc"
+	"github.com/markdl-dev/agent-reaper/internal/taxonomy"
+)
+
+// Evidence effects.
+const (
+	Supports = "supports"
+	Blocks   = "blocks"
+)
+
+// Lineage and activity values.
+const (
+	LineageAttached = "attached"
+	LineageDetached = "detached"
+	LineageUnknown  = "unknown"
+	ActivityBusy    = "busy"
+	ActivityIdle    = "idle"
+	ActivityUnknown = "unknown"
+)
+
+// Evidence is one fact considered for a verdict (data-model.md Evidence).
+type Evidence struct {
+	Code   string `json:"code"`
+	Fact   string `json:"fact"`
+	Source string `json:"source"`
+	Effect string `json:"effect"`
+}
+
+// Protection names what protects a process.
+type Protection struct {
+	Class  string `json:"class"`
+	Rule   string `json:"rule,omitempty"`
+	Source string `json:"source"`
+}
+
+// Item is a classified process.
+type Item struct {
+	Process *proc.Process
+	Recognition
+	AgentRelated bool
+	Lineage      string
+	Activity     string
+	Verdict      string
+	Reason       string
+	Evidence     []Evidence
+	Missing      []Evidence
+	Protection   *Protection
+	TreeRoot     int
+}
+
+// Result is a classified snapshot.
+type Result struct {
+	Snapshot *proc.Snapshot
+	Policy   *policy.Policy
+	Items    map[int]*Item
+}
+
+type classifier struct {
+	s           *proc.Snapshot
+	pol         *policy.Policy
+	items       map[int]*Item
+	selfSet     map[int]bool
+	supervisors map[taxonomy.Harness]int
+}
+
+// Classify assigns a verdict to every process in the snapshot.
+func Classify(s *proc.Snapshot, pol *policy.Policy) *Result {
+	if pol == nil {
+		pol = policy.Default()
+	}
+	c := &classifier{s: s, pol: pol, items: map[int]*Item{}, selfSet: map[int]bool{s.SelfPID: true},
+		supervisors: map[taxonomy.Harness]int{}}
+	for _, a := range s.Ancestors(s.SelfPID) {
+		c.selfSet[a.PID] = true
+	}
+	for pid, p := range s.Processes {
+		c.items[pid] = &Item{Process: p, Recognition: recognize(p, s)}
+	}
+	for _, it := range c.items {
+		c.inherit(it)
+		it.AgentRelated = it.Harness != taxonomy.HarnessNone && it.Harness != taxonomy.HarnessTerminal
+		it.Lineage = c.lineage(it.Process)
+		it.Activity = c.activity(it.Process)
+	}
+	for _, it := range c.items {
+		if !taxonomy.AgentHarness(it.Harness) || it.Inherited {
+			continue
+		}
+		if it.Role == taxonomy.RoleGateway || (it.Role == taxonomy.RoleSession && it.Lineage == LineageAttached) {
+			c.supervisors[it.Harness] = it.Process.PID
+		}
+	}
+	for _, it := range c.items {
+		c.decide(it)
+	}
+	for _, it := range c.items {
+		if it.Verdict == taxonomy.VerdictOrphanCandidate && it.TreeRoot == 0 {
+			c.checkTree(it)
+		}
+	}
+	return &Result{Snapshot: s, Policy: pol, Items: c.items}
+}
+
+func (c *classifier) inherit(it *Item) {
+	if it.Harness != taxonomy.HarnessNone {
+		return
+	}
+	for _, a := range c.s.Ancestors(it.Process.PID) {
+		if a.PID == 1 {
+			return
+		}
+		ar := recognize(a, c.s)
+		if ar.Harness == taxonomy.HarnessNone {
+			continue
+		}
+		var r Recognition
+		switch {
+		case taxonomy.AgentHarness(ar.Harness):
+			r = Recognition{Harness: ar.Harness, Role: taxonomy.RoleSubprocess}
+		case ar.Role == taxonomy.RoleBrowser:
+			r = Recognition{Harness: taxonomy.HarnessBrowser, Role: taxonomy.RoleBrowser}
+		case ar.Role == taxonomy.RoleMCPServer, ar.Role == taxonomy.RoleDevServer:
+			r = Recognition{Harness: ar.Harness, Role: taxonomy.RoleHelper}
+		case ar.Role == taxonomy.RoleRuntime:
+			r = Recognition{Harness: ar.Harness, Role: taxonomy.RoleRuntime}
+		default:
+			return // multiplexers and terminals do not make their children agents
+		}
+		r.Rule = fmt.Sprintf("ancestor:%d:%s", a.PID, ar.Rule)
+		r.Inherited = true
+		it.Recognition = r
+		return
+	}
+}
+
+func (c *classifier) lineage(p *proc.Process) string {
+	if p.PPID == 1 || c.s.SubreaperPIDs[p.PPID] {
+		return LineageDetached
+	}
+	if p.PPID == 0 || c.s.Processes[p.PPID] == nil {
+		return LineageUnknown
+	}
+	return LineageAttached
+}
+
+func (c *classifier) activity(p *proc.Process) string {
+	if p.CPUPercent == nil {
+		return ActivityUnknown
+	}
+	if *p.CPUPercent > c.pol.IdleCPUPercent {
+		return ActivityBusy
+	}
+	return ActivityIdle
+}
+
+func (it *Item) add(code, fact, source, effect string) {
+	it.Evidence = append(it.Evidence, Evidence{Code: code, Fact: fact, Source: source, Effect: effect})
+}
+
+func (it *Item) miss(code, fact, source string) {
+	it.Missing = append(it.Missing, Evidence{Code: code, Fact: fact, Source: source, Effect: Blocks})
+}
+
+func (it *Item) set(verdict, reason string) {
+	it.Verdict, it.Reason = verdict, reason
+}
+
+func (it *Item) protect(class, rule, source, reason string) {
+	it.Protection = &Protection{Class: class, Rule: rule, Source: source}
+	it.add("protected-class", reason, source, Blocks)
+	it.set(taxonomy.VerdictProtected, reason)
+}
+
+func name(p *proc.Process) string { return path.Base(p.Executable) }
+
+func (c *classifier) ruleMatch(it *Item) *policy.Rule {
+	p := it.Process
+	for i := range c.pol.Protect {
+		r := &c.pol.Protect[i]
+		if r.Executable != "" {
+			if strings.Contains(r.Executable, "/") {
+				if p.Executable != r.Executable {
+					continue
+				}
+			} else if path.Base(p.Executable) != r.Executable {
+				continue
+			}
+		}
+		if r.ServiceLabel != "" && p.ServiceLabel != r.ServiceLabel {
+			continue
+		}
+		if r.Harness != "" && string(it.Harness) != r.Harness {
+			continue
+		}
+		if r.Role != "" && string(it.Role) != r.Role {
+			continue
+		}
+		return r
+	}
+	return nil
+}
+
+// ownProtection returns the class that protects the process itself, if any.
+func (c *classifier) ownProtection(it *Item) (class, rule, reason string) {
+	p := it.Process
+	active := c.pol.ClassActive
+	switch {
+	case p.ServiceLabel != "" && active(taxonomy.ClassService):
+		return taxonomy.ClassService, "", "managed by the service manager as " + p.ServiceLabel
+	case it.Role == taxonomy.RoleGateway && active(taxonomy.ClassGateway):
+		return taxonomy.ClassGateway, "", "agent gateway (" + string(it.Harness) + ")"
+	case it.Role == taxonomy.RoleMultiplexer && active(taxonomy.ClassMultiplexer):
+		return taxonomy.ClassMultiplexer, "", "terminal multiplexer (" + string(it.Harness) + ")"
+	case it.Role == taxonomy.RoleRuntime && active(taxonomy.ClassRuntime):
+		return taxonomy.ClassRuntime, "", "container/VM runtime (" + string(it.Harness) + ")"
+	case it.Role == taxonomy.RoleTerminal && active(taxonomy.ClassTerminal):
+		return taxonomy.ClassTerminal, "", "terminal application"
+	}
+	if r := c.ruleMatch(it); r != nil {
+		return taxonomy.ClassOperatorRule, r.Name, "operator protection rule " + r.Name + ": " + r.Reason
+	}
+	if it.Role == taxonomy.RoleBrowser && it.Lineage == LineageAttached && active(taxonomy.ClassHarnessBrowser) {
+		for _, a := range c.s.Ancestors(p.PID) {
+			if ai := c.items[a.PID]; ai != nil && taxonomy.AgentHarness(ai.Harness) {
+				return taxonomy.ClassHarnessBrowser, "", fmt.Sprintf("automation browser managed by live %s process %d", ai.Harness, a.PID)
+			}
+		}
+	}
+	if it.Lineage == LineageAttached {
+		sess := c.liveSessionAncestor(p.PID)
+		switch {
+		case sess == nil:
+		case it.Role == taxonomy.RoleMCPServer && active(taxonomy.ClassLiveParentMCP):
+			return taxonomy.ClassLiveParentMCP, "", fmt.Sprintf("MCP server under live %s %s %d", sess.Harness, sess.Role, sess.Process.PID)
+		case (it.Role == taxonomy.RoleSubprocess || it.Role == taxonomy.RoleHelper) && active(taxonomy.ClassLiveSessionChild):
+			return taxonomy.ClassLiveSessionChild, "", fmt.Sprintf("%s %s under live %s %s %d", it.Harness, it.Role, sess.Harness, sess.Role, sess.Process.PID)
+		}
+	}
+	return "", "", ""
+}
+
+// liveSessionAncestor returns the nearest live agent session or gateway above
+// pid, or nil. Orphaned workers (detached roots) are not sessions, so members of
+// an orphan tree never count as having a live session.
+func (c *classifier) liveSessionAncestor(pid int) *Item {
+	for _, a := range c.s.Ancestors(pid) {
+		if a.PID == 1 {
+			return nil
+		}
+		ai := c.items[a.PID]
+		if ai != nil && taxonomy.AgentHarness(ai.Harness) && (ai.Role == taxonomy.RoleSession || ai.Role == taxonomy.RoleGateway) {
+			return ai
+		}
+	}
+	return nil
+}
+
+func (c *classifier) decide(it *Item) {
+	p := it.Process
+	if it.Rule != "" {
+		it.add("recognised", fmt.Sprintf("%s/%s via %s", it.Harness, it.Role, it.Rule), "recognition", Supports)
+	}
+	if !it.AgentRelated {
+		it.set(taxonomy.VerdictNotAgent, "not recognised as agent-related")
+		return
+	}
+	if c.selfSet[p.PID] {
+		it.Protection = &Protection{Class: taxonomy.ClassSelf, Source: "process-table"}
+		it.set(taxonomy.VerdictProtected, "agent-reaper itself or one of its ancestors")
+		return
+	}
+	if p.UID != c.s.CurrentUID {
+		it.Protection = &Protection{Class: taxonomy.ClassOtherUser, Source: "process-table"}
+		it.miss("details", p.ReadError, "procargs")
+		it.set(taxonomy.VerdictProtected, "owned by another user")
+		return
+	}
+	if class, rule, reason := c.ownProtection(it); class != "" {
+		src := "built-in"
+		if class == taxonomy.ClassOperatorRule {
+			src = c.pol.Source
+		}
+		it.protect(class, rule, src, reason)
+		return
+	}
+	for _, a := range c.s.Ancestors(p.PID) {
+		if a.PID == 1 {
+			break
+		}
+		ai := c.items[a.PID]
+		if ai == nil {
+			continue
+		}
+		if class, rule, reason := c.ownProtection(ai); class == taxonomy.ClassGateway || class == taxonomy.ClassRuntime || class == taxonomy.ClassOperatorRule {
+			it.protect(class, rule, "ancestry", fmt.Sprintf("descendant of live %d (%s): %s", a.PID, name(a), reason))
+			return
+		}
+	}
+	if it.Lineage == LineageDetached && c.pol.ClassActive(taxonomy.ClassHarnessSupervised) {
+		for _, k := range p.EnvKeys {
+			if h, ok := SupervisedChildMarkers[k]; ok {
+				if sup, running := c.supervisors[h]; running {
+					it.protect(taxonomy.ClassHarnessSupervised, "", "env-keys",
+						fmt.Sprintf("supervised child (%s) while %s supervisor %d is running", k, h, sup))
+					return
+				}
+			}
+		}
+	}
+	switch it.Lineage {
+	case LineageAttached:
+		parent := c.s.Processes[p.PPID]
+		it.add("attached", fmt.Sprintf("parent %d (%s) is alive", parent.PID, name(parent)), "process-table", Blocks)
+		it.set(taxonomy.VerdictInUse, "attached to a live parent")
+		return
+	case LineageUnknown:
+		it.miss("lineage", "parent process is not observable", "process-table")
+		it.set(taxonomy.VerdictUnknown, "parent process is not observable")
+		return
+	}
+	it.add("detached", "launching parent exited; reparented to init", "process-table", Supports)
+	if !taxonomy.WorkerRole(it.Role) {
+		it.set(taxonomy.VerdictUnknown, fmt.Sprintf("detached %s (%s); abandonment cannot be established", it.Role, it.Harness))
+		return
+	}
+	if !p.DetailsReadable {
+		it.miss("details", "process details unreadable: "+p.ReadError, "procargs")
+	}
+	if !c.s.ServiceMapAvailable {
+		it.miss("service-map", "service-manager membership unavailable: "+c.s.ServiceMapError, "service-manager")
+	} else {
+		it.add("not-service", "not a service-manager job", "service-manager", Supports)
+	}
+	if p.LaunchedUnder != "" {
+		it.add("launched-under", "launched under "+p.LaunchedUnder, "environment", Supports)
+	}
+	if it.Activity == ActivityUnknown {
+		reason := c.s.SamplingError
+		if reason == "" {
+			reason = "no sample for this process"
+		}
+		it.miss("activity", "CPU activity unknown: "+reason, "ps-sample")
+	}
+	if p.State == proc.StateUnknown {
+		it.miss("state", "process state unknown", "process-table")
+	}
+	if len(it.Missing) > 0 {
+		it.set(taxonomy.VerdictUnknown, "required evidence missing: "+it.Missing[0].Fact)
+		return
+	}
+	if p.State == proc.StateZombie || p.State == proc.StateStopped {
+		it.set(taxonomy.VerdictUnknown, "process is "+string(p.State))
+		return
+	}
+	if it.Activity == ActivityBusy {
+		it.add("busy", fmt.Sprintf("CPU %.1f%% over %s", *p.CPUPercent, c.s.SamplingWindow), "ps-sample", Blocks)
+		it.set(taxonomy.VerdictInUse, "busy during the sampling window")
+		return
+	}
+	it.add("idle", fmt.Sprintf("CPU %.1f%% over %s", *p.CPUPercent, c.s.SamplingWindow), "ps-sample", Supports)
+	age := c.s.Taken.Sub(p.StartTime)
+	if age < c.pol.GracePeriod {
+		it.add("young", fmt.Sprintf("age %s is within the %s start-up grace period", age.Round(time.Second), c.pol.GracePeriod), "process-table", Blocks)
+		it.set(taxonomy.VerdictInUse, "within the start-up grace period")
+		return
+	}
+	it.add("past-grace", fmt.Sprintf("age %s exceeds the %s grace period", age.Round(time.Second), c.pol.GracePeriod), "process-table", Supports)
+	if p.HasTTY {
+		it.add("tty", "has a controlling terminal", "process-table", Blocks)
+		it.set(taxonomy.VerdictInUse, "has a controlling terminal")
+		return
+	}
+	it.add("no-tty", "no controlling terminal", "process-table", Supports)
+	it.add("owned", "owned by the invoking user", "process-table", Supports)
+	it.add("worker-role", "worker role "+string(it.Role), "recognition", Supports)
+	it.add("no-protection", "no protected class or rule applies", "policy", Supports)
+	it.set(taxonomy.VerdictOrphanCandidate, "detached idle worker past grace with no protection")
+}
+
+// memberBlock explains why a descendant cannot join an orphan tree, or "".
+func (c *classifier) memberBlock(d *Item) string {
+	p := d.Process
+	switch {
+	case c.selfSet[p.PID]:
+		return "is agent-reaper or its ancestor"
+	case p.UID != c.s.CurrentUID:
+		return "owned by another user"
+	case !p.DetailsReadable:
+		return "details unreadable"
+	case d.Activity != ActivityIdle:
+		return "activity " + d.Activity
+	case p.State == proc.StateZombie || p.State == proc.StateStopped || p.State == proc.StateUnknown:
+		return "state " + string(p.State)
+	case p.HasTTY:
+		return "has a controlling terminal"
+	}
+	if class, _, _ := c.ownProtection(d); class != "" {
+		return "protected (" + class + ")"
+	}
+	return ""
+}
+
+func (c *classifier) checkTree(root *Item) {
+	desc := c.s.Descendants(root.Process.PID)
+	for _, d := range desc {
+		di := c.items[d.PID]
+		if di == nil {
+			continue
+		}
+		if why := c.memberBlock(di); why != "" {
+			root.add("tree-blocked", fmt.Sprintf("descendant %d (%s) %s", d.PID, name(d), why), "process-table", Blocks)
+			if di.Activity == ActivityBusy {
+				root.set(taxonomy.VerdictInUse, fmt.Sprintf("descendant %d is busy", d.PID))
+			} else {
+				root.set(taxonomy.VerdictUnknown, fmt.Sprintf("descendant %d is not eligible: %s", d.PID, why))
+			}
+			return
+		}
+	}
+	for _, d := range desc {
+		di := c.items[d.PID]
+		if di == nil {
+			continue
+		}
+		di.Evidence, di.Missing, di.Protection = nil, nil, nil
+		if di.Rule != "" {
+			di.add("recognised", fmt.Sprintf("%s/%s via %s", di.Harness, di.Role, di.Rule), "recognition", Supports)
+		}
+		di.AgentRelated = true
+		di.TreeRoot = root.Process.PID
+		di.add("orphan-tree", fmt.Sprintf("member of orphan tree rooted at %d (%s)", root.Process.PID, name(root.Process)), "process-table", Supports)
+		di.add("idle", "idle during the sampling window", "ps-sample", Supports)
+		di.set(taxonomy.VerdictOrphanCandidate, fmt.Sprintf("member of orphan tree rooted at %d", root.Process.PID))
+	}
+	if len(desc) > 0 {
+		root.add("tree", fmt.Sprintf("%d descendant(s), all eligible", len(desc)), "process-table", Supports)
+	}
+}
