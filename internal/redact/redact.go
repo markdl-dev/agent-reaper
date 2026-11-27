@@ -74,6 +74,8 @@ var (
 	queryParam  = regexp.MustCompile(`(?i)([?&;][A-Za-z0-9_.\-]*(?:token|key|secret|password|passwd|auth|sig|signature|session)[A-Za-z0-9_.\-]*=)[^&;\s#]+`)
 	highEntropy = regexp.MustCompile(`[A-Za-z0-9_\-+=]{32,}`)
 	schemeWord  = regexp.MustCompile(`(?i)^(bearer|basic|digest|negotiate)$`)
+	namedOption = regexp.MustCompile(`(^|\s)(--?[A-Za-z0-9][A-Za-z0-9_.\-]*)(=|\s+)([^\s"'\-][^\s"']*)`)
+	envInString = regexp.MustCompile(`(^|\s)([A-Za-z_][A-Za-z0-9_]*)=([^\s"']+)`)
 )
 
 // Argv returns a redacted, sanitised and size-bounded copy of argv.
@@ -106,6 +108,8 @@ func (r *Redactor) Argv(argv []string) []string {
 // String redacts secrets inside free text and shortens home-directory paths.
 func (r *Redactor) String(s string) string {
 	s = sanitize(s)
+	s = maskNamed(s, namedOption, 2, 4)
+	s = maskNamed(s, envInString, 2, 3)
 	s = urlUserinfo.ReplaceAllString(s, "${1}"+Mask+"@")
 	s = queryParam.ReplaceAllString(s, "${1}"+Mask)
 	s = schemeValue.ReplaceAllString(s, "${1} "+Mask)
@@ -127,6 +131,30 @@ func (r *Redactor) String(s string) string {
 		return Mask
 	})
 	return r.Path(s)
+}
+
+// maskNamed masks the value group of every match whose name group is a
+// secret name, e.g. "--password hunter2" or "API_TOKEN=x" embedded in one
+// argument such as a process title or `sh -c` script.
+func maskNamed(s string, re *regexp.Regexp, nameGroup, valueGroup int) string {
+	idx := re.FindAllStringSubmatchIndex(s, -1)
+	if idx == nil {
+		return s
+	}
+	var b strings.Builder
+	last := 0
+	for _, m := range idx {
+		name := s[m[2*nameGroup]:m[2*nameGroup+1]]
+		vs, ve := m[2*valueGroup], m[2*valueGroup+1]
+		if !SecretName(name) || s[vs:ve] == Mask {
+			continue
+		}
+		b.WriteString(s[last:vs])
+		b.WriteString(Mask)
+		last = ve
+	}
+	b.WriteString(s[last:])
+	return b.String()
 }
 
 // Path replaces occurrences of the home directory with "~".

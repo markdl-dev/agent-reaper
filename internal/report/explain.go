@@ -33,7 +33,7 @@ type ExplainDocument struct {
 func ancestry(r *classify.Result, pid int) []AncestorJSON {
 	out := []AncestorJSON{}
 	for _, a := range r.Snapshot.Ancestors(pid) {
-		aj := AncestorJSON{PID: a.PID, Name: path.Base(a.Executable)}
+		aj := AncestorJSON{PID: a.PID, Name: displayPath(path.Base(a.Executable))}
 		if ai := r.Items[a.PID]; ai != nil {
 			aj.Harness, aj.Role = string(ai.Harness), string(ai.Role)
 		}

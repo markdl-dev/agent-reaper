@@ -260,7 +260,7 @@ func WriteTable(w io.Writer, r *classify.Result, f Filter) error {
 	fmt.Fprintln(tw, "PID\tNAME\tHARNESS\tROLE\tOWNER\tLINEAGE\tACTIVITY\tRSS\tAGE\tVERDICT\tREASON")
 	for _, it := range sorted(r, f) {
 		p := it.Process
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", p.PID, trunc(path.Base(p.Executable), 24),
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", p.PID, trunc(displayPath(path.Base(p.Executable)), 24),
 			it.Harness, it.Role, userName(p.UID), it.Lineage, it.Activity, fmtRSS(p.RSSKiB),
 			fmtAge(r.Snapshot.Taken.Sub(p.StartTime)), it.Verdict, trunc(it.Reason, 70))
 	}
@@ -276,10 +276,11 @@ func WriteTable(w io.Writer, r *classify.Result, f Filter) error {
 	return nil
 }
 
-// displayPath shortens home-directory paths (spec FR-023).
+// displayPath redacts secret-shaped segments and shortens home-directory
+// paths (spec FR-022, FR-023).
 func displayPath(p string) string {
 	home, _ := os.UserHomeDir()
-	return redact.New(home).Path(p)
+	return redact.New(home).String(p)
 }
 
 func samplingNote(r *classify.Result) string {

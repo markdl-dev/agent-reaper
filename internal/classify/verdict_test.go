@@ -317,3 +317,32 @@ func TestTreeDescendantEligibility(t *testing.T) {
 		t.Error("session descendant promoted")
 	}
 }
+
+// Pass 2: the tool and its ancestors are protected even when unrecognised.
+func TestStandaloneSelfProtected(t *testing.T) {
+	me := fp(self, 8999, "/usr/local/bin/agent-reaper", []string{"agent-reaper", "scan"})
+	shell := fp(8999, 8998, "/bin/zsh", []string{"zsh"})
+	term := fp(8998, 1, "/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal", nil)
+	r := Classify(proc.NewFakeSnapshot(self, 501, time.Now(), me, shell, term), nil)
+	for _, pid := range []int{self, 8999, 8998} {
+		if it := r.Items[pid]; it.Verdict != taxonomy.VerdictProtected || it.Protection.Class != taxonomy.ClassSelf {
+			t.Errorf("pid %d: %s", pid, it.Verdict)
+		}
+	}
+}
+
+// Pass 2: promoted tree members carry the full eligibility evidence.
+func TestTreeMemberEvidence(t *testing.T) {
+	root := orphanMCP(2300, "CLAUDECODE")
+	child := fp(2301, 2300, "/opt/homebrew/bin/node", []string{"node", "worker.js"})
+	it := want(t, classify(t, nil, root, child), 2301, taxonomy.VerdictOrphanCandidate)
+	codes := map[string]bool{}
+	for _, e := range it.Evidence {
+		codes[e.Code] = true
+	}
+	for _, c := range []string{"orphan-tree", "details", "owned", "not-service", "idle", "past-grace", "no-tty", "worker-role", "no-protection"} {
+		if !codes[c] {
+			t.Errorf("member evidence missing %q: %+v", c, it.Evidence)
+		}
+	}
+}

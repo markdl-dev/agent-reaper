@@ -86,3 +86,22 @@ func TestExplainJSONOverrides(t *testing.T) {
 		t.Fatalf("overrides missing: %v", m["policy_overrides"])
 	}
 }
+
+// Pass 2: secret-shaped executable path segments are redacted in output.
+func TestExecutablePathRedacted(t *testing.T) {
+	p := proc.FakeProcess(300, 1, 501, "/tmp/sk-proj-ABCDEFGHIJKLMNOPQRSTUV123/tool", []string{"tool"}, "CLAUDECODE")
+	r := classify.Classify(proc.NewFakeSnapshot(9, 501, time.Now(), p), nil)
+	var b bytes.Buffer
+	if err := WriteJSON(&b, r, Filter{All: true}); err != nil {
+		t.Fatal(err)
+	}
+	var e bytes.Buffer
+	if err := WriteExplain(&e, r, r.Items[300]); err != nil {
+		t.Fatal(err)
+	}
+	for name, out := range map[string]string{"json": b.String(), "explain": e.String()} {
+		if strings.Contains(out, "sk-proj-ABCDEFGHIJKLMNOPQRSTUV123") {
+			t.Errorf("credential path leaked in %s", name)
+		}
+	}
+}

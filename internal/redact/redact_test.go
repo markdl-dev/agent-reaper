@@ -128,3 +128,25 @@ func TestShortAuthorizationValues(t *testing.T) {
 		t.Errorf("scheme lost: %q", got)
 	}
 }
+
+// Pass 2: secret options embedded inside a single argument are redacted.
+func TestEmbeddedSecretOptions(t *testing.T) {
+	r := New(home)
+	cases := [][]string{
+		{"npm exec pkg --password hunter2"},
+		{"sh", "-c", "deploy --api-key abc123 && echo ok"},
+		{"bash", "-c", "GITHUB_TOKEN=xyz789 make release"},
+		{"node", "--token=t0k3n"},
+	}
+	for _, c := range cases {
+		out := strings.Join(r.Argv(c), " ")
+		for _, s := range []string{"hunter2", "abc123", "xyz789", "t0k3n"} {
+			if strings.Contains(out, s) {
+				t.Errorf("%q leaked in %q", s, out)
+			}
+		}
+	}
+	if got := strings.Join(r.Argv([]string{"sh", "-c", "run --verbose --port 80"}), " "); got != "sh -c run --verbose --port 80" {
+		t.Errorf("over-redacted: %q", got)
+	}
+}

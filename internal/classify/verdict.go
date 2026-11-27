@@ -8,6 +8,7 @@ import (
 
 	"github.com/markdl-dev/agent-reaper/internal/policy"
 	"github.com/markdl-dev/agent-reaper/internal/proc"
+	"github.com/markdl-dev/agent-reaper/internal/redact"
 	"github.com/markdl-dev/agent-reaper/internal/taxonomy"
 )
 
@@ -180,7 +181,10 @@ func (it *Item) protect(class, rule, source, reason string) {
 	it.set(taxonomy.VerdictProtected, reason)
 }
 
-func name(p *proc.Process) string { return path.Base(p.Executable) }
+// name is a process's executable basename, redacted for use in reasons.
+func name(p *proc.Process) string { return nameRedactor.String(path.Base(p.Executable)) }
+
+var nameRedactor = redact.New("")
 
 func (c *classifier) ruleMatch(it *Item) *policy.Rule {
 	p := it.Process
@@ -269,13 +273,13 @@ func (c *classifier) decide(it *Item) {
 	if it.Rule != "" {
 		it.add("recognised", fmt.Sprintf("%s/%s via %s", it.Harness, it.Role, it.Rule), "recognition", Supports)
 	}
-	if !it.AgentRelated {
-		it.set(taxonomy.VerdictNotAgent, "not recognised as agent-related")
-		return
-	}
 	if c.selfSet[p.PID] {
 		it.Protection = &Protection{Class: taxonomy.ClassSelf, Source: "process-table"}
 		it.set(taxonomy.VerdictProtected, "agent-reaper itself or one of its ancestors")
+		return
+	}
+	if !it.AgentRelated {
+		it.set(taxonomy.VerdictNotAgent, "not recognised as agent-related")
 		return
 	}
 	if p.UID != c.s.CurrentUID {
@@ -441,8 +445,22 @@ func (c *classifier) checkTree(root *Item) {
 		}
 		di.AgentRelated = true
 		di.TreeRoot = root.Process.PID
+		dp := di.Process
 		di.add("orphan-tree", fmt.Sprintf("member of orphan tree rooted at %d (%s)", root.Process.PID, name(root.Process)), "process-table", Supports)
-		di.add("idle", "idle during the sampling window", "ps-sample", Supports)
+		di.add("details", "process details fully read", "procargs", Supports)
+		di.add("owned", "owned by the invoking user", "process-table", Supports)
+		if c.s.ServiceMapAvailable && dp.ServiceLabel == "" {
+			di.add("not-service", "not a service-manager job", "service-manager", Supports)
+		}
+		di.add("idle", fmt.Sprintf("CPU %.1f%% over %s", *dp.CPUPercent, c.s.SamplingWindow), "ps-sample", Supports)
+		di.add("past-grace", fmt.Sprintf("age %s exceeds the %s grace period", c.s.Taken.Sub(dp.StartTime).Round(time.Second), c.pol.GracePeriod), "process-table", Supports)
+		di.add("no-tty", "no controlling terminal", "process-table", Supports)
+		if di.Role == taxonomy.RoleNone {
+			di.add("worker-role", "unrecognised child of an orphaned worker", "recognition", Supports)
+		} else {
+			di.add("worker-role", "worker role "+string(di.Role), "recognition", Supports)
+		}
+		di.add("no-protection", "no protected class or rule applies", "policy", Supports)
 		di.set(taxonomy.VerdictOrphanCandidate, fmt.Sprintf("member of orphan tree rooted at %d", root.Process.PID))
 	}
 	if len(desc) > 0 {

@@ -153,19 +153,29 @@ func (f *Fixture) Stop(t testing.TB) {
 	}
 }
 
-// StopTree stops the fixture and its fixture descendants.
+// StopTree stops the fixture and its descendants. It first confirms the root
+// is still the same process (pid and start time); if the root exited or its pid
+// was reused, nothing is signalled (fixtures self-exit via their TTL). Each
+// descendant must have started after the root and is identity-checked again by
+// Stop immediately before its signal.
 func (f *Fixture) StopTree(t testing.TB) {
-	if f == nil {
+	if f == nil || f.PID <= 1 {
 		return
 	}
 	s, err := proc.NewCollector().Collect(context.Background(), proc.Options{})
-	if err == nil {
-		// Fixtures only ever spawn copies of themselves, so every descendant is
-		// task-owned; each is still identity-checked before the signal.
-		for _, d := range s.Descendants(f.PID) {
-			dd := &Fixture{PID: d.PID, Start: d.StartTime}
-			dd.Stop(t)
+	if err != nil {
+		return
+	}
+	root := s.Processes[f.PID]
+	if root == nil || !root.StartTime.Equal(f.Start) {
+		return
+	}
+	for _, d := range s.Descendants(f.PID) {
+		if d.StartTime.Before(f.Start) {
+			continue
 		}
+		dd := &Fixture{PID: d.PID, Start: d.StartTime}
+		dd.Stop(t)
 	}
 	f.Stop(t)
 }
