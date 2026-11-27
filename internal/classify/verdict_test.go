@@ -383,3 +383,25 @@ func TestMultiplexerChildProtected(t *testing.T) {
 	pol, _ := policy.Parse([]byte("version = 1\n[[override]]\nname = \"o\"\nunprotect_class = \"multiplexer\"\nreason = \"r\"\n"))
 	want(t, classify(t, pol, tm, sh, dev), 2502, taxonomy.VerdictInUse)
 }
+
+// Pass 5: a detached supervisor session still protects marked children.
+func TestDetachedSupervisorProtects(t *testing.T) {
+	sup := fp(2600, 1, "/usr/bin/python3", []string{"python3", "~/.local/bin/hermes", "gateway", "run"})
+	helper := fp(2601, 1, "/usr/bin/python3", []string{"python3", "-m", "browser_harness.daemon"}, "HERMES_SPAWN")
+	if it := want(t, classify(t, nil, sup, helper), 2601, taxonomy.VerdictProtected); it.Protection.Class != taxonomy.ClassHarnessSupervised {
+		t.Errorf("class %s", it.Protection.Class)
+	}
+}
+
+// Pass 5: operator rules protect executables unknown to built-in recognition.
+func TestRuleProtectsUnrecognised(t *testing.T) {
+	pol, err := policy.Parse([]byte("version = 1\n[[protect]]\nname = \"backup\"\nexecutable = \"/usr/local/bin/backupd\"\nreason = \"nightly\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := fp(2700, 1, "/usr/local/bin/backupd", []string{"backupd"})
+	it := want(t, classify(t, pol, b), 2700, taxonomy.VerdictProtected)
+	if !it.AgentRelated || it.Protection.Rule != "backup" {
+		t.Errorf("rule protection not visible: %+v", it.Protection)
+	}
+}

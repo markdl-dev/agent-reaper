@@ -172,3 +172,12 @@ func (s *Snapshot) Descendants(pid int) []*Process {
 	}
 	return out
 }
+
+// TicksToDurationHz converts clock ticks at hz to a duration without
+// overflowing for very long uptimes.
+func TicksToDurationHz(ticks, hz uint64) time.Duration {
+	if hz == 0 {
+		return 0
+	}
+	return time.Duration(ticks/hz)*time.Second + time.Duration(ticks%hz)*time.Second/time.Duration(hz)
+}

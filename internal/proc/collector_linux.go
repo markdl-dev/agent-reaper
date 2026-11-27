@@ -153,9 +153,7 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 		ServiceMapError: "service-manager membership is not available on linux",
 		SubreaperPIDs:   map[int]bool{},
 	}
-	startOf := func(e statEntry) time.Time {
-		return boot.Add(time.Duration(e.startTicks) * time.Second / clkTck)
-	}
+	startOf := func(e statEntry) time.Time { return boot.Add(ticksToDuration(e.startTicks)) }
 	for pid, e := range t0 {
 		dir := filepath.Join(c.root, strconv.Itoa(pid))
 		uid, err := readUID(filepath.Join(dir, "status"))
@@ -253,7 +251,7 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 		if b, ok := cpu0[pid]; ok && opt.SampleWindow > 0 {
 			var delta time.Duration
 			if e.cpuTicks > b.cpuTicks {
-				delta = time.Duration(e.cpuTicks-b.cpuTicks) * time.Second / clkTck
+				delta = ticksToDuration(e.cpuTicks - b.cpuTicks)
 			}
 			cpu := CPUPercentOver(delta, elapsed)
 			p.CPUPercent = &cpu
@@ -275,3 +273,5 @@ func splitNUL(b []byte) []string {
 	}
 	return out
 }
+
+func ticksToDuration(ticks uint64) time.Duration { return TicksToDurationHz(ticks, clkTck) }

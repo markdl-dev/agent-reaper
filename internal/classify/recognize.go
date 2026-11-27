@@ -350,5 +350,10 @@ func recognizeBrowser(exe string, argv []string) (Recognition, bool) {
 	if root && (automationPath || automationFlag) {
 		return rec(taxonomy.HarnessBrowser, taxonomy.RoleBrowser, "browser:automation"), true
 	}
+	if isHelper && automationPath {
+		// An automation build's helper is identifiable on its own, so it stays
+		// visible even after its browser root has exited.
+		return rec(taxonomy.HarnessBrowser, taxonomy.RoleBrowser, "browser:automation-helper"), true
+	}
 	return Recognition{}, false // helpers inherit from their browser; user browsers are not agents
 }

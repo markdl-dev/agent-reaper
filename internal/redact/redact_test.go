@@ -178,3 +178,17 @@ func TestDashLeadingEmbeddedValue(t *testing.T) {
 		t.Errorf("leak: %q", got)
 	}
 }
+
+// Pass 5: query keys use the full secret vocabulary.
+func TestQuerySecretVocabulary(t *testing.T) {
+	r := New(home)
+	out := r.String("https://h/x?cookie=hunter2&credential=abc&page=2&private_key=k1")
+	for _, s := range []string{"hunter2", "=abc", "k1"} {
+		if strings.Contains(out, s) {
+			t.Errorf("%q leaked: %q", s, out)
+		}
+	}
+	if !strings.Contains(out, "page=2") {
+		t.Errorf("over-redacted: %q", out)
+	}
+}

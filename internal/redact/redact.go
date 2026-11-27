@@ -71,7 +71,7 @@ var (
 	schemeValue = regexp.MustCompile(`(?i)\b(bearer|basic|digest|negotiate)\s+[^\s"',;]+`)
 	authHeader  = regexp.MustCompile(`(?i)\b((?:proxy-)?authorization|x-api-key|api-key|cookie|set-cookie)(\s*[:=]\s*)[^\s"',;]+`)
 	urlUserinfo = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.\-]*://)[^/@\s]+@`)
-	queryParam  = regexp.MustCompile(`(?i)([?&;][A-Za-z0-9_.\-]*(?:token|key|secret|password|passwd|auth|sig|signature|session)[A-Za-z0-9_.\-]*=)[^&;\s#]+`)
+	queryParam  = regexp.MustCompile(`([?&;])([A-Za-z0-9_.\-]+)=([^&;\s#"']+)`)
 	highEntropy = regexp.MustCompile(`[A-Za-z0-9_\-+=]{32,}`)
 	schemeWord  = regexp.MustCompile(`(?i)^(bearer|basic|digest|negotiate)$`)
 	namedOption = regexp.MustCompile(`(^|\s)(--?[A-Za-z0-9][A-Za-z0-9_.\-]*)(=|\s+)("[^"]*"|'[^']*'|[^\s"']+)`)
@@ -112,7 +112,7 @@ func (r *Redactor) String(s string) string {
 	s = maskNamed(s, namedOption, 2, 4)
 	s = maskNamed(s, envInString, 2, 3)
 	s = urlUserinfo.ReplaceAllString(s, "${1}"+Mask+"@")
-	s = queryParam.ReplaceAllString(s, "${1}"+Mask)
+	s = maskNamed(s, queryParam, 2, 3) // same vocabulary as option names (SecretName)
 	s = schemeValue.ReplaceAllString(s, "${1} "+Mask)
 	s = authHeader.ReplaceAllStringFunc(s, func(m string) string {
 		sub := authHeader.FindStringSubmatch(m)

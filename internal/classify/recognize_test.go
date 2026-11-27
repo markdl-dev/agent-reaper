@@ -142,3 +142,15 @@ func TestInlineEvalAndNativeMCP(t *testing.T) {
 		t.Errorf("native MCP: %s/%s", r.Harness, r.Role)
 	}
 }
+
+// Pass 5: an orphaned automation-browser helper remains recognisable.
+func TestOrphanedAutomationHelper(t *testing.T) {
+	h := fp(80, 1, "~/Library/Caches/ms-playwright/chromium-1100/chrome-mac/Chromium.app/Contents/Frameworks/Chromium Framework.framework/Helpers/Chromium Helper (Renderer).app/Contents/MacOS/Chromium Helper (Renderer)", []string{"Chromium Helper (Renderer)", "--type=renderer"})
+	if r := recognize(h, proc.NewFakeSnapshot(1000, 501, time.Now(), h)); r.Role != taxonomy.RoleBrowser {
+		t.Errorf("got %s/%s", r.Harness, r.Role)
+	}
+	user := fp(81, 1, "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Helper (Renderer)", []string{"Google Chrome Helper (Renderer)", "--type=renderer"})
+	if r := recognize(user, proc.NewFakeSnapshot(1000, 501, time.Now(), user)); r.Harness != taxonomy.HarnessNone {
+		t.Errorf("user chrome helper recognised: %s", r.Harness)
+	}
+}

@@ -83,3 +83,15 @@ func TestParseLaunchctlList(t *testing.T) {
 		t.Fatalf("bad map: %v", m)
 	}
 }
+
+// Pass 5: tick conversion does not overflow on multi-year uptimes.
+func TestTicksToDurationHz(t *testing.T) {
+	if got := TicksToDurationHz(150, 100); got != 1500*time.Millisecond {
+		t.Errorf("got %v", got)
+	}
+	tenYears := uint64(10 * 365 * 24 * 3600 * 100) // ticks at 100 Hz
+	got := TicksToDurationHz(tenYears, 100)
+	if got <= 0 || got.Hours() < 87_000 {
+		t.Errorf("overflowed: %v", got)
+	}
+}

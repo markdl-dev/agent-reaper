@@ -96,7 +96,9 @@ func Classify(s *proc.Snapshot, pol *policy.Policy) *Result {
 		if !taxonomy.AgentHarness(it.Harness) || it.Inherited {
 			continue
 		}
-		if it.Role == taxonomy.RoleGateway || (it.Role == taxonomy.RoleSession && it.Lineage == LineageAttached) {
+		// Any live gateway or session (attached, detached or service-managed) is a
+		// supervisor whose marked children must not be treated as orphans.
+		if it.Role == taxonomy.RoleGateway || it.Role == taxonomy.RoleSession {
 			c.supervisors[it.Harness] = it.Process.PID
 		}
 	}
@@ -279,6 +281,14 @@ func (c *classifier) decide(it *Item) {
 		return
 	}
 	if !it.AgentRelated {
+		// Explicit operator rules protect even processes built-in recognition
+		// does not know (e.g. a custom agent daemon); such processes are then
+		// reported as agent-related so the protection is visible.
+		if r := c.ruleMatch(it); r != nil {
+			it.AgentRelated = true
+			it.protect(taxonomy.ClassOperatorRule, r.Name, c.pol.Source, "operator protection rule "+r.Name+": "+r.Reason)
+			return
+		}
 		it.set(taxonomy.VerdictNotAgent, "not recognised as agent-related")
 		return
 	}
