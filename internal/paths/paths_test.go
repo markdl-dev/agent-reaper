@@ -31,4 +31,7 @@ func TestPaths(t *testing.T) {
 	if _, err := env("linux", nil).StateDir(); err == nil {
 		t.Error("missing HOME must error")
 	}
+	if d, err := env("linux", map[string]string{"XDG_STATE_HOME": "/x/st"}).StateDir(); err != nil || d != "/x/st/agent-reaper" {
+		t.Errorf("XDG_STATE_HOME without HOME: %q %v", d, err)
+	}
 }

@@ -117,9 +117,9 @@ func ToProcessJSON(r *classify.Result, it *classify.Item) ProcessJSON {
 		RSSKiB: p.RSSKiB, CPUPercent: p.CPUPercent,
 		AgeSeconds: int64(r.Snapshot.Taken.Sub(p.StartTime) / time.Second),
 		Harness:    string(it.Harness), Role: string(it.Role), Rule: it.Rule, Lineage: it.Lineage,
-		Activity: it.Activity, Verdict: it.Verdict, Reason: it.Reason, Protection: it.Protection,
-		Evidence: it.Evidence, Missing: it.Missing,
+		Activity: it.Activity, Verdict: it.Verdict, Reason: displayPath(it.Reason),
 	}
+	pj.Protection, pj.Evidence, pj.Missing = sanitized(it)
 	if pj.Argv == nil {
 		pj.Argv = []string{}
 	}
@@ -274,6 +274,27 @@ func WriteTable(w io.Writer, r *classify.Result, f Filter) error {
 	fmt.Fprintf(w, "policy: %s; sampling: %s", displayPath(r.Policy.Source), samplingNote(r))
 	fmt.Fprintln(w, "\nread-only: no process was signalled and no file was changed.")
 	return nil
+}
+
+// sanitized returns output copies of an item's protection and evidence with
+// paths shortened and secrets redacted (operator rule sources and reasons can
+// contain home-directory paths).
+func sanitized(it *classify.Item) (*classify.Protection, []classify.Evidence, []classify.Evidence) {
+	var prot *classify.Protection
+	if it.Protection != nil {
+		p := *it.Protection
+		p.Source, p.Rule = displayPath(p.Source), displayPath(p.Rule)
+		prot = &p
+	}
+	clean := func(in []classify.Evidence) []classify.Evidence {
+		out := make([]classify.Evidence, len(in))
+		for i, e := range in {
+			e.Fact, e.Source = displayPath(e.Fact), displayPath(e.Source)
+			out[i] = e
+		}
+		return out
+	}
+	return prot, clean(it.Evidence), clean(it.Missing)
 }
 
 // displayPath redacts secret-shaped segments and shortens home-directory

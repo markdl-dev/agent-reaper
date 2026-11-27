@@ -52,10 +52,10 @@ func TestParseProcArgs2Malformed(t *testing.T) {
 			t.Errorf("expected error for %v", b)
 		}
 	}
-	// argc larger than available strings must not panic
+	// argc larger than the available strings is malformed (fail closed), not a panic
 	b := []byte{9, 0, 0, 0}
 	b = append(b, "/bin/x\x00a\x00"...)
-	if _, err := ParseProcArgs2(b); err != nil {
-		t.Errorf("unexpected error: %v", err)
+	if _, err := ParseProcArgs2(b); err == nil {
+		t.Error("truncated argument block must be an error")
 	}
 }

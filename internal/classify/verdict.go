@@ -304,7 +304,7 @@ func (c *classifier) decide(it *Item) {
 		if ai == nil {
 			continue
 		}
-		if class, rule, reason := c.ownProtection(ai); class == taxonomy.ClassGateway || class == taxonomy.ClassRuntime || class == taxonomy.ClassOperatorRule {
+		if class, rule, reason := c.ownProtection(ai); class == taxonomy.ClassGateway || class == taxonomy.ClassRuntime || class == taxonomy.ClassOperatorRule || class == taxonomy.ClassMultiplexer {
 			it.protect(class, rule, "ancestry", fmt.Sprintf("descendant of live %d (%s): %s", a.PID, name(a), reason))
 			return
 		}

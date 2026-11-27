@@ -95,31 +95,32 @@ func WriteExplain(w io.Writer, r *classify.Result, it *classify.Item) error {
 		fmt.Fprintf(w, " (rule %s)", it.Rule)
 	}
 	fmt.Fprintf(w, "\nLineage: %s   Activity: %s\n", it.Lineage, it.Activity)
-	fmt.Fprintf(w, "\nVerdict: %s\nReason:  %s\n", strings.ToUpper(it.Verdict), it.Reason)
-	if it.Protection != nil {
-		fmt.Fprintf(w, "Protection: class %s", it.Protection.Class)
-		if it.Protection.Rule != "" {
-			fmt.Fprintf(w, ", rule %s", it.Protection.Rule)
+	prot, evidence, missing := sanitized(it)
+	fmt.Fprintf(w, "\nVerdict: %s\nReason:  %s\n", strings.ToUpper(it.Verdict), displayPath(it.Reason))
+	if prot != nil {
+		fmt.Fprintf(w, "Protection: class %s", prot.Class)
+		if prot.Rule != "" {
+			fmt.Fprintf(w, ", rule %s", prot.Rule)
 		}
-		fmt.Fprintf(w, " (source %s)\n", it.Protection.Source)
+		fmt.Fprintf(w, " (source %s)\n", prot.Source)
 	}
 	if it.TreeRoot != 0 {
 		fmt.Fprintf(w, "Orphan tree root: %d\n", it.TreeRoot)
 	}
 	fmt.Fprintln(w, "\nEvidence:")
-	if len(it.Evidence) == 0 {
+	if len(evidence) == 0 {
 		fmt.Fprintln(w, "  (none)")
 	}
-	for _, e := range it.Evidence {
+	for _, e := range evidence {
 		mark := "+"
 		if e.Effect == classify.Blocks {
 			mark = "-"
 		}
 		fmt.Fprintf(w, "  %s [%s] %s (%s)\n", mark, e.Code, e.Fact, e.Source)
 	}
-	if len(it.Missing) > 0 {
+	if len(missing) > 0 {
 		fmt.Fprintln(w, "\nMissing evidence:")
-		for _, e := range it.Missing {
+		for _, e := range missing {
 			fmt.Fprintf(w, "  ? [%s] %s (%s)\n", e.Code, e.Fact, e.Source)
 		}
 	}

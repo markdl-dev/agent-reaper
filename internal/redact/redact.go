@@ -74,7 +74,7 @@ var (
 	queryParam  = regexp.MustCompile(`(?i)([?&;][A-Za-z0-9_.\-]*(?:token|key|secret|password|passwd|auth|sig|signature|session)[A-Za-z0-9_.\-]*=)[^&;\s#]+`)
 	highEntropy = regexp.MustCompile(`[A-Za-z0-9_\-+=]{32,}`)
 	schemeWord  = regexp.MustCompile(`(?i)^(bearer|basic|digest|negotiate)$`)
-	namedOption = regexp.MustCompile(`(^|\s)(--?[A-Za-z0-9][A-Za-z0-9_.\-]*)(=|\s+)("[^"]*"|'[^']*'|[^\s"'\-][^\s"']*)`)
+	namedOption = regexp.MustCompile(`(^|\s)(--?[A-Za-z0-9][A-Za-z0-9_.\-]*)(=|\s+)("[^"]*"|'[^']*'|[^\s"']+)`)
 	envInString = regexp.MustCompile(`(^|\s)([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|'[^']*'|[^\s"']+)`)
 )
 
@@ -84,9 +84,10 @@ func (r *Redactor) Argv(argv []string) []string {
 	maskNext := false
 	for i, a := range argv {
 		a = sanitize(a)
+		orig := a
 		switch {
-		case maskNext && !strings.HasPrefix(a, "-"):
-			a = Mask
+		case maskNext:
+			a = Mask // the value of a secret-named option fails closed, whatever it looks like
 		case i > 0 && strings.HasPrefix(a, "-") && strings.Contains(a, "="):
 			name, _, _ := strings.Cut(a, "=")
 			if SecretName(name) {
@@ -99,7 +100,7 @@ func (r *Redactor) Argv(argv []string) []string {
 				a = m[1] + "=" + Mask
 			}
 		}
-		maskNext = i > 0 && strings.HasPrefix(a, "-") && !strings.Contains(a, "=") && SecretName(a)
+		maskNext = i > 0 && strings.HasPrefix(orig, "-") && !strings.Contains(orig, "=") && SecretName(orig)
 		out = append(out, r.String(a))
 	}
 	return truncate(out)

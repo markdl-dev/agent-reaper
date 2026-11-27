@@ -3,6 +3,7 @@ package report
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -102,6 +103,26 @@ func TestExecutablePathRedacted(t *testing.T) {
 	for name, out := range map[string]string{"json": b.String(), "explain": e.String()} {
 		if strings.Contains(out, "sk-proj-ABCDEFGHIJKLMNOPQRSTUV123") {
 			t.Errorf("credential path leaked in %s", name)
+		}
+	}
+}
+
+// Pass 4: operator-rule protection sources are shortened in output.
+func TestRuleSourceShortened(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	pol, err := policy.Parse([]byte("version = 1\n[[protect]]\nname = \"keep\"\nrole = \"mcp-server\"\nreason = \"r\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol.Source = home + "/.config/agent-reaper/policy.toml"
+	p := proc.FakeProcess(400, 1, 501, "/opt/homebrew/bin/node", []string{"npm exec @x/mcp-server"}, "CLAUDECODE")
+	r := classify.Classify(proc.NewFakeSnapshot(9, 501, time.Now(), p), pol)
+	var j, e bytes.Buffer
+	_ = WriteJSON(&j, r, Filter{})
+	_ = WriteExplain(&e, r, r.Items[400])
+	for name, out := range map[string]string{"json": j.String(), "explain": e.String()} {
+		if strings.Contains(out, home+"/.config") {
+			t.Errorf("home path leaked in %s", name)
 		}
 	}
 }

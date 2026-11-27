@@ -50,15 +50,17 @@ func (e Env) PolicyFile() (string, error) {
 // StateDir is ~/Library/Application Support/agent-reaper on macOS and
 // $XDG_STATE_HOME/agent-reaper or ~/.local/state/agent-reaper elsewhere.
 func (e Env) StateDir() (string, error) {
+	if e.GOOS != "darwin" {
+		if x := e.Getenv("XDG_STATE_HOME"); x != "" && filepath.IsAbs(x) {
+			return filepath.Join(x, "agent-reaper"), nil
+		}
+	}
 	h, err := e.Home()
 	if err != nil {
 		return "", err
 	}
 	if e.GOOS == "darwin" {
 		return filepath.Join(h, "Library", "Application Support", "agent-reaper"), nil
-	}
-	if x := e.Getenv("XDG_STATE_HOME"); x != "" && filepath.IsAbs(x) {
-		return filepath.Join(x, "agent-reaper"), nil
 	}
 	return filepath.Join(h, ".local", "state", "agent-reaper"), nil
 }

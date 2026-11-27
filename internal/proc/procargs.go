@@ -39,8 +39,7 @@ func ParseProcArgs2(buf []byte) (*ProcArgs, error) {
 	for n := 0; n < argc; n++ {
 		j := bytes.IndexByte(rest, 0)
 		if j < 0 {
-			out.Argv = append(out.Argv, string(rest))
-			return out, nil
+			return nil, errors.New("procargs2: buffer ends before all arguments")
 		}
 		out.Argv = append(out.Argv, string(rest[:j]))
 		rest = rest[j+1:]

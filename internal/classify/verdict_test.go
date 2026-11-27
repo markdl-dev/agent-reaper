@@ -370,3 +370,16 @@ func TestIdentifierRedactionAndDetailsEvidence(t *testing.T) {
 		t.Errorf("service label leaked: %s", it2.Reason)
 	}
 }
+
+// Pass 4: agent children of a live multiplexer are protected.
+func TestMultiplexerChildProtected(t *testing.T) {
+	tm := fp(2500, 1, "/opt/homebrew/bin/tmux", []string{"tmux"})
+	sh := fp(2501, 2500, "/bin/zsh", []string{"zsh"})
+	dev := fp(2502, 2501, "/opt/homebrew/bin/node", []string{"node", "/w/node_modules/vite/bin/vite.js"})
+	it := want(t, classify(t, nil, tm, sh, dev), 2502, taxonomy.VerdictProtected)
+	if it.Protection.Class != taxonomy.ClassMultiplexer {
+		t.Errorf("class %s", it.Protection.Class)
+	}
+	pol, _ := policy.Parse([]byte("version = 1\n[[override]]\nname = \"o\"\nunprotect_class = \"multiplexer\"\nreason = \"r\"\n"))
+	want(t, classify(t, pol, tm, sh, dev), 2502, taxonomy.VerdictInUse)
+}

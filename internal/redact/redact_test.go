@@ -17,7 +17,9 @@ func TestArgvSecretFlags(t *testing.T) {
 		{[]string{"tool", "--api-key", "abc123", "--verbose"}, []string{"tool", "--api-key", Mask, "--verbose"}},
 		{[]string{"tool", "-password", "hunter2"}, []string{"tool", "-password", Mask}},
 		{[]string{"tool", "--client_secret=xyz"}, []string{"tool", "--client_secret=" + Mask}},
-		{[]string{"tool", "--auth", "--next"}, []string{"tool", "--auth", "--next"}},
+		{[]string{"tool", "--auth", "--next"}, []string{"tool", "--auth", Mask}},
+		{[]string{"tool", "--password", "-hunter2"}, []string{"tool", "--password", Mask}},
+		{[]string{"tool", "--password", "--token", "s3"}, []string{"tool", "--password", Mask, Mask}},
 		{[]string{"env", "OPENAI_API_KEY=sk-live", "GITHUB_TOKEN=x", "PATH=/bin"}, []string{"env", "OPENAI_API_KEY=" + Mask, "GITHUB_TOKEN=" + Mask, "PATH=/bin"}},
 		{[]string{"tool", "--port", "8080"}, []string{"tool", "--port", "8080"}},
 	}
@@ -167,5 +169,12 @@ func TestQuotedEmbeddedValues(t *testing.T) {
 	out := strings.Join(r.Argv([]string{"sh", "-c", `tool --password "hunter2"`}), " ")
 	if strings.Contains(out, "hunter2") {
 		t.Errorf("leak: %q", out)
+	}
+}
+
+// Pass 4: embedded secret values starting with a dash are redacted.
+func TestDashLeadingEmbeddedValue(t *testing.T) {
+	if got := New(home).String("tool --password -hunter2 ok"); strings.Contains(got, "hunter2") {
+		t.Errorf("leak: %q", got)
 	}
 }
