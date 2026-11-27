@@ -1,0 +1,12 @@
+Agent Reaper
+Copyright 2026 Agent Reaper contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Agent Reaper is an independent Go implementation. Its feature inventory and
+several safety requirements were derived from a read-only review of
+cc-reaper (https://github.com/theQuert/cc-reaper), Copyright 2026 Lee Yu Ting,
+licensed under the Apache License, Version 2.0, at commit
+50131380ac58406672fa9d24f4fbe5323839a21f. No cc-reaper source code is
+included. Agent Reaper is not affiliated with or endorsed by the cc-reaper
+author. See docs/research/upstream-inventory.md for provenance.

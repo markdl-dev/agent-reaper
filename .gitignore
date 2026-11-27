@@ -1,0 +1,15 @@
+# Build output
+/bin/
+/dist/
+*.test
+*.out
+coverage.*
+
+# Local tool state (never commit)
+.review-loop/
+.review-loop-v2/
+.audit/
+
+# OS / editor
+.DS_Store
+*.swp

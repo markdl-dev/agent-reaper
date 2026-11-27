@@ -1,0 +1,136 @@
+# Agent Reaper Constitution
+
+## Core Principles
+
+### I. Observe First
+
+Every command, page and scheduled job MUST be read-only unless it is explicitly executing an
+authorized plan. `scan`, `explain`, `status`, `report`, `doctor`, and the dashboard without
+actions enabled MUST NOT send signals, delete or move files, run Git commands that change
+state, fetch from remotes, or push. Read-only behaviour MUST be proven by tests, not by naming.
+
+Rationale: the tool runs on hosts with live agent services; observation is the core value and
+must never carry hidden side effects.
+
+### II. Preview Equals Execution
+
+Every mutation MUST be the execution of a persisted plan that lists exact targets, identity
+snapshots, reasons, evidence and the policy digest, and that the operator authorized by plan
+identifier and digest. Execution MUST NOT add, broaden or substitute targets; it may only skip.
+
+Rationale: a confirmation that differs from what runs is not consent.
+
+### III. Revalidate and Fail Closed
+
+Target identity (process: pid, start time, uid, executable; path: device, inode, type) MUST be
+revalidated immediately before each action; any mismatch skips the target. Missing evidence,
+permission errors, timeouts or helper failures MUST classify a resource as `unknown`, which is
+never actionable. Age, memory use, absence of a TTY, a command-line substring, or PPID 1 alone
+MUST NOT be treated as proof of abandonment.
+
+Rationale: PID reuse, races and partial visibility are normal on busy hosts.
+
+### IV. Protect Live Services and Data
+
+Built-in protected classes — agent gateways and their live descendants, MCP servers with live
+parents, harness-managed browsers, virtual machines and containers, terminal multiplexers,
+the tool's own processes, backups and local snapshots, and Git work that is dirty, untracked
+or unpushed — MUST NOT be targetable by any plan. Configuration may add protection; removing
+a built-in protection requires a named override that appears in every report. Process groups
+MUST NOT be signalled unless every member is itself an eligible target. Defaults MUST NOT
+contain host-, author- or machine-specific PIDs, paths, hosts or projects.
+
+Rationale: losing a live service, a restore point or unpublished work is worse than leaving
+garbage behind.
+
+### V. Explicit, Bounded Side Effects
+
+Network access, remote providers, scheduler and hook installation, and pushes MUST require
+explicit flags or named configuration, MUST be bounded by timeouts, and MUST be visible in
+output. Installation MUST back up what it changes, be idempotent, read back its result, and
+have an exact uninstall. Background modes MUST NOT promote themselves. There is no telemetry.
+
+Rationale: authority must be granted deliberately and be reversible.
+
+### VI. Secrets Never Leak
+
+Process arguments, environment values, URLs with credentials and secret-bearing paths MUST be
+redacted in every output, plan, audit record, log, dashboard page, issue and commit.
+Environment values of other processes MUST NOT be stored; only allowlisted key names may be
+inspected. Any export or push of files MUST screen for secrets and show the file list first.
+
+Rationale: agent command lines and worktrees routinely contain credentials.
+
+### VII. Auditable Actions
+
+Every executed or skipped action MUST append a record (who/what/when, target identity,
+reason, outcome) to an append-only audit ledger with restrictive permissions. Concurrent runs
+from the CLI, dashboard and scheduler MUST serialize on a state lock.
+
+Rationale: operators must be able to reconstruct exactly what happened.
+
+### VIII. Secure Remote Surface
+
+The dashboard MUST bind to loopback by default and MUST refuse public, wildcard or LAN binds;
+remote use is through the documented Tailscale route. Every request MUST be authenticated
+(one-time token exchanged for an HttpOnly, SameSite=Strict session), Host-allowlisted, and
+state changes MUST pass Origin and CSRF checks. Actions MUST be disabled unless explicitly
+enabled at start, and MUST accept only typed references to server-side plans and scan items,
+never commands, arbitrary paths or raw PIDs.
+
+Rationale: a remote process killer without these controls is an attack surface.
+
+### IX. Test-First Safety (NON-NEGOTIABLE)
+
+Each safety rule and each audited upstream hazard MUST have a behavioural test written before
+or with its implementation, using disposable task-owned fixtures (child processes, temporary
+Git repositories, temporary directories). Tests MUST include negative assertions that
+protected and ambiguous resources remain untouched. Tests MUST NOT act on real user workloads,
+real LaunchAgents, real harness configuration or real backups.
+
+Rationale: mocked success does not prove safe cleanup.
+
+### X. Simplicity
+
+The product is a Go command-line program with an embedded server-rendered dashboard. Prefer
+the standard library; every dependency needs a stated reason. No separate Node toolchain, no
+speculative plugin framework. Collection, classification, policy, planning, execution and
+audit remain separately testable packages.
+
+Rationale: a small, auditable codebase is part of the safety story.
+
+## Technology and Platform Constraints
+
+- Language: Go (version pinned in `go.mod`, compatible with the toolchain in CI).
+- Primary platform: macOS (darwin/arm64 and darwin/amd64). Linux builds and collectors exist
+  for CI and partial support; unsupported collectors report `unknown`, never guessed data.
+- State: plain files under the per-user application-support directory with 0700/0600
+  permissions; no database dependency.
+- Dashboard: `net/http`, `html/template`, `embed`; minimal hand-written JavaScript only where
+  progressive enhancement needs it.
+- Third-party source reuse MUST keep license, copyright and attribution obligations and be
+  recorded with pinned provenance.
+
+## Development Workflow and Quality Gates
+
+- Work is planned as Spec Kit features; each feature maps to one tracked issue and one pull
+  request.
+- Every plan MUST include a Constitution Check against Principles I–X; violations require a
+  documented justification in the plan's complexity tracking.
+- Required CI on the exact pull-request head: `gofmt` clean, `go vet`, `staticcheck`,
+  `go test -race ./...`, and builds for darwin/arm64, darwin/amd64 and linux/amd64. Skipped or
+  absent required checks are failures.
+- A pull request merges only after required CI passes and an independent review is complete
+  against the current head; any later change requires fresh verification.
+- Tasks are marked complete only after their implementation and verification succeed.
+
+## Governance
+
+This constitution supersedes conflicting practices in this repository. Amendments are made by
+pull request that states the rationale and impact, updates this file, and bumps the version:
+MAJOR for removing or redefining a principle, MINOR for adding a principle or materially
+expanding guidance, PATCH for clarifications. Reviews of every specification, plan and pull
+request MUST check compliance with these principles; deviations must be justified in writing
+or rejected.
+
+**Version**: 1.0.0 | **Ratified**: 2026-11-28 | **Last Amended**: 2026-11-28
