@@ -349,3 +349,21 @@ func TestHelperAutomationFlags(t *testing.T) {
 		t.Errorf("got %s/%s", r.Harness, r.Role)
 	}
 }
+
+// Pass 28: an "mcp" argument alone never makes an MCP server; only known
+// browser helpers count as browsers.
+func TestGenericMCPArgumentAndHelperNames(t *testing.T) {
+	for _, p := range []*proc.Process{
+		fp(1000, 1, "/usr/local/bin/tool", []string{"tool", "mcp"}),
+		fp(1001, 1, "/usr/bin/python3", []string{"python3", "worker.py", "mcp"}),
+		fp(1002, 1, "/usr/local/bin/Sync Helper", []string{"Sync Helper", "--headless"}),
+	} {
+		if r := recognize(p, proc.NewFakeSnapshot(1000, 501, time.Now(), p)); r.Harness != taxonomy.HarnessNone {
+			t.Errorf("%v recognised as %s/%s", p.Argv, r.Harness, r.Role)
+		}
+	}
+	cua := fp(1003, 9, "/usr/local/bin/cua-driver", []string{"cua-driver", "mcp"})
+	if r := recognize(cua, proc.NewFakeSnapshot(1000, 501, time.Now(), cua)); r.Role != taxonomy.RoleMCPServer {
+		t.Errorf("known MCP subcommand executable: %s", r.Role)
+	}
+}

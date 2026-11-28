@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -16,7 +17,15 @@ import (
 
 type fakeInfo struct {
 	fs.FileInfo
-	mode fs.FileMode
+	mode  fs.FileMode
+	owner *syscall.Stat_t
+}
+
+func (f fakeInfo) Sys() any {
+	if f.owner == nil {
+		return nil
+	}
+	return f.owner
 }
 
 func (f fakeInfo) IsDir() bool       { return true }
@@ -169,5 +178,19 @@ func TestDoctorOwnerPermissions(t *testing.T) {
 	}
 	if m := byName(Run(context.Background(), pr)); m["state-dir"].Status != Unavailable {
 		t.Errorf("0600 dir: %+v", m["state-dir"])
+	}
+}
+
+// Pass 28: a directory owned by another user is reported unavailable.
+func TestDoctorForeignOwnedDir(t *testing.T) {
+	pr := probes(t, "darwin")
+	pr.Stat = func(p string) (fs.FileInfo, error) {
+		if p == "/bin/ps" || p == "/bin/launchctl" {
+			return fakeInfo{mode: 0o755}, nil
+		}
+		return fakeInfo{mode: 0o700, owner: &syscall.Stat_t{Uid: uint32(os.Getuid() + 1)}}, nil
+	}
+	if m := byName(Run(context.Background(), pr)); m["state-dir"].Status != Unavailable || !strings.Contains(m["state-dir"].Reason, "another user") {
+		t.Errorf("foreign-owned dir: %+v", m["state-dir"])
 	}
 }

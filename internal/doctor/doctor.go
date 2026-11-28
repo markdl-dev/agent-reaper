@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/paths"
@@ -202,6 +203,8 @@ func dirCapability(pr Probes, add func(string, string, string), name, dir string
 		add(name, Unavailable, dir+": "+err.Error())
 	case !fi.IsDir():
 		add(name, Unavailable, dir+" exists but is not a directory")
+	case !ownedByUser(fi):
+		add(name, Unavailable, dir+" is owned by another user")
 	case fi.Mode().Perm()&0o700 != 0o700:
 		add(name, Unavailable, fmt.Sprintf("%s permissions %#o lack owner read/write/execute; expected 0700", dir, fi.Mode().Perm()))
 	case fi.Mode().Perm()&0o077 != 0:
@@ -220,4 +223,13 @@ func Write(w io.Writer, caps []Capability) error {
 	}
 	_, err := fmt.Fprintln(w, "\nread-only: nothing was created or changed.")
 	return err
+}
+
+// ownedByUser reports whether fi belongs to the invoking user; when ownership
+// is not available (non-Unix FileInfo) the check is skipped.
+func ownedByUser(fi fs.FileInfo) bool {
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st != nil {
+		return int(st.Uid) == os.Getuid()
+	}
+	return true
 }

@@ -566,7 +566,7 @@ func recognize(p *proc.Process, s *proc.Snapshot) Recognition {
 		if lp2, ok := launcherProgram(argvFrom(argv, indexOf(argv, prog.identity))); ok && prog.identity != "" {
 			prog = lp2
 		}
-	} else if len(argv) > 1 && (argv[1] == "mcp" || argv[1] == "mcp-server") {
+	} else if sub, ok := mcpSubcommandExes[lb]; ok && len(argv) > 1 && argv[1] == sub {
 		return rec(taxonomy.HarnessMCP, taxonomy.RoleMCPServer, "subcommand:mcp")
 	}
 	if prog.identity != "" {
@@ -633,13 +633,19 @@ func recognizeProgram(p *proc.Process, prog program) (Recognition, bool) {
 		return rec(taxonomy.HarnessHermes, taxonomy.RoleSession, "script:hermes"), true
 	}
 	name := identityName(id)
-	if mcpTokenRe.MatchString(id) || (len(prog.positionals) > 0 && prog.positionals[0] == "mcp") {
+	if mcpTokenRe.MatchString(id) { // the program identity itself names MCP; an "mcp" argument alone never does
 		return rec(markerHarness(p, taxonomy.HarnessMCP), taxonomy.RoleMCPServer, "program:mcp"), true
 	}
 	if serves(name, prog) {
 		return rec(taxonomy.HarnessDevServer, taxonomy.RoleDevServer, "program:"+name), true
 	}
 	return Recognition{}, false
+}
+
+// mcpSubcommandExes are native executables known to serve MCP via a fixed
+// subcommand; an "mcp" argument to any other program is not evidence.
+var mcpSubcommandExes = map[string]string{
+	"cua-driver": "mcp",
 }
 
 var browserNames = map[string]bool{
@@ -666,7 +672,13 @@ func managedProfile(argv []string) bool {
 
 func recognizeBrowser(exe string, argv []string) (Recognition, bool) {
 	lb := strings.ToLower(base(exe))
-	isHelper := strings.Contains(lb, " helper")
+	isHelper := false
+	for name := range browserNames {
+		if strings.HasPrefix(lb, name+" helper") {
+			isHelper = true // a helper of a known browser, e.g. "google chrome helper (renderer)"
+			break
+		}
+	}
 	root := browserNames[lb]
 	if !root && !isHelper {
 		return Recognition{}, false
