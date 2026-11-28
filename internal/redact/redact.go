@@ -78,8 +78,9 @@ var (
 	urlUserinfo = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.\-]*://)[^/@\s]+@`)
 	queryParam  = regexp.MustCompile(`([?&;])([A-Za-z0-9_.\-]+)=([^&;\s#"']+)`)
 	highEntropy = regexp.MustCompile(`[A-Za-z0-9_\-+=]{32,}`)
-	namedOption = regexp.MustCompile(`(^|\s)(--?[A-Za-z0-9][A-Za-z0-9_.\-]*)(=|\s+)("[^"]*"|'[^']*'|[^\s"']+)`)
-	envInString = regexp.MustCompile(`(^|\s)([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|'[^']*'|[^\s"']+)`)
+	// Values consume shell escapes ("abc\ def", "a\"b") so no suffix survives.
+	namedOption = regexp.MustCompile(`(^|\s)(--?[A-Za-z0-9][A-Za-z0-9_.\-]*)(=|\s+)("(?:\\.|[^"\\])*"|'[^']*'|(?:\\.|[^\s"'])+)`)
+	envInString = regexp.MustCompile(`(^|\s)([A-Za-z_][A-Za-z0-9_]*)=("(?:\\.|[^"\\])*"|'[^']*'|(?:\\.|[^\s"'])+)`)
 )
 
 // Argv returns a redacted, sanitised and size-bounded copy of argv.

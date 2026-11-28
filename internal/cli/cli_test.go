@@ -110,3 +110,18 @@ func TestVersionMetadata(t *testing.T) {
 		}
 	}
 }
+
+// Pass 11: usage errors never echo secrets.
+func TestUsageErrorsRedacted(t *testing.T) {
+	for _, args := range [][]string{{"scan", "--api-key=hunter2hunter2"}, {"scan", "--token=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123"}, {"explain", "sk-proj-ABCDEFGHIJKLMNOPQRSTUV123"}} {
+		code, _, se := run(args...)
+		if code != ExitUsage {
+			t.Errorf("%v: code %d", args, code)
+		}
+		for _, s := range []string{"hunter2hunter2", "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123", "sk-proj-ABCDEFGHIJKLMNOPQRSTUV123"} {
+			if strings.Contains(se, s) {
+				t.Errorf("%v: secret echoed: %q", args, se)
+			}
+		}
+	}
+}

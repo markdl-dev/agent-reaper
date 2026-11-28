@@ -246,3 +246,18 @@ func TestAuthorizationAnySchemeAndBounds(t *testing.T) {
 		t.Errorf("rendered size %d exceeds bound", size)
 	}
 }
+
+// Pass 11: shell-escaped and escaped-quote secret values are fully masked.
+func TestShellEscapedSecretValues(t *testing.T) {
+	r := New(home)
+	for in, want := range map[string]string{
+		`tool --password abc\ def --x`:  `tool --password ` + Mask + ` --x`,
+		`tool --password "a\"bc def" z`: `tool --password "` + Mask + `" z`,
+		`API_TOKEN=ab\ cd make`:         `API_TOKEN=` + Mask + ` make`,
+		`tool --label a\ b`:             `tool --label a\ b`,
+	} {
+		if got := r.String(in); got != want {
+			t.Errorf("String(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

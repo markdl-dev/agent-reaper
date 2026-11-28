@@ -204,3 +204,38 @@ func TestMultipurposeCLISubcommands(t *testing.T) {
 		}
 	}
 }
+
+// Pass 11: option operands are consumed per interpreter/launcher; unknown
+// options fail closed (no identity).
+func TestOptionArityFailClosed(t *testing.T) {
+	none := [][]string{
+		{"npm", "exec", "--package", "some-mcp-server", "--", "sleep", "3600"},
+		{"ruby", "-I", "some-mcp-server", "worker.rb"},
+		{"node", "--unknown-short", "x"},
+		{"python3", "-Z", "some-mcp-server"},
+		{"npx", "--weird-flag", "some-mcp-server"},
+		{"uvx", "--from", "some-mcp-server", "tool"},
+		{"perl", "-Isome-mcp-server", "w.pl"},
+	}
+	exes := map[string]string{"npm": "/opt/homebrew/bin/npm", "ruby": "/usr/bin/ruby", "node": "/opt/homebrew/bin/node", "python3": "/usr/bin/python3", "npx": "/opt/homebrew/bin/npx", "uvx": "/usr/local/bin/uvx", "perl": "/usr/bin/perl"}
+	for i, argv := range none {
+		p := fp(200+i, 9, exes[argv[0]], argv)
+		if r := recognize(p, proc.NewFakeSnapshot(1000, 501, time.Now(), p)); r.Role == taxonomy.RoleMCPServer {
+			t.Errorf("%v recognised as MCP via an option operand", argv)
+		}
+	}
+	yes := [][]string{
+		{"npx", "-y", "--package", "@modelcontextprotocol/server-memory", "mcp-server-memory"},
+		{"uvx", "--python", "3.12", "mcp-server-fetch"},
+		{"python3", "-uB", "-m", "mcp_server_git"},
+		{"node", "--max-old-space-size=4096", "-r", "x/register", "/w/node_modules/some-mcp-server/index.js"},
+		{"pipx", "run", "--spec", "pkg", "mcp-thing"},
+	}
+	yexes := map[string]string{"npx": "/opt/homebrew/bin/npx", "uvx": "/usr/local/bin/uvx", "python3": "/usr/bin/python3", "node": "/opt/homebrew/bin/node", "pipx": "/usr/local/bin/pipx"}
+	for i, argv := range yes {
+		p := fp(300+i, 9, yexes[argv[0]], argv)
+		if r := recognize(p, proc.NewFakeSnapshot(1000, 501, time.Now(), p)); r.Role != taxonomy.RoleMCPServer {
+			t.Errorf("%v: want MCP, got %s/%s", argv, r.Harness, r.Role)
+		}
+	}
+}

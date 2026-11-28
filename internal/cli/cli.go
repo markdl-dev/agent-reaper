@@ -190,8 +190,7 @@ func contains(list []string, v string) bool {
 func Main(args []string, stdout, stderr io.Writer) int {
 	o, err := parse(args)
 	if err != nil {
-		fmt.Fprintf(stderr, "agent-reaper: %v\n\n%s", err, usage)
-		return ExitUsage
+		return usageErr(stderr, err.Error())
 	}
 	if allowed, known := commandFlags[o.cmd]; known {
 		for f := range o.set {
@@ -259,8 +258,11 @@ func errOut(stderr io.Writer, err error) {
 	fmt.Fprintf(stderr, "agent-reaper: %s\n", redact.New(home).String(err.Error()))
 }
 
+// usageErr prints a usage error; messages can echo user input, so they are
+// redacted like every other output.
 func usageErr(stderr io.Writer, msg string) int {
-	fmt.Fprintf(stderr, "agent-reaper: %s\n\n%s", msg, usage)
+	home, _ := os.UserHomeDir()
+	fmt.Fprintf(stderr, "agent-reaper: %s\n\n%s", redact.New(home).String(msg), usage)
 	return ExitUsage
 }
 

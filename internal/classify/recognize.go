@@ -147,36 +147,192 @@ type program struct {
 	launcher    bool
 }
 
-var inlineFlags = map[string]bool{"-c": true, "-e": true, "--eval": true, "-p": true, "--print": true}
-
-// valueFlags are interpreter options whose next token is a value, not a script.
-var valueFlags = map[string]bool{
-	"-r": true, "--require": true, "--import": true, "--loader": true, "--experimental-loader": true,
-	"--env-file": true, "--inspect-port": true, "-C": true, "--conditions": true, "-W": true, "-X": true,
+// argSpec models an interpreter's or launcher's options well enough to find
+// the program it runs. Anything not modelled fails closed: an unknown option
+// means no program identity is derived (spec FR-007).
+type argSpec struct {
+	value   map[string]bool // options whose next token is their operand
+	boolean map[string]bool // options without an operand
+	inline  map[string]bool // options introducing inline code: no program
+	// anyLong treats unlisted "--long" options as boolean (node's long options
+	// take values with "=" except those listed in value).
+	anyLong bool
+	// short handles clustered short options (python, ruby, perl); it returns
+	// (skipNext, inline, ok).
+	short func(flag string) (bool, bool, bool)
 }
 
-func scriptOf(argv []string) program {
-	for i := 1; i < len(argv); i++ {
-		a := argv[i]
-		flagName, _, hasValue := strings.Cut(a, "=")
+func names(xs ...string) map[string]bool { return set(xs...) }
+
+var (
+	nodeSpec = argSpec{
+		value: names("-r", "--require", "--import", "--loader", "--experimental-loader", "--env-file",
+			"--inspect-port", "-C", "--conditions", "--title", "--input-type", "--redirect-warnings",
+			"--diagnostic-dir", "--report-dir", "--icu-data-dir", "--openssl-config"),
+		boolean: names("-i", "-v", "-h", "-c", "--"),
+		inline:  names("-e", "--eval", "-p", "--print"),
+		anyLong: true,
+	}
+	pythonSpec = argSpec{
+		value:   names("--check-hash-based-pycs"),
+		boolean: names("--version", "--help"),
+		short:   clusterShort("bBdEhiIOPqRsSuvVx", "WX", "c", "m"),
+	}
+	rubySpec = argSpec{
+		boolean: names("--verbose", "--version", "--jit", "--yjit", "--help"),
+		inline:  names("-e"),
+		short:   clusterShort("acdlnpsSvwyW0", "ICEFrxK", "e", ""),
+	}
+	perlSpec = argSpec{
+		inline: names("-e", "-E"),
+		short:  clusterShort("acnpslwtTUWX", "IMmx", "eE", ""),
+	}
+	npmExecSpec = argSpec{
+		value: names("--package", "-p", "--cache", "--userconfig", "--registry", "--prefix", "--workspace", "-w"),
+		boolean: names("-y", "--yes", "--no", "-q", "--quiet", "--silent", "--prefer-offline", "--prefer-online",
+			"--offline", "--ignore-existing", "--include-workspace-root", "--workspaces", "-ws"),
+		inline: names("--call", "-c"),
+	}
+	pnpmDlxSpec = argSpec{value: names("--package"), boolean: names("--silent"), inline: names("-c", "--shell-mode")}
+	yarnDlxSpec = argSpec{value: names("-p", "--package"), boolean: names("-q", "--quiet")}
+	bunxSpec    = argSpec{value: names("-p", "--package"), boolean: names("--bun")}
+	uvxSpec     = argSpec{
+		value: names("--from", "--with", "--with-requirements", "--with-editable", "--python", "-p",
+			"--index-url", "--extra-index-url", "--index"),
+		boolean: names("-q", "--quiet", "-v", "--verbose", "--offline", "--refresh", "--isolated", "-n", "--no-cache"),
+	}
+	pipxRunSpec = argSpec{value: names("--spec", "--python", "--pip-args"), boolean: names("--no-cache", "-q", "--quiet", "-v", "--verbose")}
+)
+
+// clusterShort builds a parser for clustered short options such as "-uB",
+// "-Ilib" or "-W ignore". boolean letters stand alone; value letters take the
+// rest of the token or the next token; inline letters mean inline code; module
+// letters (python -m) are handled by the caller and rejected here.
+func clusterShort(boolean, value, inline, module string) func(string) (bool, bool, bool) {
+	return func(flag string) (bool, bool, bool) {
+		letters := flag[1:]
+		for k := 0; k < len(letters); k++ {
+			ch := letters[k : k+1]
+			switch {
+			case strings.Contains(inline, ch):
+				return false, true, true
+			case module != "" && strings.Contains(module, ch):
+				return false, false, false // module handled before reaching here
+			case strings.Contains(value, ch):
+				return k == len(letters)-1, false, true // operand attached, or the next token
+			case strings.Contains(boolean, ch):
+				continue
+			default:
+				return false, false, false
+			}
+		}
+		return false, false, true
+	}
+}
+
+// firstProgram returns the program token and the tokens after it, or ok=false
+// when the command line cannot be modelled (unknown option, inline code).
+func firstProgram(args []string, spec argSpec) (string, []string, bool) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			if i+1 < len(args) {
+				return args[i+1], args[i+2:], true
+			}
+			return "", nil, false
+		}
+		if !strings.HasPrefix(a, "-") || a == "-" {
+			return a, args[i+1:], true
+		}
+		flag, _, hasValue := strings.Cut(a, "=")
 		switch {
-		case inlineFlags[a] || (hasValue && inlineFlags[flagName]):
-			return program{} // inline code: the remaining tokens are arguments, not a program
-		case len(a) > 2 && a[0] == '-' && a[1] != '-' && (a[1] == 'c' || a[1] == 'e') && !hasValue:
-			return program{} // bundled inline code, e.g. python -cCODE
-		case a == "-m" && i+1 < len(argv):
-			return program{identity: "module:" + argv[i+1], positionals: positionals(argv[i+2:])}
-		case len(a) > 2 && strings.HasPrefix(a, "-m") && a[1] != '-':
-			return program{identity: "module:" + a[2:], positionals: positionals(argv[i+1:])}
-		case valueFlags[a]:
-			i++ // skip the option's value
-		case strings.HasPrefix(a, "-"):
-			continue
+		case spec.inline[flag]:
+			return "", nil, false
+		case hasValue && (spec.value[flag] || spec.boolean[flag] || (spec.anyLong && strings.HasPrefix(flag, "--"))):
+			continue // operand attached with "="
+		case spec.value[a]:
+			i++
+		case spec.boolean[a]:
+		case spec.anyLong && strings.HasPrefix(a, "--"):
+		case spec.short != nil && !strings.HasPrefix(a, "--"):
+			skip, inline, ok := spec.short(a)
+			if inline || !ok {
+				return "", nil, false
+			}
+			if skip {
+				i++
+			}
 		default:
-			return program{identity: a, positionals: positionals(argv[i+1:])}
+			return "", nil, false
 		}
 	}
-	return program{}
+	return "", nil, false
+}
+
+func interpreterSpec(lb string) (argSpec, bool) {
+	switch {
+	case lb == "node" || lb == "nodejs" || lb == "bun" || lb == "deno":
+		return nodeSpec, true
+	case strings.HasPrefix(lb, "python"):
+		return pythonSpec, true
+	case lb == "ruby":
+		return rubySpec, true
+	case lb == "perl":
+		return perlSpec, true
+	}
+	return argSpec{}, false
+}
+
+// pythonModule finds "-m mod" / "-mmod" after modelled options.
+func pythonModule(args []string) (string, []string, bool) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-m" && i+1 < len(args):
+			return args[i+1], args[i+2:], true
+		case len(a) > 2 && strings.HasPrefix(a, "-m") && a[1] != '-':
+			return a[2:], args[i+1:], true
+		case !strings.HasPrefix(a, "-") || a == "--":
+			return "", nil, false
+		case pythonSpec.value[a]:
+			i++
+		default:
+			skip, inline, ok := pythonSpec.short(a)
+			if inline || !ok {
+				return "", nil, false
+			}
+			if skip {
+				i++
+			}
+		}
+	}
+	return "", nil, false
+}
+
+func scriptOf(lb string, argv []string) program {
+	if len(argv) < 2 {
+		return program{}
+	}
+	args := argv[1:]
+	if strings.HasPrefix(lb, "python") {
+		if mod, rest, ok := pythonModule(args); ok {
+			return program{identity: "module:" + mod, positionals: positionals(rest)}
+		}
+	}
+	spec, ok := interpreterSpec(lb)
+	if !ok {
+		return program{}
+	}
+	id, rest, ok := firstProgram(args, spec)
+	if !ok {
+		return program{}
+	}
+	if (lb == "deno" || lb == "bun") && id == "run" { // "deno run [opts] script"
+		if id, rest, ok = firstProgram(rest, spec); !ok {
+			return program{}
+		}
+	}
+	return program{identity: id, positionals: positionals(rest)}
 }
 
 // positionals returns the subcommand immediately following a program identity,
@@ -195,24 +351,32 @@ func launcherProgram(argv []string) (program, bool) {
 		return program{}, false
 	}
 	name := base(argv[0])
+	var spec argSpec
 	start := -1
-	switch name {
-	case "npx", "bunx", "uvx", "pnpx":
-		start = 1
-	case "npm", "pnpm", "yarn", "pipx":
-		if len(argv) > 1 && (argv[1] == "exec" || argv[1] == "x" || argv[1] == "dlx" || argv[1] == "run") {
-			start = 2
-		}
+	switch {
+	case name == "npx" || name == "pnpx":
+		spec, start = npmExecSpec, 1
+	case name == "bunx":
+		spec, start = bunxSpec, 1
+	case name == "uvx":
+		spec, start = uvxSpec, 1
+	case name == "npm" && len(argv) > 1 && (argv[1] == "exec" || argv[1] == "x"):
+		spec, start = npmExecSpec, 2
+	case name == "pnpm" && len(argv) > 1 && argv[1] == "dlx":
+		spec, start = pnpmDlxSpec, 2
+	case name == "yarn" && len(argv) > 1 && argv[1] == "dlx":
+		spec, start = yarnDlxSpec, 2
+	case name == "pipx" && len(argv) > 1 && argv[1] == "run":
+		spec, start = pipxRunSpec, 2
 	}
 	if start < 0 {
 		return program{}, false
 	}
-	for i := start; i < len(argv); i++ {
-		if !strings.HasPrefix(argv[i], "-") {
-			return program{identity: argv[i], positionals: positionals(argv[i+1:]), launcher: true}, true
-		}
+	id, rest, ok := firstProgram(argv[start:], spec)
+	if !ok {
+		return program{launcher: true}, true // recognised launcher, unknown program: no identity
 	}
-	return program{launcher: true}, true
+	return program{identity: id, positionals: positionals(rest), launcher: true}, true
 }
 
 func identityName(id string) string {
@@ -295,7 +459,7 @@ func recognize(p *proc.Process, s *proc.Snapshot) Recognition {
 	} else if lp, ok := launcherProgram(argvFrom(argv, 1)); ok && interpreterRe.MatchString(lb) {
 		prog = lp // node /path/to/npx pkg
 	} else if interpreterRe.MatchString(lb) {
-		prog = scriptOf(argv)
+		prog = scriptOf(lb, argv)
 		if lp2, ok := launcherProgram(argvFrom(argv, indexOf(argv, prog.identity))); ok && prog.identity != "" {
 			prog = lp2
 		}
