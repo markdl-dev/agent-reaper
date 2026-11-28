@@ -505,3 +505,20 @@ func TestLateDescendantAndTerminal(t *testing.T) {
 		t.Errorf("terminal override not honoured: %s", it.Verdict)
 	}
 }
+
+// Pass 15: a supervised-marked or protected descendant blocks orphan-tree promotion.
+func TestSupervisedDescendantBlocksTree(t *testing.T) {
+	sup := fp(3700, 8999, "/usr/bin/python3", []string{"python3", "~/.local/bin/hermes", "gateway"})
+	root := orphanMCP(3701, "CLAUDECODE")
+	child := fp(3702, 3701, "/usr/bin/python3", []string{"python3", "-m", "browser_harness.daemon"}, "HERMES_SPAWN")
+	r := classify(t, nil, sup, root, child)
+	if it := r.Items[3701]; it.Verdict == taxonomy.VerdictOrphanCandidate {
+		t.Errorf("root promoted despite supervised descendant: %s", it.Reason)
+	}
+	if it := r.Items[3702]; it.Verdict == taxonomy.VerdictOrphanCandidate {
+		t.Error("supervised descendant promoted")
+	}
+	// Without a running supervisor the same tree is eligible.
+	r2 := classify(t, nil, orphanMCP(3801, "CLAUDECODE"), fp(3802, 3801, "/usr/bin/python3", []string{"python3", "-m", "browser_harness.daemon"}, "HERMES_SPAWN"))
+	want(t, r2, 3801, taxonomy.VerdictOrphanCandidate)
+}

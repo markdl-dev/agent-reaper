@@ -268,6 +268,22 @@ func (c *classifier) ownProtection(it *Item) (class, rule, reason string) {
 	return "", "", ""
 }
 
+// supervisedBy returns the harness and marker key when the process carries a
+// supervised-child marker of a harness whose same-user supervisor is running.
+func (c *classifier) supervisedBy(it *Item) (taxonomy.Harness, string) {
+	if !c.pol.ClassActive(taxonomy.ClassHarnessSupervised) {
+		return "", ""
+	}
+	for _, k := range it.Process.EnvKeys {
+		if h, ok := SupervisedChildMarkers[k]; ok {
+			if _, running := c.supervisors[supervisorKey{h, it.Process.UID}]; running {
+				return h, k
+			}
+		}
+	}
+	return "", ""
+}
+
 // liveSessionAncestor returns the nearest live agent session or gateway above
 // pid, or nil. Orphaned workers (detached roots) are not sessions, so members of
 // an orphan tree never count as having a live session.
@@ -338,15 +354,11 @@ func (c *classifier) decide(it *Item) {
 			return
 		}
 	}
-	if it.Lineage == LineageDetached && c.pol.ClassActive(taxonomy.ClassHarnessSupervised) {
-		for _, k := range p.EnvKeys {
-			if h, ok := SupervisedChildMarkers[k]; ok {
-				if sup, running := c.supervisors[supervisorKey{h, p.UID}]; running {
-					it.protect(taxonomy.ClassHarnessSupervised, "", "env-keys",
-						fmt.Sprintf("supervised child (%s) while %s supervisor %d is running", k, h, sup))
-					return
-				}
-			}
+	if it.Lineage == LineageDetached {
+		if h, k := c.supervisedBy(it); h != "" {
+			it.protect(taxonomy.ClassHarnessSupervised, "", "env-keys",
+				fmt.Sprintf("supervised child (%s) while %s supervisor %d is running", k, h, c.supervisors[supervisorKey{h, p.UID}]))
+			return
 		}
 	}
 	switch it.Lineage {
@@ -448,6 +460,12 @@ func (c *classifier) memberBlock(d *Item) string {
 	}
 	if class, _, _ := c.ownProtection(d); class != "" {
 		return "protected (" + class + ")"
+	}
+	if d.Verdict == taxonomy.VerdictProtected && d.Protection != nil {
+		return "protected (" + d.Protection.Class + ")"
+	}
+	if h, k := c.supervisedBy(d); h != "" {
+		return fmt.Sprintf("carries supervised-child marker %s while a %s supervisor is running", k, h)
 	}
 	return ""
 }
