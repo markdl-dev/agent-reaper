@@ -234,3 +234,30 @@ func TestExactPrivateModes(t *testing.T) {
 		t.Errorf("0600 file refused: %v", err)
 	}
 }
+
+// Pass-4 finding: creating a directory flushes its parent's entry.
+func TestCreateFlushesParent(t *testing.T) {
+	var flushed []string
+	orig := syncParent
+	t.Cleanup(func() { syncParent = orig })
+	syncParent = func(d string) error { flushed = append(flushed, d); return nil }
+	parent := t.TempDir()
+	sd, err := Open(filepath.Join(parent, "agent-reaper"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sd.Subdir("plans"); err != nil {
+		t.Fatal(err)
+	}
+	if len(flushed) != 2 || flushed[0] != parent || flushed[1] != sd.Path {
+		t.Fatalf("flushed = %v, want [%s %s]", flushed, parent, sd.Path)
+	}
+	flushed = nil
+	if _, err := sd.Subdir("plans"); err != nil || len(flushed) != 0 {
+		t.Fatalf("existing subdir must not re-flush: %v %v", flushed, err)
+	}
+	syncParent = func(string) error { return errors.New("injected") }
+	if _, err := Open(filepath.Join(t.TempDir(), "x"), true); err == nil {
+		t.Fatal("parent flush failure must be returned")
+	}
+}

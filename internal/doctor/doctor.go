@@ -47,6 +47,8 @@ type Probes struct {
 	LookPath      func(string) (string, error)
 	// OpenReadOnly opens and immediately closes a path without reading it.
 	OpenReadOnly func(string) error
+	// StateDir, when set (--state-dir), replaces the default state location.
+	StateDir string
 }
 
 // System returns real probes.
@@ -153,7 +155,11 @@ func Run(ctx context.Context, pr Probes) []Capability {
 	} else {
 		dirCapability(pr, add, "config-dir", d)
 	}
-	if d, err := pr.Paths.StateDir(); err != nil {
+	stateDir, stateErr := pr.Paths.StateDir()
+	if pr.StateDir != "" {
+		stateDir, stateErr = pr.StateDir, nil
+	}
+	if d, err := stateDir, stateErr; err != nil {
 		add("state-dir", Unavailable, err.Error())
 	} else {
 		dirCapability(pr, add, "state-dir", d)

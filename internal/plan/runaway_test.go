@@ -206,3 +206,37 @@ func TestRunawayRequiresSameCriterionEverySample(t *testing.T) {
 		t.Fatalf("exclusion = %+v", c)
 	}
 }
+
+// Pass-4 finding: an off runaways category is not evaluated — no candidates,
+// no open-file counting — and a selected pid is explained as off.
+func TestRunawayOffNotEvaluated(t *testing.T) {
+	gen := func(int) []*proc.Process { return []*proc.Process{hog(100)} }
+	p := pol(t, runawayPolicy+modes("plan", "orphans")+modes("off", "runaways"))
+	b := newBuilder(p, gen)
+	calls := 0
+	b.OpenFiles = func(context.Context, []int) map[int]int { calls++; return map[int]int{} }
+	r := build(t, b, Request{})
+	if len(r.Runaway) != 0 || calls != 0 {
+		t.Fatalf("off runaways evaluated: candidates=%+v openfile calls=%d", r.Runaway, calls)
+	}
+	r = build(t, newBuilderWith(b, gen), Request{Runaway: []int{100}})
+	if r.Plan != nil {
+		t.Fatal("selected runaway planned while category off")
+	}
+	if c := excluded(r, 100); c == nil || !strings.Contains(c.Reason, "runaways is off") {
+		t.Fatalf("selected pid explanation = %+v", c)
+	}
+}
+
+// Pass-4 finding: a qualifying runaway candidate is not also listed as
+// excluded.
+func TestRunawayCandidateNotAlsoExcluded(t *testing.T) {
+	gen := func(int) []*proc.Process { return []*proc.Process{hog(100)} }
+	r := build(t, newBuilder(pol(t, runawayPolicy+modes("plan", "orphans", "runaways")), gen), Request{})
+	if runawayIn(r, 100) == nil {
+		t.Fatal("not a runaway candidate")
+	}
+	if c := excluded(r, 100); c != nil {
+		t.Fatalf("runaway candidate also excluded: %+v", c)
+	}
+}

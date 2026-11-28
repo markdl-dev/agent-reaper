@@ -120,7 +120,7 @@ type options struct {
 var commandFlags = map[string]map[string]bool{
 	"scan":    {"policy": true, "json": true, "no-color": true, "all": true, "sample": true, "verdict": true},
 	"explain": {"policy": true, "json": true, "no-color": true, "sample": true},
-	"doctor":  {"policy": true, "json": true, "no-color": true},
+	"doctor":  {"policy": true, "json": true, "no-color": true, "state-dir": true},
 	"plan":    {"policy": true, "json": true, "no-color": true, "only": true, "runaway": true, "state-dir": true},
 	"audit":   {"json": true, "no-color": true, "plan": true, "since": true, "until": true, "outcome": true, "state-dir": true},
 	"version": {},
@@ -354,6 +354,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	case "doctor":
 		pr := doctor.System(runtime.GOOS, o.policy, o.policySet)
 		pr.PolicyPathErr = o.policyErr
+		pr.StateDir = o.stateDir
 		caps := doctor.Run(ctx, pr)
 		code := ExitOK
 		for _, cp := range caps {

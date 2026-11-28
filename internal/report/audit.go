@@ -31,10 +31,22 @@ func (f AuditFilter) include(r audit.Record) bool {
 		return false
 	case f.Until != nil && r.Time.After(*f.Until):
 		return false
-	case len(f.Outcomes) > 0 && (r.Type != audit.TypeOutcome || !slices.Contains(f.Outcomes, r.Outcome)):
+	case len(f.Outcomes) > 0 && !matchesOutcome(r, f.Outcomes):
 		return false
 	}
 	return true
+}
+
+// matchesOutcome reports whether r carries one of the outcomes; interruption
+// reconciliation records count as outcome "interrupted".
+func matchesOutcome(r audit.Record, outcomes []string) bool {
+	switch r.Type {
+	case audit.TypeOutcome:
+		return slices.Contains(outcomes, r.Outcome)
+	case audit.TypeInterrupted:
+		return slices.Contains(outcomes, audit.OutcomeInterrupted)
+	}
+	return false
 }
 
 // AuditDoc is the audit command's JSON document.

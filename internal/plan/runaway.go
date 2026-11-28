@@ -53,6 +53,9 @@ func ignoreRoots(s sample) []int {
 // over the open-file threshold throughout is measured in every sample
 // (research R2: the darwin helper runs for these processes only).
 func (b *Builder) countRunawayFiles(ctx context.Context, s sample) map[int]int {
+	if b.Policy.CategoryPolicy(policy.CategoryRunaways).Mode == policy.ModeOff {
+		return map[int]int{} // FR-016: an off category is not evaluated
+	}
 	pids := ignoreRoots(s)
 	if len(pids) == 0 || b.OpenFiles == nil {
 		return map[int]int{}
@@ -102,6 +105,9 @@ func criterion(exceeded string) string {
 }
 
 func (e *evaluation) considerRunaways() {
+	if e.pol.CategoryPolicy(policy.CategoryRunaways).Mode == policy.ModeOff {
+		return // FR-016: an off category is not evaluated (selected pids are explained by reportListed)
+	}
 	last := e.last()
 	roots := map[int]bool{}
 	for _, s := range e.samples {
@@ -182,7 +188,10 @@ func (e *evaluation) considerRunaway(pid int) {
 	}
 	rc := RunawayCandidate{PID: pid, Name: display.Name(members[0].Executable), Measurements: ms}
 	if !selected {
+		// Listed as a runaway candidate instead of as excluded.
+		e.dropExcluded(members[:1])
 		e.runaway = append(e.runaway, rc)
+		e.listed[pid] = true
 		return
 	}
 	cats, why := e.runawayCategories(last.ignore, members)
@@ -226,6 +235,16 @@ func (e *evaluation) runawayCategories(r *classify.Result, members []*procAlias)
 		cats[i] = c
 	}
 	return cats, ""
+}
+
+func (e *evaluation) dropExcludedPID(pid int) {
+	kept := e.excluded[:0]
+	for _, c := range e.excluded {
+		if c.PID != pid {
+			kept = append(kept, c)
+		}
+	}
+	e.excluded = kept
 }
 
 func (e *evaluation) dropExcluded(members []*procAlias) {

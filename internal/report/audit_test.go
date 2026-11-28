@@ -154,3 +154,19 @@ func TestHumanRenderersReturnWriteErrors(t *testing.T) {
 		t.Error("WriteInvalidPlan swallowed a write error")
 	}
 }
+
+// Pass-4 finding: --outcome interrupted matches reconciliation records.
+func TestAuditFilterInterrupted(t *testing.T) {
+	lg := &audit.Log{Records: []audit.Record{
+		{Seq: 1, Type: audit.TypeInterrupted, Plan: "p1", Missing: []int{7}},
+		{Seq: 2, Type: audit.TypeOutcome, Plan: "p1", Outcome: audit.OutcomeDone, Member: &audit.Member{PID: 8}},
+	}}
+	var b bytes.Buffer
+	if err := WriteAudit(&b, lg, AuditFilter{Outcomes: []string{audit.OutcomeInterrupted}}, nil, false, true); err != nil {
+		t.Fatal(err)
+	}
+	var d AuditDoc
+	if err := json.Unmarshal(b.Bytes(), &d); err != nil || len(d.Records) != 1 || d.Records[0].Type != audit.TypeInterrupted {
+		t.Fatalf("records = %+v %v", d.Records, err)
+	}
+}

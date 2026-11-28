@@ -225,3 +225,21 @@ func TestPlanShowWithholdsTamperedPlan(t *testing.T) {
 		}
 	}
 }
+
+// Pass-4 finding: doctor inspects the state directory given with --state-dir.
+func TestDoctorStateDirFlag(t *testing.T) {
+	withFake(t, orphanSnapshot(), nil)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	sd := privateStateDir(t)
+	code, so, se := run("doctor", "--json", "--state-dir", sd)
+	if code != ExitOK || !strings.Contains(so, `"cleanup-state"`) || !strings.Contains(so, "private to the invoking user") {
+		t.Fatalf("doctor --state-dir: %d %s %s", code, so, se)
+	}
+	if err := os.Chmod(sd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, so, _ = run("doctor", "--state-dir", sd)
+	if !strings.Contains(so, "refuse") {
+		t.Fatalf("doctor must report the unusable selected state dir:\n%s", so)
+	}
+}

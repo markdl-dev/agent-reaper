@@ -362,11 +362,20 @@ func (e *evaluation) exclude(it *classify.Item, cat policy.Category, reason stri
 // list (FR-008, FR-014): it is never added.
 func (e *evaluation) reportListed() {
 	last := e.last()
+	runawaysOff := e.pol.CategoryPolicy(policy.CategoryRunaways).Mode == policy.ModeOff
 	for _, pid := range append(append([]int{}, e.req.Only...), e.req.Runaway...) {
+		it := last.normal.Items[pid]
+		if e.runawaySel[pid] && runawaysOff && it != nil {
+			// The explicit runaway request is explained by the off mode, which
+			// replaces any generic exclusion of the same pid.
+			e.dropExcludedPID(pid)
+			delete(e.listed, pid)
+			e.exclude(it, policy.CategoryRunaways, "category runaways is off; not evaluated for cleanup")
+			continue
+		}
 		if e.listed[pid] {
 			continue
 		}
-		it := last.normal.Items[pid]
 		if it == nil {
 			e.excluded = append(e.excluded, Candidate{PID: pid, Verdict: "absent", Reason: "process not found"})
 			e.listed[pid] = true

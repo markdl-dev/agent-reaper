@@ -23,6 +23,10 @@ func errf(format string, a ...any) error { return &Error{Msg: fmt.Sprintf(format
 // currentUID is replaceable in tests to simulate a foreign owner.
 var currentUID = os.Getuid
 
+// syncParent flushes a directory after an entry was created in it;
+// replaceable in tests.
+var syncParent = SyncDir
+
 // Dir is a validated private state directory.
 type Dir struct{ Path string }
 
@@ -39,7 +43,12 @@ func Open(path string, create bool) (*Dir, error) {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return nil, errf("cannot create parent of %s: %v", path, err)
 		}
-		if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		if err := os.Mkdir(path, 0o700); err == nil {
+			// Make the new directory entry itself durable.
+			if err := syncParent(filepath.Dir(path)); err != nil {
+				return nil, errf("cannot flush %s: %v", filepath.Dir(path), err)
+			}
+		} else if !errors.Is(err, fs.ErrExist) {
 			return nil, errf("cannot create %s: %v", path, err)
 		}
 		fi, err = os.Lstat(path)
@@ -100,7 +109,11 @@ func (d *Dir) Subdir(name string) (string, error) {
 		return "", errf("invalid subdirectory name %q", name)
 	}
 	p := filepath.Join(d.Path, name)
-	if err := os.Mkdir(p, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := os.Mkdir(p, 0o700); err == nil {
+		if err := syncParent(d.Path); err != nil {
+			return "", errf("cannot flush %s: %v", d.Path, err)
+		}
+	} else if !errors.Is(err, fs.ErrExist) {
 		return "", errf("cannot create %s: %v", p, err)
 	}
 	fi, err := os.Lstat(p)
