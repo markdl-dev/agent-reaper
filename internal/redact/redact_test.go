@@ -58,8 +58,9 @@ func TestStringTokenFormats(t *testing.T) {
 
 func TestBearerAndURLs(t *testing.T) {
 	r := New(home)
-	in := "curl -H Authorization: Bearer abcdefghijklmnop https://user:pa55word@example.com/x?token=zzz&page=2"
-	out := r.String(in)
+	// Realistic layouts: the header is its own argv element, or quoted inside a script.
+	out := strings.Join(r.Argv([]string{"curl", "-H", "Authorization: Bearer abcdefghijklmnop", "https://user:pa55word@example.com/x?token=zzz&page=2"}), " ") +
+		" | " + r.String(`sh -c "curl -H 'Authorization: Bearer abcdefghijklmnop' https://example.com/x?page=2"`)
 	for _, bad := range []string{"abcdefghijklmnop", "pa55word", "user:", "token=zzz"} {
 		if strings.Contains(out, bad) {
 			t.Errorf("%q leaked in %q", bad, out)
@@ -126,8 +127,8 @@ func TestShortAuthorizationValues(t *testing.T) {
 			}
 		}
 	}
-	if got := r.String("Authorization: Basic dTpw"); got != "Authorization: Basic "+Mask {
-		t.Errorf("scheme lost: %q", got)
+	if got := r.String("Authorization: Basic dTpw"); got != "Authorization: "+Mask {
+		t.Errorf("whole header value must be masked: %q", got)
 	}
 }
 
@@ -217,5 +218,31 @@ func TestControlWhitespaceSeparatedSecret(t *testing.T) {
 		if strings.ContainsAny(out, "\t\n") {
 			t.Errorf("control characters not escaped: %q", out)
 		}
+	}
+}
+
+// Pass 9: any authorization scheme is fully redacted; argument count and
+// separators count toward the bound.
+func TestAuthorizationAnySchemeAndBounds(t *testing.T) {
+	r := New(home)
+	for _, in := range []string{"Authorization: Token hunter2", "authorization: AWS4-HMAC-SHA256 Credential=abc, Signature=def", "X-Api-Key: k9z"} {
+		out := r.String(in)
+		for _, s := range []string{"hunter2", "abc", "def", "k9z"} {
+			if strings.Contains(in, s) && strings.Contains(out, s) {
+				t.Errorf("%q leaked: %q", s, out)
+			}
+		}
+	}
+	many := make([]string, 100000)
+	out := r.Argv(many)
+	if len(out) > MaxArgs+1 || out[len(out)-1] != TruncatedMarker {
+		t.Errorf("empty args not bounded: %d elements", len(out))
+	}
+	size := 0
+	for _, a := range out {
+		size += len(a) + 1
+	}
+	if size > MaxArgvBytes+len(TruncatedMarker)+1 {
+		t.Errorf("rendered size %d exceeds bound", size)
 	}
 }

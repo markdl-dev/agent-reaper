@@ -11,8 +11,12 @@ import (
 // Mask replaces every redacted value.
 const Mask = "[REDACTED]"
 
-// MaxArgvBytes bounds the total size of a rendered argument list.
-const MaxArgvBytes = 4096
+// MaxArgvBytes bounds the total size of a rendered argument list, counting one
+// separator per argument; MaxArgs bounds the number of arguments.
+const (
+	MaxArgvBytes = 4096
+	MaxArgs      = 256
+)
 
 // TruncatedMarker is appended when an argument list is truncated.
 const TruncatedMarker = "…[truncated]"
@@ -69,12 +73,11 @@ var (
 		regexp.MustCompile(`eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}`),
 	}
 	schemeValue = regexp.MustCompile(`(?i)\b(bearer|basic|digest|negotiate)\s+[^\s"',;]+`)
-	authHeader  = regexp.MustCompile(`(?i)\b((?:proxy-)?authorization|x-api-key|api-key)(\s*[:=]\s*)[^\s"',;]+`)
+	authHeader  = regexp.MustCompile(`(?i)\b((?:proxy-)?authorization|x-api-key|api-key)(\s*[:=]\s*)[^"'\n]+`)
 	cookieHdr   = regexp.MustCompile(`(?i)\b((?:set-)?cookie)(\s*:\s*)[^"'\n]+`)
 	urlUserinfo = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.\-]*://)[^/@\s]+@`)
 	queryParam  = regexp.MustCompile(`([?&;])([A-Za-z0-9_.\-]+)=([^&;\s#"']+)`)
 	highEntropy = regexp.MustCompile(`[A-Za-z0-9_\-+=]{32,}`)
-	schemeWord  = regexp.MustCompile(`(?i)^(bearer|basic|digest|negotiate)$`)
 	namedOption = regexp.MustCompile(`(^|\s)(--?[A-Za-z0-9][A-Za-z0-9_.\-]*)(=|\s+)("[^"]*"|'[^']*'|[^\s"']+)`)
 	envInString = regexp.MustCompile(`(^|\s)([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|'[^']*'|[^\s"']+)`)
 )
@@ -111,17 +114,10 @@ func (r *Redactor) String(s string) string {
 	s = maskNamed(s, namedOption, 2, 4)
 	s = maskNamed(s, envInString, 2, 3)
 	s = urlUserinfo.ReplaceAllString(s, "${1}"+Mask+"@")
-	s = maskNamed(s, queryParam, 2, 3) // same vocabulary as option names (SecretName)
-	s = schemeValue.ReplaceAllString(s, "${1} "+Mask)
-	s = cookieHdr.ReplaceAllString(s, "${1}${2}"+Mask) // every cookie in the header value
-	s = authHeader.ReplaceAllStringFunc(s, func(m string) string {
-		sub := authHeader.FindStringSubmatch(m)
-		rest := m[len(sub[1])+len(sub[2]):]
-		if strings.HasPrefix(rest, Mask) || schemeWord.MatchString(rest) {
-			return m // scheme already handled ("Authorization: Basic [REDACTED]")
-		}
-		return sub[1] + sub[2] + Mask
-	})
+	s = maskNamed(s, queryParam, 2, 3)                  // same vocabulary as option names (SecretName)
+	s = authHeader.ReplaceAllString(s, "${1}${2}"+Mask) // the whole header value, any scheme
+	s = cookieHdr.ReplaceAllString(s, "${1}${2}"+Mask)  // every cookie in the header value
+	s = schemeValue.ReplaceAllString(s, "${1} "+Mask)   // bare "Bearer x" outside a header
 	for _, p := range patterns {
 		s = p.ReplaceAllString(s, Mask)
 	}
@@ -239,11 +235,10 @@ func hex2(c byte) string {
 func truncate(argv []string) []string {
 	total := 0
 	for i, a := range argv {
-		if total+len(a) > MaxArgvBytes {
-			rest := MaxArgvBytes - total
+		if i >= MaxArgs || total+len(a)+1 > MaxArgvBytes {
 			out := append([]string{}, argv[:i]...)
-			if rest > 0 {
-				cut := a[:rest]
+			if rest := MaxArgvBytes - total - 1; i < MaxArgs && rest > 0 {
+				cut := a[:min(rest, len(a))]
 				for !utf8.ValidString(cut) && len(cut) > 0 {
 					cut = cut[:len(cut)-1]
 				}
@@ -251,7 +246,7 @@ func truncate(argv []string) []string {
 			}
 			return append(out, TruncatedMarker)
 		}
-		total += len(a)
+		total += len(a) + 1
 	}
 	return argv
 }

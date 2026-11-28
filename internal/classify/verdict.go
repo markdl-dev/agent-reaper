@@ -328,6 +328,11 @@ func (c *classifier) decide(it *Item) {
 		if ai == nil {
 			continue
 		}
+		if ai.Role == taxonomy.RoleGateway && c.pol.ClassActive(taxonomy.ClassGateway) {
+			// Checked by role so a service label on the gateway cannot shadow it.
+			it.protect(taxonomy.ClassGateway, "", "ancestry", fmt.Sprintf("descendant of live gateway %d (%s)", a.PID, name(a)))
+			return
+		}
 		if class, rule, reason := c.ownProtection(ai); class == taxonomy.ClassGateway || class == taxonomy.ClassRuntime || class == taxonomy.ClassOperatorRule || class == taxonomy.ClassMultiplexer {
 			it.protect(class, rule, "ancestry", fmt.Sprintf("descendant of live %d (%s): %s", a.PID, name(a), reason))
 			return

@@ -456,3 +456,14 @@ func TestZombieSupervisorIgnored(t *testing.T) {
 	helper := fp(3101, 1, "/usr/bin/python3", []string{"python3", "-m", "browser_harness.daemon"}, "HERMES_SPAWN")
 	want(t, classify(t, nil, sup, helper), 3101, taxonomy.VerdictOrphanCandidate)
 }
+
+// Pass 9: a service label on a gateway does not shadow gateway protection.
+func TestServiceLabelledGatewayProtectsChildren(t *testing.T) {
+	gw := fp(3200, 1, "/opt/homebrew/bin/node", []string{"node", "/x/node_modules/openclaw/dist/index.js", "gateway"})
+	gw.ServiceLabel = "ai.openclaw.gateway"
+	child := fp(3201, 3200, "/bin/sh", []string{"sh"}, "OPENCLAW_SERVICE_MARKER")
+	pol, _ := policy.Parse([]byte("version = 1\n[[override]]\nname = \"o\"\nunprotect_class = \"live-session-child\"\nreason = \"r\"\n"))
+	if it := want(t, classify(t, pol, gw, child), 3201, taxonomy.VerdictProtected); it.Protection.Class != taxonomy.ClassGateway {
+		t.Errorf("class %s", it.Protection.Class)
+	}
+}

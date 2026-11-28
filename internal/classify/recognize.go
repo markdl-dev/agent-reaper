@@ -56,13 +56,57 @@ var serviceHarness = map[string]taxonomy.Harness{
 	"ai.hermes.":   taxonomy.HarnessHermes,
 }
 
-var devServers = map[string]bool{
-	"vite": true, "next": true, "nuxt": true, "nuxi": true, "astro": true, "webpack": true,
-	"webpack-dev-server": true, "parcel": true, "remix": true, "wrangler": true,
-	"http-server": true, "serve": true, "uvicorn": true, "gunicorn": true, "flask": true,
+// devServer describes when a multipurpose CLI is running a server: allow lists
+// the server subcommands ("" = no subcommand); deny lists non-server ones; a
+// rule with neither means every invocation is a server.
+type devServer struct{ allow, deny map[string]bool }
+
+func set(xs ...string) map[string]bool {
+	m := map[string]bool{}
+	for _, x := range xs {
+		m[x] = true
+	}
+	return m
 }
 
-var pythonDevModules = map[string]bool{"http.server": true, "uvicorn": true, "gunicorn": true, "flask": true}
+var devServers = map[string]devServer{
+	"vite":               {deny: set("build", "optimize")},
+	"parcel":             {deny: set("build")},
+	"next":               {allow: set("dev", "start")},
+	"nuxt":               {allow: set("dev", "preview", "start")},
+	"nuxi":               {allow: set("dev", "preview", "start")},
+	"astro":              {allow: set("dev", "preview")},
+	"webpack":            {allow: set("serve", "s")},
+	"webpack-dev-server": {},
+	"remix":              {allow: set("dev")},
+	"wrangler":           {allow: set("dev")},
+	"http-server":        {},
+	"serve":              {},
+	"uvicorn":            {},
+	"gunicorn":           {},
+	"flask":              {allow: set("run")},
+	"http.server":        {},
+	"rails":              {allow: set("server", "s")},
+}
+
+// serves reports whether name with the given immediate subcommand runs a server.
+func serves(name string, positionals []string) bool {
+	d, ok := devServers[name]
+	if !ok {
+		return false
+	}
+	sub := ""
+	if len(positionals) > 0 {
+		sub = positionals[0]
+	}
+	switch {
+	case d.allow != nil:
+		return d.allow[sub]
+	case d.deny != nil:
+		return !d.deny[sub]
+	}
+	return true
+}
 
 var runtimes = map[string]taxonomy.Harness{
 	"com.docker.backend": taxonomy.HarnessContainer, "com.docker.vmnetd": taxonomy.HarnessContainer,
@@ -300,7 +344,7 @@ func indexOf(argv []string, s string) int {
 func recognizeProgram(p *proc.Process, prog program) (Recognition, bool) {
 	id := prog.identity
 	if mod, ok := strings.CutPrefix(id, "module:"); ok {
-		if pythonDevModules[mod] {
+		if serves(mod, prog.positionals) {
 			return rec(taxonomy.HarnessDevServer, taxonomy.RoleDevServer, "module:"+mod), true
 		}
 		if mcpTokenRe.MatchString(mod) {
@@ -325,7 +369,7 @@ func recognizeProgram(p *proc.Process, prog program) (Recognition, bool) {
 	if mcpTokenRe.MatchString(id) || (len(prog.positionals) > 0 && prog.positionals[0] == "mcp") {
 		return rec(markerHarness(p, taxonomy.HarnessMCP), taxonomy.RoleMCPServer, "program:mcp"), true
 	}
-	if devServers[name] || (name == "rails" && len(prog.positionals) > 0 && (prog.positionals[0] == "server" || prog.positionals[0] == "s")) {
+	if serves(name, prog.positionals) {
 		return rec(taxonomy.HarnessDevServer, taxonomy.RoleDevServer, "program:"+name), true
 	}
 	return Recognition{}, false

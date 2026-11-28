@@ -97,3 +97,16 @@ func TestPerCommandFlags(t *testing.T) {
 		t.Errorf("global --version: %d", code)
 	}
 }
+
+// Pass 9: version output names version, commit and build date.
+func TestVersionMetadata(t *testing.T) {
+	old := [3]string{Version, Commit, BuildDate}
+	Version, Commit, BuildDate = "v1.2.3", "abc123", "2026-11-28T00:00:00Z"
+	t.Cleanup(func() { Version, Commit, BuildDate = old[0], old[1], old[2] })
+	code, so, _ := run("version")
+	for _, want := range []string{"v1.2.3", "commit abc123", "built 2026-11-28T00:00:00Z"} {
+		if code != ExitOK || !strings.Contains(so, want) {
+			t.Errorf("version output %q missing %q", so, want)
+		}
+	}
+}

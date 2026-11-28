@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -24,8 +25,34 @@ import (
 	"github.com/markdl-dev/agent-reaper/internal/taxonomy"
 )
 
-// Version is set at build time.
-var Version = "dev"
+// Build metadata, set at build time with -ldflags; Commit and BuildDate fall
+// back to the Go build info's VCS stamp when not set.
+var (
+	Version   = "dev"
+	Commit    = ""
+	BuildDate = ""
+)
+
+func buildInfo() (commit, date string) {
+	commit, date = Commit, BuildDate
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range bi.Settings {
+			switch {
+			case s.Key == "vcs.revision" && commit == "":
+				commit = s.Value
+			case s.Key == "vcs.time" && date == "":
+				date = s.Value
+			}
+		}
+	}
+	if commit == "" {
+		commit = "unknown"
+	}
+	if date == "" {
+		date = "unknown"
+	}
+	return commit, date
+}
 
 // Exit codes.
 const (
@@ -175,7 +202,8 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if o.version || o.cmd == "version" {
-		fmt.Fprintf(stdout, "agent-reaper %s (%s/%s)\n", Version, runtime.GOOS, runtime.GOARCH)
+		commit, date := buildInfo()
+		fmt.Fprintf(stdout, "agent-reaper %s commit %s built %s (%s/%s)\n", Version, commit, date, runtime.GOOS, runtime.GOARCH)
 		return ExitOK
 	}
 	if o.help || o.cmd == "" || o.cmd == "help" {

@@ -1,6 +1,7 @@
 package classify
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -170,5 +171,36 @@ func TestOptionValueNotSubcommand(t *testing.T) {
 	ok := fp(93, 1, "/opt/homebrew/bin/node", []string{"node", "/x/openclaw/dist/index.js", "gateway", "--port", "1"})
 	if r := recognize(ok, proc.NewFakeSnapshot(1000, 501, time.Now(), ok)); r.Role != taxonomy.RoleGateway {
 		t.Errorf("immediate subcommand not recognised: %s", r.Role)
+	}
+}
+
+// Pass 9: multipurpose CLIs count as dev servers only for server subcommands.
+func TestMultipurposeCLISubcommands(t *testing.T) {
+	cases := []struct {
+		argv []string
+		dev  bool
+	}{
+		{[]string{"node", "/w/node_modules/next/dist/bin/next", "build"}, false},
+		{[]string{"node", "/w/node_modules/next/dist/bin/next", "dev"}, true},
+		{[]string{"node", "/w/node_modules/vite/bin/vite.js", "build"}, false},
+		{[]string{"node", "/w/node_modules/vite/bin/vite.js"}, true},
+		{[]string{"node", "/w/node_modules/wrangler/bin/wrangler.js", "deploy"}, false},
+		{[]string{"node", "/w/node_modules/wrangler/bin/wrangler.js", "dev"}, true},
+		{[]string{"python3", "-m", "flask", "routes"}, false},
+		{[]string{"/usr/local/bin/uvicorn", "app:main"}, false}, // native binary: not an interpreter script
+		{[]string{"python3", "-m", "uvicorn", "app:main"}, true},
+	}
+	for i, c := range cases {
+		exe := "/opt/homebrew/bin/node"
+		if strings.HasPrefix(c.argv[0], "python") {
+			exe = "/usr/bin/python3"
+		} else if strings.HasPrefix(c.argv[0], "/") {
+			exe = c.argv[0]
+		}
+		p := fp(100+i, 9, exe, c.argv)
+		r := recognize(p, proc.NewFakeSnapshot(1000, 501, time.Now(), p))
+		if (r.Role == taxonomy.RoleDevServer) != c.dev {
+			t.Errorf("%v: role %s, want dev=%v", c.argv, r.Role, c.dev)
+		}
 	}
 }
