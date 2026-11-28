@@ -90,24 +90,24 @@ var (
 func (r *Redactor) Argv(argv []string) []string {
 	out := make([]string, 0, len(argv))
 	maskNext := false
-	for i, a := range argv {
+	for _, a := range argv {
 		orig := a // raw: redaction must see real whitespace; String escapes control characters last
 		switch {
 		case maskNext:
 			a = Mask // the value of a secret-named option fails closed, whatever it looks like
-		case i > 0 && strings.HasPrefix(a, "-") && strings.Contains(a, "="):
+		case strings.HasPrefix(a, "-") && strings.Contains(a, "="):
 			name, _, _ := strings.Cut(a, "=")
 			if SecretName(name) {
 				a = name + "=" + Mask
 			}
-		case i > 0 && strings.HasPrefix(a, "-"):
+		case strings.HasPrefix(a, "-"):
 			// handled below via maskNext
 		default:
 			if m := envAssign.FindStringSubmatch(a); m != nil && SecretName(m[1]) {
 				a = m[1] + "=" + Mask
 			}
 		}
-		maskNext = i > 0 && strings.HasPrefix(orig, "-") && !strings.Contains(orig, "=") && SecretName(orig)
+		maskNext = strings.HasPrefix(orig, "-") && !strings.Contains(orig, "=") && SecretName(orig)
 		out = append(out, r.String(a))
 	}
 	return truncate(out)

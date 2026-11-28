@@ -100,3 +100,15 @@ func TestTicksToDurationHz(t *testing.T) {
 		t.Errorf("overflowed: %v", got)
 	}
 }
+
+// Pass 14: unexpected launchctl output is an error (service map fails closed).
+func TestParseLaunchctlListStrict(t *testing.T) {
+	for _, bad := range []string{"", "garbage\n", "PID Status Label\nnot a row\n", "PID\tStatus\tLabel\nabc\t0\tx\n", "PID\tStatus\tLabel\n12\tz\tx\n"} {
+		if _, err := parseLaunchctlList([]byte(bad)); err == nil {
+			t.Errorf("expected error for %q", bad)
+		}
+	}
+	if m, err := parseLaunchctlList([]byte("PID\tStatus\tLabel\n")); err != nil || len(m) != 0 {
+		t.Errorf("header-only must be valid and empty: %v %v", m, err)
+	}
+}

@@ -74,8 +74,8 @@ func set(xs ...string) map[string]bool {
 }
 
 var devServers = map[string]devServer{
-	"vite":               {deny: set("build", "optimize")},
-	"parcel":             {deny: set("build")},
+	"vite":               {deny: set("build", "optimize"), opts: &viteSpec},
+	"parcel":             {deny: set("build"), opts: &parcelSpec},
 	"next":               {allow: set("dev", "start")},
 	"nuxt":               {allow: set("dev", "preview", "start")},
 	"nuxi":               {allow: set("dev", "preview", "start")},
@@ -93,6 +93,16 @@ var devServers = map[string]devServer{
 	"rails":              {allow: set("server", "s")},
 }
 
+var viteSpec = argSpec{
+	value:   set("--config", "-c", "--mode", "-m", "--base", "--logLevel", "-l", "--filter", "-f", "--host", "--port", "--outDir"),
+	boolean: set("--debug", "-d", "--clearScreen", "--force", "--open", "--strictPort", "--cors"),
+}
+
+var parcelSpec = argSpec{
+	value:   set("--dist-dir", "--public-url", "--port", "-p", "--host", "--cache-dir", "--config"),
+	boolean: set("--no-cache", "--no-hmr", "--https", "--open"),
+}
+
 var flaskSpec = argSpec{value: set("--app", "-A", "--env-file", "-e"), boolean: set("--debug", "--no-debug")}
 
 // serves reports whether the program runs a server, using its subcommand
@@ -105,12 +115,19 @@ func serves(name string, prog program) bool {
 	sub := ""
 	if len(prog.positionals) > 0 {
 		sub = prog.positionals[0]
-	} else if d.opts != nil && len(prog.rest) > 0 {
-		s, _, ok := firstProgram(prog.rest, *d.opts)
-		if !ok {
-			return false
+	} else if len(prog.rest) > 0 && strings.HasPrefix(prog.rest[0], "-") {
+		if d.opts == nil {
+			return d.allow == nil && d.deny == nil // options of an unmodelled tool: only always-server tools
 		}
-		sub = s
+		s, _, ok := firstProgram(prog.rest, *d.opts)
+		switch {
+		case ok:
+			sub = s
+		case firstProgramEnd(prog.rest, *d.opts):
+			sub = "" // only options, no subcommand
+		default:
+			return false // unmodelled option: fail closed (not a server)
+		}
 	}
 	switch {
 	case d.allow != nil:
@@ -168,9 +185,11 @@ type argSpec struct {
 	value   map[string]bool // options whose next token is their operand
 	boolean map[string]bool // options without an operand
 	inline  map[string]bool // options introducing inline code: no program
-	// anyLong treats unlisted "--long" options as boolean (node's long options
-	// take values with "=" except those listed in value).
+	// anyLong treats unlisted "--long" options as boolean. It is a fail-open
+	// default and no spec in this package enables it.
 	anyLong bool
+	// eqOnly lists options accepted only in "--name=value" form.
+	eqOnly map[string]bool
 	// short handles clustered short options (python, ruby, perl); it returns
 	// (skipNext, inline, ok).
 	short func(flag string) (bool, bool, bool)
@@ -179,13 +198,28 @@ type argSpec struct {
 func names(xs ...string) map[string]bool { return set(xs...) }
 
 var (
+	// Node options are enumerated; an unlisted option (with or without "=")
+	// fails closed so no operand can be mistaken for the script.
 	nodeSpec = argSpec{
 		value: names("-r", "--require", "--import", "--loader", "--experimental-loader", "--env-file",
 			"--inspect-port", "-C", "--conditions", "--title", "--input-type", "--redirect-warnings",
-			"--diagnostic-dir", "--report-dir", "--icu-data-dir", "--openssl-config"),
-		boolean: names("-i", "-v", "-h", "-c", "--"),
-		inline:  names("-e", "--eval", "-p", "--print"),
-		anyLong: true,
+			"--diagnostic-dir", "--report-dir", "--report-directory", "--report-filename", "--icu-data-dir",
+			"--openssl-config", "--cpu-prof-dir", "--cpu-prof-name", "--heap-prof-dir", "--heap-prof-name",
+			"--watch-path", "--test-reporter", "--test-reporter-destination", "--experimental-policy"),
+		boolean: names("-i", "-v", "-h", "-c", "--inspect", "--inspect-brk", "--inspect-wait", "--no-warnings",
+			"--enable-source-maps", "--experimental-vm-modules", "--expose-gc", "--trace-warnings",
+			"--no-deprecation", "--preserve-symlinks", "--preserve-symlinks-main", "--abort-on-uncaught-exception",
+			"--watch", "--test", "--trace-uncaught", "--pending-deprecation", "--throw-deprecation",
+			"--frozen-intrinsics", "--experimental-strip-types", "--no-addons", "--jitless", "--prof",
+			"--cpu-prof", "--heap-prof", "--trace-deprecation", "--trace-exit", "--trace-sigint",
+			"--no-experimental-fetch", "--experimental-wasm-modules", "--experimental-json-modules",
+			"--experimental-modules", "--insecure-http-parser", "--use-strict", "--no-global-search-paths"),
+		inline: names("-e", "--eval", "-p", "--print"),
+		// Options written "--name=value" are accepted only for these names.
+		eqOnly: names("--max-old-space-size", "--max-semi-space-size", "--stack-size", "--stack-trace-limit",
+			"--unhandled-rejections", "--experimental-default-type", "--dns-result-order", "--secure-heap",
+			"--max-http-header-size", "--tls-min-v1.2", "--tls-max-v1.3", "--experimental-specifier-resolution",
+			"--inspect", "--inspect-brk", "--inspect-wait"),
 	}
 	pythonSpec = argSpec{
 		value:   names("--check-hash-based-pycs"),
@@ -262,7 +296,7 @@ func firstProgram(args []string, spec argSpec) (string, []string, bool) {
 		switch {
 		case spec.inline[flag]:
 			return "", nil, false
-		case hasValue && (spec.value[flag] || spec.boolean[flag] || (spec.anyLong && strings.HasPrefix(flag, "--"))):
+		case hasValue && (spec.value[flag] || spec.eqOnly[flag] || (spec.anyLong && strings.HasPrefix(flag, "--"))):
 			continue // operand attached with "="
 		case spec.value[a]:
 			i++
@@ -281,6 +315,29 @@ func firstProgram(args []string, spec argSpec) (string, []string, bool) {
 		}
 	}
 	return "", nil, false
+}
+
+// firstProgramEnd reports whether args consist solely of modelled options.
+func firstProgramEnd(args []string, spec argSpec) bool {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !strings.HasPrefix(a, "-") || a == "--" {
+			return false
+		}
+		flag, _, hasValue := strings.Cut(a, "=")
+		switch {
+		case hasValue && (spec.value[flag] || spec.eqOnly[flag]):
+		case spec.value[a]:
+			i++
+			if i >= len(args) {
+				return false
+			}
+		case spec.boolean[a]:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func interpreterSpec(lb string) (argSpec, bool) {

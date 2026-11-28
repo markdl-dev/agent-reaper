@@ -276,3 +276,14 @@ func TestBase64WithSlash(t *testing.T) {
 		}
 	}
 }
+
+// Pass 14: secret options are masked even in argv[0].
+func TestArgvZeroSecretOption(t *testing.T) {
+	out := strings.Join(New(home).Argv([]string{"--api-key", "hunter2"}), " ")
+	if strings.Contains(out, "hunter2") {
+		t.Errorf("leak: %q", out)
+	}
+	if got := strings.Join(New(home).Argv([]string{"--token=abc"}), " "); strings.Contains(got, "abc") {
+		t.Errorf("leak: %q", got)
+	}
+}

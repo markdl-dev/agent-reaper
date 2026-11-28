@@ -80,28 +80,39 @@ func ParseCPUTime(s string) (time.Duration, error) {
 }
 
 // parseLaunchctlList parses `launchctl list` output into PID → label for jobs
-// that currently have a PID.
+// that currently have a PID. Output that does not have the expected header and
+// three-column rows is an error, so the service map fails closed.
 func parseLaunchctlList(out []byte) (map[int]string, error) {
 	res := map[int]string{}
 	sc := bufio.NewScanner(bytes.NewReader(out))
-	header := true
+	if !sc.Scan() {
+		return nil, fmt.Errorf("launchctl list: empty output")
+	}
+	if h := strings.Fields(sc.Text()); len(h) != 3 || h[0] != "PID" || h[1] != "Status" || h[2] != "Label" {
+		return nil, fmt.Errorf("launchctl list: unexpected header %q", sc.Text())
+	}
 	for sc.Scan() {
 		line := sc.Text()
-		if header {
-			header = false
-			if strings.HasPrefix(line, "PID") {
-				continue
-			}
-		}
-		f := strings.Fields(line)
-		if len(f) < 3 {
+		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		pid, err := strconv.Atoi(f[0])
-		if err != nil {
-			continue // "-" means not running
+		f := strings.SplitN(line, "\t", 3)
+		if len(f) != 3 || f[2] == "" {
+			return nil, fmt.Errorf("launchctl list: malformed row %q", line)
 		}
-		res[pid] = strings.Join(f[2:], " ")
+		if f[1] != "-" {
+			if _, err := strconv.Atoi(f[1]); err != nil {
+				return nil, fmt.Errorf("launchctl list: malformed status in %q", line)
+			}
+		}
+		if f[0] == "-" {
+			continue // not running
+		}
+		pid, err := strconv.Atoi(f[0])
+		if err != nil || pid <= 0 {
+			return nil, fmt.Errorf("launchctl list: malformed pid in %q", line)
+		}
+		res[pid] = f[2]
 	}
 	return res, sc.Err()
 }

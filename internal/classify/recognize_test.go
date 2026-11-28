@@ -286,3 +286,32 @@ func TestFlaskOptionsManagedProfileCodexMarker(t *testing.T) {
 		t.Errorf("codex npm marker: %s", r.Harness)
 	}
 }
+
+// Pass 14: unlisted node long options fail closed; vite/parcel options before
+// the subcommand are modelled (unparseable => not a server).
+func TestNodeLongOptionsAndViteOptions(t *testing.T) {
+	bad := fp(600, 1, "/opt/homebrew/bin/node", []string{"node", "--cpu-prof", "--cpu-prof-dir", "/tmp/mcp-data", "app.js"})
+	if r := recognize(bad, proc.NewFakeSnapshot(1000, 501, time.Now(), bad)); r.Role == taxonomy.RoleMCPServer {
+		t.Error("value-taking long option operand used as script")
+	}
+	unk := fp(601, 1, "/opt/homebrew/bin/node", []string{"node", "--some-future-flag", "/tmp/some-mcp-server.js"})
+	if r := recognize(unk, proc.NewFakeSnapshot(1000, 501, time.Now(), unk)); r.Harness != taxonomy.HarnessNone {
+		t.Errorf("unknown long option must fail closed: %s", r.Harness)
+	}
+	ok := fp(602, 9, "/opt/homebrew/bin/node", []string{"node", "--no-warnings", "--max-old-space-size=4096", "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js"})
+	if r := recognize(ok, proc.NewFakeSnapshot(1000, 501, time.Now(), ok)); r.Harness != taxonomy.HarnessClaude {
+		t.Errorf("known options must still allow recognition: %s", r.Harness)
+	}
+	for argv, dev := range map[string]bool{
+		"vite --config vite.config.js build": false,
+		"vite --port 3000":                   true,
+		"vite --mystery x":                   false,
+		"vite":                               true,
+	} {
+		args := append([]string{"node", "/w/node_modules/vite/bin/vite.js"}, strings.Fields(argv)[1:]...)
+		p := fp(603, 9, "/opt/homebrew/bin/node", args)
+		if r := recognize(p, proc.NewFakeSnapshot(1000, 501, time.Now(), p)); (r.Role == taxonomy.RoleDevServer) != dev {
+			t.Errorf("%q: dev=%v want %v", argv, r.Role == taxonomy.RoleDevServer, dev)
+		}
+	}
+}
