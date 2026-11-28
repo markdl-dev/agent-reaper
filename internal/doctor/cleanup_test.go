@@ -85,4 +85,8 @@ func TestDoctorExplicitMissingStateDir(t *testing.T) {
 	if c := capByName(caps, "cleanup-state"); c == nil || c.Status != Unavailable || !strings.Contains(c.Reason, "never created") {
 		t.Fatalf("cleanup-state = %+v", c)
 	}
+	// Pass-7 finding: the top-level state-dir capability agrees.
+	if c := capByName(caps, "state-dir"); c == nil || c.Status != Unavailable {
+		t.Fatalf("state-dir = %+v", c)
+	}
 }

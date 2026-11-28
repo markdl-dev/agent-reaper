@@ -376,3 +376,28 @@ func TestAnchorDetectsTailTruncation(t *testing.T) {
 		t.Fatalf("anchor file: %v %v", fi, err)
 	}
 }
+
+// Pass-7 finding: the anchor must be exactly one head object (no trailing
+// bytes, not oversized).
+func TestAnchorRejectsTrailingAndOversized(t *testing.T) {
+	headFile := func(l *Ledger) string { return filepath.Join(filepath.Dir(l.Path), HeadName) }
+	for name, extra := range map[string]string{"junk": " junk", "second value": ` {"v":1}`, "oversized": " " + strings.Repeat(" ", 5000) + "x"} {
+		l, _ := goodLedger(t)
+		b, err := os.ReadFile(headFile(l))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(headFile(l), append(b, []byte(extra)...), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if lg, _ := l.Read(); lg.Intact() {
+			t.Errorf("%s: anchor with trailing data accepted", name)
+		}
+	}
+	l, _ := goodLedger(t)
+	b, _ := os.ReadFile(headFile(l))
+	_ = os.WriteFile(headFile(l), append(b, '\n'), 0o600)
+	if lg, _ := l.Read(); !lg.Intact() {
+		t.Fatalf("trailing whitespace must be accepted: %v", lg.Problems)
+	}
+}

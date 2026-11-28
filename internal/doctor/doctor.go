@@ -162,7 +162,12 @@ func Run(ctx context.Context, pr Probes) []Capability {
 	if d, err := stateDir, stateErr; err != nil {
 		add("state-dir", Unavailable, err.Error())
 	} else {
-		dirCapability(pr, add, "state-dir", d)
+		if _, err := os.Lstat(d); pr.StateDir != "" && errors.Is(err, fs.ErrNotExist) {
+			// An explicit --state-dir is never created; plan refuses it.
+			add("state-dir", Unavailable, d+" does not exist (explicit --state-dir is never created)")
+		} else {
+			dirCapability(pr, add, "state-dir", d)
+		}
 		cleanupCapabilities(add, d, pr.StateDir != "")
 	}
 

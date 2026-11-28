@@ -162,14 +162,17 @@ func (l *Ledger) checkAnchor(lg *Log, hashes []string) error {
 	if err := state.CheckPrivateOpen(f); err != nil {
 		return fmt.Errorf("audit ledger anchor: %w", err)
 	}
-	b, err := io.ReadAll(io.LimitReader(f, 4096))
+	b, err := io.ReadAll(io.LimitReader(f, 4097))
 	if err != nil {
 		return fmt.Errorf("audit ledger anchor: %w", err)
 	}
 	var h head
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&h); err != nil || h.V != 1 || h.Seq < 1 || !hex64.MatchString(h.Hash) {
+	err = dec.Decode(&h)
+	oversized := len(b) > 4096
+	trailing := err == nil && len(bytes.TrimSpace(b[dec.InputOffset():])) > 0
+	if err != nil || oversized || trailing || h.V != 1 || h.Seq < 1 || !hex64.MatchString(h.Hash) {
 		lg.Problems = append(lg.Problems, Problem{int(n), "ledger anchor (audit.head) is malformed"})
 		return nil
 	}
