@@ -13,3 +13,7 @@ coverage.*
 # OS / editor
 .DS_Store
 *.swp
+
+# Go
+*.exe
+vendor/

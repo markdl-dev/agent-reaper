@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "agent-reaper scan output",
+  "type": "object",
+  "required": ["schema_version", "generated_at", "host_platform", "policy", "processes", "summary"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "generated_at": {"type": "string", "format": "date-time"},
+    "host_platform": {"type": "string"},
+    "sampling": {"type": "object", "properties": {"window_ms": {"type": "integer"}, "available": {"type": "boolean"}}},
+    "policy": {
+      "type": "object",
+      "required": ["source", "overrides"],
+      "properties": {
+        "source": {"type": "string"},
+        "overrides": {"type": "array", "items": {"type": "object", "required": ["name", "unprotect_class", "reason"]}}
+      }
+    },
+    "processes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["pid", "start_time", "uid", "executable", "ppid", "harness", "role", "lineage", "activity", "verdict", "reason", "evidence", "missing"],
+        "properties": {
+          "pid": {"type": "integer"}, "ppid": {"type": "integer"}, "pgid": {"type": "integer"},
+          "start_time": {"type": "string", "format": "date-time"},
+          "uid": {"type": "integer"}, "user": {"type": "string"},
+          "executable": {"type": "string"},
+          "argv": {"type": "array", "items": {"type": "string"}},
+          "tty": {"type": "boolean"},
+          "state": {"type": "string"},
+          "rss_kib": {"type": ["integer", "null"]},
+          "cpu_percent": {"type": ["number", "null"]},
+          "age_seconds": {"type": "integer"},
+          "harness": {"type": "string"}, "role": {"type": "string"},
+          "lineage": {"enum": ["attached", "detached", "unknown"]},
+          "activity": {"enum": ["busy", "idle", "unknown"]},
+          "service_label": {"type": ["string", "null"]},
+          "verdict": {"enum": ["protected", "in-use", "orphan-candidate", "unknown", "not-agent"]},
+          "reason": {"type": "string"},
+          "protection": {"type": ["object", "null"], "properties": {"class": {"type": "string"}, "rule": {"type": "string"}, "source": {"type": "string"}}},
+          "tree_root": {"type": ["integer", "null"]},
+          "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}},
+          "missing": {"type": "array", "items": {"$ref": "#/$defs/evidence"}}
+        }
+      }
+    },
+    "summary": {"type": "object", "additionalProperties": {"type": "integer"}}
+  },
+  "$defs": {
+    "evidence": {
+      "type": "object",
+      "required": ["code", "fact", "source", "effect"],
+      "properties": {"code": {"type": "string"}, "fact": {"type": "string"}, "source": {"type": "string"}, "effect": {"enum": ["supports", "blocks"]}}
+    }
+  }
+}

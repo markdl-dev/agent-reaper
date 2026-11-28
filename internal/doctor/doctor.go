@@ -1,0 +1,235 @@
+// Package doctor reports what agent-reaper can and cannot observe on this host.
+// Every probe is read-only; nothing is created or modified.
+package doctor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/paths"
+	"github.com/markdl-dev/agent-reaper/internal/policy"
+	"github.com/markdl-dev/agent-reaper/internal/proc"
+	"github.com/markdl-dev/agent-reaper/internal/redact"
+)
+
+// Status values.
+const (
+	Available   = "available"
+	Partial     = "partial"
+	Unavailable = "unavailable"
+)
+
+// Capability is one observation capability (data-model.md Capability).
+type Capability struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Reason string `json:"reason"`
+}
+
+// Probes are the injectable read-only operations doctor uses.
+type Probes struct {
+	GOOS       string
+	Paths      paths.Env
+	PolicyPath string
+	Explicit   bool
+	// PolicyPathErr is set when the default policy location cannot be resolved.
+	PolicyPathErr error
+	Collect       func(ctx context.Context, opt proc.Options) (*proc.Snapshot, error)
+	Stat          func(string) (fs.FileInfo, error)
+	LookPath      func(string) (string, error)
+	// OpenReadOnly opens and immediately closes a path without reading it.
+	OpenReadOnly func(string) error
+}
+
+// System returns real probes.
+func System(goos, policyPath string, explicit bool) Probes {
+	return Probes{
+		GOOS: goos, Paths: paths.System(), PolicyPath: policyPath, Explicit: explicit,
+		Collect: func(ctx context.Context, opt proc.Options) (*proc.Snapshot, error) {
+			return proc.NewCollector().Collect(ctx, opt)
+		},
+		Stat:     os.Stat,
+		LookPath: exec.LookPath,
+		OpenReadOnly: func(p string) error {
+			f, err := os.Open(p)
+			if err != nil {
+				return err
+			}
+			return f.Close()
+		},
+	}
+}
+
+// Helpers whose availability is reported.
+var Helpers = []string{"ps", "launchctl", "lsof", "git", "docker", "tmux"}
+
+// Run executes all probes.
+func Run(ctx context.Context, pr Probes) []Capability {
+	var out []Capability
+	add := func(name, status, reason string) { out = append(out, Capability{name, status, reason}) }
+
+	home, _ := pr.Paths.Home()
+	snap, err := pr.Collect(ctx, proc.Options{SampleWindow: 200 * time.Millisecond, Home: home})
+	if err != nil {
+		add("process-table", Unavailable, err.Error())
+		for _, n := range []string{"own-process-details", "other-user-details", "activity-sampling", "service-manager"} {
+			add(n, Unavailable, "process collection failed: "+err.Error())
+		}
+	} else {
+		add("process-table", Available, fmt.Sprintf("%d processes visible", len(snap.Processes)))
+		self := snap.Processes[snap.SelfPID]
+		switch {
+		case self == nil:
+			add("own-process-details", Unavailable, "own process not found in snapshot")
+		case self.DetailsReadable:
+			add("own-process-details", Available, "arguments and environment variable names readable for your processes")
+		default:
+			add("own-process-details", Unavailable, self.ReadError)
+		}
+		other := 0
+		for _, p := range snap.Processes {
+			if p.UID != snap.CurrentUID {
+				other++
+			}
+		}
+		if other > 0 {
+			add("other-user-details", Partial, fmt.Sprintf("%d processes of other users are visible in the process table only; they are always classified protected", other))
+		} else {
+			add("other-user-details", Available, "no processes of other users visible")
+		}
+		if snap.SamplingAvailable {
+			add("activity-sampling", Available, "CPU activity sampled over "+snap.SamplingWindow.String())
+		} else {
+			add("activity-sampling", Unavailable, snap.SamplingError+"; detached processes will be unknown")
+		}
+		if snap.ServiceMapAvailable {
+			add("service-manager", Available, "service-manager job list readable")
+		} else {
+			add("service-manager", Unavailable, snap.ServiceMapError+"; detached processes will be unknown")
+		}
+	}
+
+	if pr.GOOS == "darwin" && home == "" {
+		add("privacy-protected-folders", Unavailable, "cannot determine the home directory; privacy permission not probed")
+	} else if pr.GOOS == "darwin" {
+		// Opening (not listing) this directory requires Full Disk Access and never prompts.
+		db := filepath.Join(home, "Library", "Application Support", "com.apple.TCC")
+		switch err := pr.OpenReadOnly(db); {
+		case err == nil:
+			add("privacy-protected-folders", Available, "Full Disk Access granted to this process")
+		case errors.Is(err, fs.ErrPermission):
+			add("privacy-protected-folders", Unavailable, "no Full Disk Access; privacy-protected folders are unreadable (scheduled jobs inherit this)")
+		default:
+			add("privacy-protected-folders", Partial, "could not determine: "+err.Error())
+		}
+	} else {
+		add("privacy-protected-folders", Available, "no privacy-permission layer on "+pr.GOOS)
+	}
+
+	switch p, err := policy.Load(pr.PolicyPath, pr.Explicit); {
+	case pr.PolicyPathErr != nil:
+		add("policy-file", Unavailable, "cannot determine the default policy location: "+pr.PolicyPathErr.Error())
+	case err != nil:
+		add("policy-file", Unavailable, err.Error())
+	case p.Source == "defaults":
+		add("policy-file", Available, "not present at "+pr.PolicyPath+"; built-in defaults in use")
+	default:
+		add("policy-file", Available, fmt.Sprintf("%s valid: %d protect rule(s), %d override(s)", p.Source, len(p.Protect), len(p.Overrides)))
+		for _, o := range p.Overrides {
+			add("policy-override:"+o.Name, Partial, fmt.Sprintf("built-in protection %q disabled: %s", o.UnprotectClass, o.Reason))
+		}
+	}
+
+	if d, err := pr.Paths.ConfigDir(); err != nil {
+		add("config-dir", Unavailable, err.Error())
+	} else {
+		dirCapability(pr, add, "config-dir", d)
+	}
+	if d, err := pr.Paths.StateDir(); err != nil {
+		add("state-dir", Unavailable, err.Error())
+	} else {
+		dirCapability(pr, add, "state-dir", d)
+	}
+
+	for _, h := range Helpers {
+		if h == "launchctl" && pr.GOOS != "darwin" {
+			continue
+		}
+		if tp, ok := proc.TrustedHelper(h); ok && pr.GOOS == "darwin" {
+			if _, err := pr.Stat(tp); err == nil {
+				add("helper:"+h, Available, tp+" (fixed path used by the collector)")
+			} else {
+				add("helper:"+h, Unavailable, tp+" missing: the collector never falls back to PATH")
+			}
+			continue
+		}
+		if p, err := pr.LookPath(h); err == nil {
+			add("helper:"+h, Available, p)
+		} else {
+			add("helper:"+h, Unavailable, "not found on PATH")
+		}
+	}
+
+	switch pr.GOOS {
+	case "darwin":
+		add("platform", Available, "macOS: full support")
+	case "linux":
+		add("platform", Partial, "linux: process inventory only; service-manager membership unavailable, so detached processes are unknown")
+	default:
+		add("platform", Unavailable, pr.GOOS+" is not supported")
+	}
+	r := redact.New(home)
+	for i := range out {
+		out[i].Name = r.String(out[i].Name)
+		out[i].Reason = r.String(out[i].Reason)
+	}
+	return out
+}
+
+func dirCapability(pr Probes, add func(string, string, string), name, dir string) {
+	fi, err := pr.Stat(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		add(name, Available, dir+" (not created; nothing has been written)")
+	case err != nil:
+		add(name, Unavailable, dir+": "+err.Error())
+	case !fi.IsDir():
+		add(name, Unavailable, dir+" exists but is not a directory")
+	case !ownedByUser(fi):
+		add(name, Unavailable, dir+" is owned by another user")
+	case fi.Mode().Perm()&0o700 != 0o700:
+		add(name, Unavailable, fmt.Sprintf("%s permissions %#o lack owner read/write/execute; expected 0700", dir, fi.Mode().Perm()))
+	case fi.Mode().Perm()&0o077 != 0:
+		add(name, Partial, fmt.Sprintf("%s permissions %#o are too open; expected 0700", dir, fi.Mode().Perm()))
+	default:
+		add(name, Available, dir)
+	}
+}
+
+// Write renders capabilities as a table and returns the first write error.
+func Write(w io.Writer, caps []Capability) error {
+	for _, c := range caps {
+		if _, err := fmt.Fprintf(w, "%-12s %-28s %s\n", c.Status, c.Name, c.Reason); err != nil {
+			return err
+		}
+	}
+	_, err := fmt.Fprintln(w, "\nread-only: nothing was created or changed.")
+	return err
+}
+
+// ownedByUser reports whether fi belongs to the invoking user; when ownership
+// is not available (non-Unix FileInfo) the check is skipped.
+func ownedByUser(fi fs.FileInfo) bool {
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st != nil {
+		return int(st.Uid) == os.Getuid()
+	}
+	return true
+}

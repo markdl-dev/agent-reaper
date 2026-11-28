@@ -56,8 +56,9 @@ Rationale: authority must be granted deliberately and be reversible.
 
 Process arguments, environment values, URLs with credentials and secret-bearing paths MUST be
 redacted in every output, plan, audit record, log, dashboard page, issue and commit.
-Environment values of other processes MUST NOT be stored; only allowlisted key names may be
-inspected. Any export or push of files MUST screen for secrets and show the file list first.
+Only environment variable names of other processes may be inspected, except that values of
+an explicit allowlist of non-secret identifier keys (such as a service-manager label) may be
+read; no other environment value may be read into output or storage. Any export or push of files MUST screen for secrets and show the file list first.
 
 Rationale: agent command lines and worktrees routinely contain credentials.
 
@@ -133,4 +134,4 @@ expanding guidance, PATCH for clarifications. Reviews of every specification, pl
 request MUST check compliance with these principles; deviations must be justified in writing
 or rejected.
 
-**Version**: 1.0.0 | **Ratified**: 2026-11-28 | **Last Amended**: 2026-11-28
+**Version**: 1.0.1 | **Ratified**: 2026-11-28 | **Last Amended**: 2026-11-28
