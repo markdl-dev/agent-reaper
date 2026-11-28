@@ -131,7 +131,9 @@ func parseLine(line []byte) (*Record, error) {
 	if err := dec.Decode(&r); err != nil {
 		return nil, fmt.Errorf("malformed record: %v", err)
 	}
-	if dec.More() {
+	// Only whitespace may follow the record (Decoder.More is false before a
+	// stray '}' or ']' at top level, so check the remaining bytes directly).
+	if rest := bytes.TrimSpace(line[dec.InputOffset():]); len(rest) > 0 {
 		return nil, errors.New("trailing data after record")
 	}
 	if r.V != 1 {

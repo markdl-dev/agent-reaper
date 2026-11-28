@@ -297,3 +297,23 @@ func TestOutcomesForPlan(t *testing.T) {
 		t.Fatalf("outcomes = %+v", got)
 	}
 }
+
+// Pass-2 finding: any non-whitespace after a record is damage, including a
+// stray closing bracket that Decoder.More does not see.
+func TestVerifyRejectsTrailingBytes(t *testing.T) {
+	for _, tail := range []string{"}", "]", " {}", " x"} {
+		// On the last line: no successor's hash chain can catch it.
+		l, lines := goodLedger(t)
+		writeRaw(t, l, lines[0]+"\n"+lines[1]+"\n"+lines[2]+tail+"\n")
+		lg, err := l.Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if lg.Intact() {
+			t.Errorf("tail %q accepted as intact", tail)
+		}
+		if _, err := parseLine([]byte(lines[0] + tail)); err == nil {
+			t.Errorf("parseLine accepted tail %q", tail)
+		}
+	}
+}

@@ -322,3 +322,34 @@ func TestStabilitySampleCount(t *testing.T) {
 		t.Fatalf("collections = %d, want stability_samples = 2", sc.calls)
 	}
 }
+
+// Pass-2 finding: a process that was a member of another orphan tree in an
+// earlier sample is not a stable root even if it is a root later.
+func TestStabilityRootMustStayRoot(t *testing.T) {
+	gen := func(i int) []*proc.Process {
+		if i == 0 {
+			// sample 1: 101 is a member of orphan tree 100
+			return []*proc.Process{orphanMCP(100), func() *proc.Process { c := orphanMCP(101); c.PPID = 100; return c }()}
+		}
+		return []*proc.Process{orphanMCP(101)} // sample 2: parent exited, 101 reparented
+	}
+	r := build(t, newBuilder(pol(t, modes("plan", "orphans")), gen), Request{})
+	for _, tr := range treePlanTrees(r) {
+		if tr == 101 {
+			t.Fatal("process that was a tree member in sample 1 planned as a root")
+		}
+	}
+	if c := excluded(r, 101); c == nil || !strings.Contains(c.Reason, "not a tree root in sample 1") {
+		t.Fatalf("exclusion = %+v", c)
+	}
+}
+
+func treePlanTrees(r *Result) []int {
+	var out []int
+	if r.Plan != nil {
+		for _, t := range r.Plan.Trees {
+			out = append(out, t.Root)
+		}
+	}
+	return out
+}

@@ -1,6 +1,7 @@
 package classify
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -88,4 +89,17 @@ func TestIgnoreActivityTreeMembers(t *testing.T) {
 	// Without the option a busy child blocks the tree as before.
 	r = classifyWith(t, Options{}, orphanMCP(120, "CLAUDECODE"), busy(fp(121, 120, "/usr/bin/esbuild", []string{"esbuild"})))
 	want(t, r, 120, taxonomy.VerdictInUse)
+}
+
+// Pass-2 finding: a busy runaway root admitted by IgnoreActivity must not be
+// described as idle.
+func TestIgnoreActivityReasonNotIdle(t *testing.T) {
+	it := want(t, classifyWith(t, Options{IgnoreActivity: true}, busy(orphanMCP(100, "CLAUDECODE"))), 100, taxonomy.VerdictOrphanCandidate)
+	if strings.Contains(it.Reason, "idle") || !strings.Contains(it.Reason, "activity not considered") {
+		t.Fatalf("reason = %q", it.Reason)
+	}
+	idle := want(t, classifyWith(t, Options{IgnoreActivity: true}, orphanMCP(101, "CLAUDECODE")), 101, taxonomy.VerdictOrphanCandidate)
+	if !strings.Contains(idle.Reason, "idle") {
+		t.Fatalf("idle reason = %q", idle.Reason)
+	}
 }

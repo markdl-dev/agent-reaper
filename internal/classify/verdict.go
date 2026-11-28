@@ -472,6 +472,11 @@ func (c *classifier) decide(it *Item) {
 	it.add("owned", "owned by the invoking user", "process-table", Supports)
 	it.add("worker-role", "worker role "+string(it.Role), "recognition", Supports)
 	it.add("no-protection", "no protected class or rule applies", "policy", Supports)
+	if it.Activity == ActivityBusy {
+		// Only reachable with IgnoreActivity (runaway evaluation).
+		it.set(taxonomy.VerdictOrphanCandidate, "detached worker past grace with no protection; busy, activity not considered (runaway evaluation)")
+		return
+	}
 	it.set(taxonomy.VerdictOrphanCandidate, "detached idle worker past grace with no protection")
 }
 

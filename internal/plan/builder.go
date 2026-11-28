@@ -273,6 +273,9 @@ func (e *evaluation) stable(members []*proc.Process, ignoreActivity bool) string
 				}
 				return fmt.Sprintf("not consistently eligible: process %d in sample %d of %d was %s", g.PID, i+1, len(e.samples), reason)
 			}
+			if g.PID == root && gi.TreeRoot != 0 {
+				return fmt.Sprintf("not consistently eligible: process %d was not a tree root in sample %d of %d (member of tree %d)", root, i+1, len(e.samples), gi.TreeRoot)
+			}
 			if g.PID != root && gi.TreeRoot != root {
 				return fmt.Sprintf("not consistently eligible: process %d not attributed to tree %d in sample %d of %d", g.PID, root, i+1, len(e.samples))
 			}
