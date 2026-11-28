@@ -34,7 +34,13 @@ func (f Filter) include(it *classify.Item) bool {
 	if len(f.Verdicts) > 0 {
 		return slices.Contains(f.Verdicts, it.Verdict)
 	}
-	return f.All || it.Verdict != taxonomy.VerdictNotAgent
+	if f.All {
+		return true
+	}
+	// Default view: agent-related processes, plus agent-reaper itself. Other
+	// users' unrecognised processes are protected but only shown with --all or
+	// an explicit --verdict filter.
+	return it.AgentRelated || (it.Protection != nil && it.Protection.Class == taxonomy.ClassSelf)
 }
 
 // ProcessJSON is one process in the JSON document.

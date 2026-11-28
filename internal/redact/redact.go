@@ -3,6 +3,7 @@
 package redact
 
 import (
+	"path"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -95,6 +96,9 @@ var structuralWords = map[string]bool{
 	"app-server": true, "stdio": true, "sse": true, "http": true, "daemon": true, "tunnel": true,
 	"agent": true, "resume": true, "chat": true, "watch": true, "test": true, "status": true,
 	"attach": true, "new": true, "help": true, "version": true, "list": true, "--": true,
+	// launcher and interpreter names that appear as process-title words
+	"npm": true, "npx": true, "pnpm": true, "pnpx": true, "yarn": true, "bunx": true, "bun": true,
+	"uvx": true, "pipx": true, "node": true, "python": true, "python3": true, "deno": true,
 }
 
 var (
@@ -106,25 +110,30 @@ var (
 // executable, option names, path-like tokens and known subcommands are shown;
 // every other value (option values, positional arguments, inline scripts) is
 // replaced by Mask. Secret detection is therefore not needed for argv values.
-func (r *Redactor) Argv(argv []string) []string {
+func (r *Redactor) Argv(argv []string) []string { return r.argv(argv, true) }
+
+// ArgvFor renders an argument vector observed for executable exe. argv[0] is
+// process-controlled (e.g. `exec -a`), so it is shown as the program only when
+// it names exe (same path or basename); otherwise it is treated like any other
+// value. Collectors must use ArgvFor.
+func (r *Redactor) ArgvFor(exe string, argv []string) []string {
+	trusted := len(argv) > 0 && exe != "" && (argv[0] == exe || path.Base(argv[0]) == path.Base(exe))
+	return r.argv(argv, trusted)
+}
+
+func (r *Redactor) argv(argv []string, argv0Trusted bool) []string {
 	out := make([]string, 0, len(argv))
 	maskNext := false
 	for i, a := range argv {
-		var toks []string
-		if i == 0 && !strings.HasPrefix(a, "-") && !strings.ContainsAny(a, " \t\n\r") {
-			out = append(out, r.String(a)) // the program path
+		if i == 0 && argv0Trusted && !strings.HasPrefix(a, "-") && !strings.ContainsAny(a, " \t\n\r") {
+			out = append(out, r.String(a)) // the verified program path
 			continue
 		}
-		if i == 0 {
-			toks = strings.Fields(a) // a rewritten process title: treat its words as tokens
-		} else {
-			toks = []string{a}
+		toks := []string{a}
+		if i == 0 && strings.ContainsAny(a, " \t\n\r") {
+			toks = strings.Fields(a) // a rewritten process title: every word is a token
 		}
-		for k, t := range toks {
-			if i == 0 && k == 0 && !strings.HasPrefix(t, "-") {
-				out = append(out, r.String(t))
-				continue
-			}
+		for _, t := range toks {
 			disp, secretFlag := r.structuralToken(t, maskNext)
 			out = append(out, disp)
 			maskNext = secretFlag

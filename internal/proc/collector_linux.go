@@ -184,7 +184,7 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 			}
 			if err1 == nil {
 				raw := splitNUL(cmd)
-				p.Argv = r.Argv(raw)
+				p.Argv = r.ArgvFor(exe, raw)
 				p.IdentityArgv = Sensitive(raw)
 			}
 			switch {

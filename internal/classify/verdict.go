@@ -310,6 +310,16 @@ func (c *classifier) decide(it *Item) {
 		it.set(taxonomy.VerdictProtected, "agent-reaper itself or one of its ancestors")
 		return
 	}
+	if p.UID != c.s.CurrentUID {
+		// Before the not-agent decision: another user's process (often with
+		// unreadable details) cannot be shown not to be an agent.
+		it.Protection = &Protection{Class: taxonomy.ClassOtherUser, Source: "process-table"}
+		if !p.DetailsReadable {
+			it.miss("details", p.ReadError, "procargs")
+		}
+		it.set(taxonomy.VerdictProtected, "owned by another user")
+		return
+	}
 	if !it.AgentRelated {
 		// Explicit operator rules protect even processes built-in recognition
 		// does not know (e.g. a custom agent daemon); such processes are then
@@ -320,12 +330,6 @@ func (c *classifier) decide(it *Item) {
 			return
 		}
 		it.set(taxonomy.VerdictNotAgent, "not recognised as agent-related")
-		return
-	}
-	if p.UID != c.s.CurrentUID {
-		it.Protection = &Protection{Class: taxonomy.ClassOtherUser, Source: "process-table"}
-		it.miss("details", p.ReadError, "procargs")
-		it.set(taxonomy.VerdictProtected, "owned by another user")
 		return
 	}
 	if class, rule, reason := c.ownProtection(it); class != "" {

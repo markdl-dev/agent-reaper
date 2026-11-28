@@ -104,7 +104,7 @@ func (darwinCollector) Collect(ctx context.Context, opt Options) (*Snapshot, err
 			p.ReadError = "process details malformed: " + err.Error()
 		} else {
 			p.Executable = pa.Executable // raw; redacted only when rendered
-			p.Argv = r.Argv(pa.Argv)
+			p.Argv = r.ArgvFor(pa.Executable, pa.Argv)
 			p.IdentityArgv = Sensitive(pa.Argv)
 			p.EnvKeys = pa.EnvKeys
 			if v := pa.EnvIDs["XPC_SERVICE_NAME"]; v != "" && v != "0" {

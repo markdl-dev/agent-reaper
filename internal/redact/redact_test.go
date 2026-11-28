@@ -351,3 +351,17 @@ func TestAttachedShortOptionValue(t *testing.T) {
 		t.Errorf("plain short flags changed: %q", got)
 	}
 }
+
+// Pass 22: an argv[0] that does not name the executable is masked.
+func TestUnverifiedArgv0(t *testing.T) {
+	r := New(home)
+	if out := strings.Join(r.ArgvFor("/usr/bin/sleep", []string{"hunter2", "100"}), " "); strings.Contains(out, "hunter2") {
+		t.Errorf("custom argv[0] leaked: %q", out)
+	}
+	if out := strings.Join(r.ArgvFor("/opt/homebrew/bin/node", []string{"node", "/w/app.js"}), " "); out != "node /w/app.js" {
+		t.Errorf("verified basename argv[0] should show: %q", out)
+	}
+	if out := strings.Join(r.ArgvFor("/opt/homebrew/bin/node", []string{"npm exec @x/mcp-server --token t"}), " "); strings.Contains(out, " t") || !strings.HasPrefix(out, "npm exec @x/mcp-server") {
+		t.Errorf("title rendering: %q", out)
+	}
+}

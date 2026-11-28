@@ -537,3 +537,15 @@ func TestPaneMarkerDoesNotShieldAgentWorker(t *testing.T) {
 	w := orphanMCP(4000, "CLAUDECODE", "TMUX")
 	want(t, classify(t, nil, w), 4000, taxonomy.VerdictOrphanCandidate)
 }
+
+// Pass 22: another user's unreadable interpreter is protected, not not-agent.
+func TestForeignUnreadableProtected(t *testing.T) {
+	n := fp(4100, 1, "node", nil)
+	n.UID = 0
+	n.DetailsReadable = false
+	n.ReadError = "owned by another user"
+	it := want(t, classify(t, nil, n), 4100, taxonomy.VerdictProtected)
+	if it.Protection.Class != taxonomy.ClassOtherUser {
+		t.Errorf("class %s", it.Protection.Class)
+	}
+}
