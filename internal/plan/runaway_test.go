@@ -187,3 +187,22 @@ func TestRunawayOpenFilesCountedInIdleSamples(t *testing.T) {
 		}
 	}
 }
+
+// Pass-3 finding: different criteria in different samples do not make a
+// sustained runaway (FR-013).
+func TestRunawayRequiresSameCriterionEverySample(t *testing.T) {
+	gen := func(i int) []*proc.Process {
+		if i == 0 {
+			return []*proc.Process{withRSS(withCPU(orphanMCP(100), 30), 200*1024)} // rss only
+		}
+		return []*proc.Process{withRSS(withCPU(orphanMCP(100), 95), 10*1024)} // cpu only
+	}
+	p := pol(t, runawayPolicy+modes("plan", "orphans", "runaways"))
+	r := build(t, newBuilder(p, gen), Request{Runaway: []int{100}})
+	if r.Plan != nil {
+		t.Fatal("runaway with disjoint criteria per sample was planned")
+	}
+	if c := excluded(r, 100); c == nil || !strings.Contains(c.Reason, "no single runaway threshold") {
+		t.Fatalf("exclusion = %+v", c)
+	}
+}

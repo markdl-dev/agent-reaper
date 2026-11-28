@@ -210,3 +210,27 @@ func TestFullSyncRealFile(t *testing.T) {
 		t.Fatal("durable method must be named")
 	}
 }
+
+// Pass-3 finding: state artifacts need exact modes (dirs 0700, files 0600).
+func TestExactPrivateModes(t *testing.T) {
+	ro := filepath.Join(t.TempDir(), "ro")
+	if err := os.Mkdir(ro, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chmod(ro, 0o500)
+	t.Cleanup(func() { _ = os.Chmod(ro, 0o700) })
+	if _, err := Open(ro, false); err == nil {
+		t.Error("0500 state dir accepted")
+	}
+	f := filepath.Join(t.TempDir(), "f")
+	if err := os.WriteFile(f, nil, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckPrivateFile(f); err == nil {
+		t.Error("0400 state file accepted")
+	}
+	_ = os.Chmod(f, 0o600)
+	if err := CheckPrivateFile(f); err != nil {
+		t.Errorf("0600 file refused: %v", err)
+	}
+}

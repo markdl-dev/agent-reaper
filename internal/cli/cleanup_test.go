@@ -194,3 +194,34 @@ func TestPlanListSanitizesNames(t *testing.T) {
 		}
 	}
 }
+
+// Pass-3 finding: an altered plan file's contents are never rendered.
+func TestPlanShowWithholdsTamperedPlan(t *testing.T) {
+	withFake(t, orphanSnapshot(), nil)
+	sd := privateStateDir(t)
+	_, so, se := run("plan", "--json", "--policy", writePolicy(t, planPolicy), "--state-dir", sd)
+	var doc struct {
+		Plan struct {
+			ID string `json:"id"`
+		} `json:"plan"`
+	}
+	if err := json.Unmarshal([]byte(so), &doc); err != nil || doc.Plan.ID == "" {
+		t.Fatalf("plan: %v %s", err, se)
+	}
+	path := filepath.Join(sd, "plans", doc.Plan.ID+".json")
+	b, _ := os.ReadFile(path)
+	tok := "ghp_" + strings.Repeat("M5n6B7v8", 5)
+	tampered := strings.Replace(string(b), `"detached idle worker past grace with no protection"`, `"`+tok+`"`, 1)
+	if tampered == string(b) {
+		t.Fatal("tamper anchor not found")
+	}
+	if err := os.WriteFile(path, []byte(tampered), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"plan", "show", doc.Plan.ID, "--state-dir", sd}, {"plan", "show", doc.Plan.ID, "--json", "--state-dir", sd}} {
+		code, so, _ := run(args...)
+		if code != ExitRefused || strings.Contains(so, tok) || !strings.Contains(so, "invalid") {
+			t.Errorf("%v: exit %d\n%s", args, code, so)
+		}
+	}
+}

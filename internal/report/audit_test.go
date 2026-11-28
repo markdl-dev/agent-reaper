@@ -3,6 +3,7 @@ package report
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -98,5 +99,58 @@ func TestAuditProblemMessagesRedacted(t *testing.T) {
 		if strings.Contains(b.String(), tok) {
 			t.Errorf("json=%v: raw secret in audit output:\n%s", asJSON, b.String())
 		}
+	}
+}
+
+// Pass-3 finding: every free-text record field is redacted.
+func TestAuditAllFieldsRedacted(t *testing.T) {
+	tok := "ghp_" + strings.Repeat("Q1w2E3r4", 5)
+	lg := &audit.Log{Records: []audit.Record{
+		{Seq: 1, Type: audit.TypeIntent, Plan: "20261129T120000Z-0123456789abcdef", Signal: tok, Member: &audit.Member{PID: 5, Category: tok, Exe: tok, Comm: tok}},
+		{Seq: 2, Type: audit.TypeOutcome, Plan: "20261129T120000Z-0123456789abcdef", Outcome: tok, Kind: tok, Digest: tok, Member: &audit.Member{PID: 5, Category: tok}},
+		{Seq: 3, Type: audit.TypeApplyEnded, Plan: "20261129T120000Z-0123456789abcdef", Counts: map[string]int{tok: 1}},
+	}}
+	for _, asJSON := range []bool{false, true} {
+		var b bytes.Buffer
+		if err := WriteAudit(&b, lg, AuditFilter{}, nil, false, asJSON); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(b.String(), tok) {
+			t.Errorf("json=%v: secret leaked:\n%s", asJSON, b.String())
+		}
+	}
+}
+
+// failAfter succeeds for n writes, then fails (a pipe closed mid-output).
+type failAfter struct{ after int }
+
+func (f *failAfter) Write(p []byte) (int, error) {
+	if f.after <= 0 {
+		return 0, errors.New("broken pipe")
+	}
+	f.after--
+	return len(p), nil
+}
+
+// Pass-3 finding: human renderers return the first write error.
+func TestHumanRenderersReturnWriteErrors(t *testing.T) {
+	c, pol := samplePlanCreated(t, "apply")
+	if err := WritePlanPreview(&failAfter{after: 1}, c, pol, ApplyAvailability{}); err == nil {
+		t.Error("WritePlanPreview swallowed a write error")
+	}
+	if err := WritePlanList(&failAfter{}, []PlanRow{{ID: "x"}}, false); err == nil {
+		t.Error("WritePlanList swallowed a write error")
+	}
+	if err := WritePlanList(&failAfter{}, nil, false); err == nil {
+		t.Error("WritePlanList (empty) swallowed a write error")
+	}
+	if err := WritePlanShow(&failAfter{after: 1}, c.Plan, c.Digest, "pending", false); err == nil {
+		t.Error("WritePlanShow swallowed a write error")
+	}
+	if err := WriteAudit(&failAfter{}, auditLog(), AuditFilter{}, nil, false, false); err == nil {
+		t.Error("WriteAudit swallowed a write error")
+	}
+	if err := WriteInvalidPlan(&failAfter{}, "x", "y", false); err == nil {
+		t.Error("WriteInvalidPlan swallowed a write error")
 	}
 }

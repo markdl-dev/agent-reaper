@@ -156,7 +156,7 @@ func runPlanList(o *options, stdout, stderr io.Writer) int {
 				continue
 			}
 			st, note := planStatus(plans[e.ID], raw, now, held)
-			rows = append(rows, report.PlanRow{ID: p.ID, Kind: p.Kind, Status: st, Created: p.Created, Expires: p.Expires,
+			rows = append(rows, report.PlanRow{ID: p.ID, Kind: displayPath(p.Kind), Status: st, Created: p.Created, Expires: p.Expires,
 				Trees: len(p.Trees), Members: len(p.MemberPIDs()), Note: note})
 		}
 		for _, id := range lg.PlanIDsInOrder() {
@@ -203,6 +203,14 @@ func runPlanShow(o *options, id string, stdout, stderr io.Writer) int {
 	}
 	held, _ := sd.LockHeld()
 	st, note := planStatus(lg.Plans()[id], raw, time.Now(), held)
+	if st == "invalid" {
+		// Never render an untrusted (unrecorded or altered) plan's contents.
+		if err := report.WriteInvalidPlan(stdout, id, note, o.json); err != nil {
+			fmt.Fprintf(stderr, "agent-reaper: %v\n", err)
+			return ExitRuntime
+		}
+		return ExitRefused
+	}
 	if note != "" {
 		st += " (" + note + ")"
 	}

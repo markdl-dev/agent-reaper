@@ -149,7 +149,9 @@ func measurementText(m plan.Measurement) string {
 }
 
 // WritePlanPreview writes the human-readable plan preview.
-func WritePlanPreview(w io.Writer, c *plan.Created, pol *policy.Policy, av ApplyAvailability) error {
+func WritePlanPreview(out io.Writer, c *plan.Created, pol *policy.Policy, av ApplyAvailability) error {
+	ew := &errWriter{w: out}
+	w := io.Writer(ew)
 	if banner := OverrideBanner(pol); banner != "" {
 		fmt.Fprint(w, banner)
 	}
@@ -192,7 +194,7 @@ func WritePlanPreview(w io.Writer, c *plan.Created, pol *policy.Policy, av Apply
 	case note != "":
 		fmt.Fprintf(w, "\n%s\n", note)
 	}
-	return nil
+	return ew.err
 }
 
 // PlanRow is one line of `plan list`.
@@ -208,7 +210,9 @@ type PlanRow struct {
 }
 
 // WritePlanList writes `plan list` output.
-func WritePlanList(w io.Writer, rows []PlanRow, asJSON bool) error {
+func WritePlanList(out io.Writer, rows []PlanRow, asJSON bool) error {
+	ew := &errWriter{w: out}
+	w := io.Writer(ew)
 	if asJSON {
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
@@ -216,7 +220,7 @@ func WritePlanList(w io.Writer, rows []PlanRow, asJSON bool) error {
 	}
 	if len(rows) == 0 {
 		fmt.Fprintln(w, "No saved plans.")
-		return nil
+		return ew.err
 	}
 	fmt.Fprintf(w, "%-34s %-11s %-12s %-20s %6s %8s  %s\n", "PLAN", "KIND", "STATUS", "EXPIRES (UTC)", "TREES", "MEMBERS", "NOTE")
 	for _, r := range rows {
@@ -226,11 +230,13 @@ func WritePlanList(w io.Writer, rows []PlanRow, asJSON bool) error {
 		}
 		fmt.Fprintf(w, "%-34s %-11s %-12s %-20s %6d %8d  %s\n", trunc(r.ID, 34), r.Kind, r.Status, exp, r.Trees, r.Members, r.Note)
 	}
-	return nil
+	return ew.err
 }
 
 // WritePlanShow writes one saved plan.
-func WritePlanShow(w io.Writer, p *plan.Plan, digest string, status string, asJSON bool) error {
+func WritePlanShow(out io.Writer, p *plan.Plan, digest string, status string, asJSON bool) error {
+	ew := &errWriter{w: out}
+	w := io.Writer(ew)
 	if asJSON {
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
@@ -247,5 +253,17 @@ func WritePlanShow(w io.Writer, p *plan.Plan, digest string, status string, asJS
 	writeTrees(w, p.Trees)
 	candidateLines(w, "Report-only candidates", p.ReportOnly)
 	candidateLines(w, "Excluded", p.Excluded)
-	return nil
+	return ew.err
+}
+
+// WriteInvalidPlan reports a plan file that cannot be trusted without
+// rendering any of its (possibly tampered) contents.
+func WriteInvalidPlan(out io.Writer, id, note string, asJSON bool) error {
+	if asJSON {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(map[string]any{"schema": "agent-reaper/plan-show/v1", "id": id, "status": "invalid", "note": note, "plan": nil})
+	}
+	_, err := fmt.Fprintf(out, "Plan %s — invalid: %s\nIts contents are not shown because they cannot be trusted.\n", id, note)
+	return err
 }

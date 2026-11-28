@@ -74,6 +74,13 @@ func checkPrivate(fi fs.FileInfo, path string, dir bool) error {
 	if fi.Mode().Perm()&0o077 != 0 {
 		return errf("%s is accessible to other users (mode %v); expected private", path, fi.Mode().Perm())
 	}
+	want := fs.FileMode(0o600)
+	if dir {
+		want = 0o700
+	}
+	if fi.Mode().Perm() != want {
+		return errf("%s has mode %v; expected %v", path, fi.Mode().Perm(), want)
+	}
 	return nil
 }
 

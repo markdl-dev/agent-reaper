@@ -93,6 +93,14 @@ func (e *evaluation) measure(s sample, pid int) Measurement {
 	return m
 }
 
+// criterion names the resource of an Exceeded entry ("rss", "cpu", "open").
+func criterion(exceeded string) string {
+	if f := strings.Fields(exceeded); len(f) > 0 {
+		return f[0]
+	}
+	return exceeded
+}
+
 func (e *evaluation) considerRunaways() {
 	last := e.last()
 	roots := map[int]bool{}
@@ -146,12 +154,31 @@ func (e *evaluation) considerRunaway(pid int) {
 		return
 	}
 	ms := make([]Measurement, len(e.samples))
+	common := map[string]bool{}
 	for i, s := range e.samples {
 		ms[i] = e.measure(s, pid)
 		if len(ms[i].Exceeded) == 0 {
 			explain(fmt.Sprintf("below every runaway threshold in sample %d of %d", i+1, len(e.samples)))
 			return
 		}
+		here := map[string]bool{}
+		for _, x := range ms[i].Exceeded {
+			here[criterion(x)] = true
+		}
+		if i == 0 {
+			common = here
+			continue
+		}
+		for c := range common {
+			if !here[c] {
+				delete(common, c)
+			}
+		}
+	}
+	if len(common) == 0 {
+		// FR-013: the same threshold must be exceeded throughout the window.
+		explain("no single runaway threshold was exceeded in every sample")
+		return
 	}
 	rc := RunawayCandidate{PID: pid, Name: display.Name(members[0].Executable), Measurements: ms}
 	if !selected {

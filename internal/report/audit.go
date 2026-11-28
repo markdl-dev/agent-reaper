@@ -57,15 +57,25 @@ func auditRecordView(r audit.Record) audit.Record {
 	}
 	if r.Member != nil {
 		m := *r.Member
-		m.Exe, m.Comm = displayPath(m.Exe), displayPath(m.Comm)
+		m.Exe, m.Comm, m.Category = displayPath(m.Exe), displayPath(m.Comm), displayPath(m.Category)
 		r.Member = &m
 	}
 	r.User.Name = displayPath(r.User.Name)
+	r.Kind, r.Signal, r.Outcome, r.Digest = displayPath(r.Kind), displayPath(r.Signal), displayPath(r.Outcome), displayPath(r.Digest)
+	counts := make(map[string]int, len(r.Counts))
+	for k, v := range r.Counts {
+		counts[displayPath(k)] = v
+	}
+	if r.Counts != nil {
+		r.Counts = counts
+	}
 	return r
 }
 
 // WriteAudit renders the ledger records selected by f plus integrity problems.
-func WriteAudit(w io.Writer, lg *audit.Log, f AuditFilter, problems []audit.Problem, inProgress bool, asJSON bool) error {
+func WriteAudit(out io.Writer, lg *audit.Log, f AuditFilter, problems []audit.Problem, inProgress bool, asJSON bool) error {
+	ew := &errWriter{w: out}
+	w := io.Writer(ew)
 	// Problem messages can quote raw ledger content; redact them like records.
 	clean := make([]audit.Problem, len(problems))
 	for i, p := range problems {
@@ -95,7 +105,7 @@ func WriteAudit(w io.Writer, lg *audit.Log, f AuditFilter, problems []audit.Prob
 	if inProgress {
 		fmt.Fprintln(w, "ledger: last line: write in progress (another command holds the state lock)")
 	}
-	return nil
+	return ew.err
 }
 
 func userLabel(u audit.User) string {
