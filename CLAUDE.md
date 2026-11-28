@@ -1,7 +1,11 @@
 # Agent Reaper — contributor notes
 
 - Governance: `.specify/memory/constitution.md` (Principles I–X are binding).
-- Roadmap: `docs/spec-kit-feature-roadmap.md`; one Spec Kit feature → one issue → one PR.
+- Roadmap: `docs/spec-kit-feature-roadmap.md`; one cohesive Spec Kit feature → one parent
+  issue → one or more independently safe PRs (small features stay one PR). Multi-PR features
+  plan increments in `plan.md`/`tasks.md` first; each PR needs exact-head CI and an independent
+  full review; the parent issue closes only after aggregate acceptance
+  (`docs/decisions/0001-multi-pr-delivery.md`).
 - Never run the tool's mutating commands against real host workloads, real
   LaunchAgents, real harness settings, real worktrees, caches or backups. Tests use
   disposable task-owned fixtures only.

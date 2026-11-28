@@ -114,14 +114,25 @@ Rationale: a small, auditable codebase is part of the safety story.
 
 ## Development Workflow and Quality Gates
 
-- Work is planned as Spec Kit features; each feature maps to one tracked issue and one pull
-  request.
+- Work is planned as Spec Kit features. Each feature is one cohesive feature tracked by one
+  parent issue and delivered through one or more independently safe, reviewable pull requests;
+  small features stay one pull request.
+- When a feature is delivered through more than one pull request, its `plan.md` and `tasks.md`
+  MUST define the increments before implementation: scope, requirement and task IDs,
+  dependencies and base branch, tests, independent acceptance, rollback, and the final
+  whole-feature acceptance.
+- No safety half-measures: every safety control an effect depends on MUST be merged before or
+  together with the pull request that enables that effect. Each merged increment MUST leave the
+  system usable and safe if later increments never land.
+- The parent issue closes only after aggregate whole-feature acceptance passes; merging an
+  individual increment does not close it.
 - Every plan MUST include a Constitution Check against Principles I–X; violations require a
   documented justification in the plan's complexity tracking.
 - Required CI on the exact pull-request head: `gofmt` clean, `go vet`, `staticcheck`,
   `go test -race ./...`, and builds for darwin/arm64, darwin/amd64 and linux/amd64. Skipped or
   absent required checks are failures.
-- A pull request merges only after required CI passes and an independent review is complete
+- Every pull request, including each increment of a multi-PR feature, merges only after required
+  CI passes on its exact head and an independent full review of that pull request is complete
   against the current head; any later change requires fresh verification.
 - Tasks are marked complete only after their implementation and verification succeed.
 
@@ -134,4 +145,4 @@ expanding guidance, PATCH for clarifications. Reviews of every specification, pl
 request MUST check compliance with these principles; deviations must be justified in writing
 or rejected.
 
-**Version**: 1.0.1 | **Ratified**: 2026-11-28 | **Last Amended**: 2026-11-28
+**Version**: 1.1.0 | **Ratified**: 2026-11-28 | **Last Amended**: 2026-11-28
