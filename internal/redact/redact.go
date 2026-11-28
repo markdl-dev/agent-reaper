@@ -84,8 +84,7 @@ func (r *Redactor) Argv(argv []string) []string {
 	out := make([]string, 0, len(argv))
 	maskNext := false
 	for i, a := range argv {
-		a = sanitize(a)
-		orig := a
+		orig := a // raw: redaction must see real whitespace; String escapes control characters last
 		switch {
 		case maskNext:
 			a = Mask // the value of a secret-named option fails closed, whatever it looks like
@@ -109,7 +108,6 @@ func (r *Redactor) Argv(argv []string) []string {
 
 // String redacts secrets inside free text and shortens home-directory paths.
 func (r *Redactor) String(s string) string {
-	s = sanitize(s)
 	s = maskNamed(s, namedOption, 2, 4)
 	s = maskNamed(s, envInString, 2, 3)
 	s = urlUserinfo.ReplaceAllString(s, "${1}"+Mask+"@")
@@ -133,7 +131,7 @@ func (r *Redactor) String(s string) string {
 		}
 		return Mask
 	})
-	return r.Path(s)
+	return r.Path(sanitize(s))
 }
 
 // maskNamed masks the value group of every match whose name group is a

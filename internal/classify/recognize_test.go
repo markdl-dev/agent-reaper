@@ -154,3 +154,21 @@ func TestOrphanedAutomationHelper(t *testing.T) {
 		t.Errorf("user chrome helper recognised: %s", r.Harness)
 	}
 }
+
+// Pass 7: an option's value is never a subcommand.
+func TestOptionValueNotSubcommand(t *testing.T) {
+	for _, p := range []*proc.Process{
+		fp(90, 1, "/opt/homebrew/bin/node", []string{"node", "worker.js", "--format", "mcp"}),
+		fp(91, 1, "/opt/homebrew/bin/node", []string{"node", "/x/openclaw/dist/index.js", "--mode", "gateway"}),
+		fp(92, 1, "/usr/bin/ruby", []string{"ruby", "/x/bin/rails", "-e", "production", "server"}),
+	} {
+		r := recognize(p, proc.NewFakeSnapshot(1000, 501, time.Now(), p))
+		if r.Role == taxonomy.RoleMCPServer || r.Role == taxonomy.RoleGateway || r.Role == taxonomy.RoleDevServer {
+			t.Errorf("%v: option value used as subcommand -> %s/%s", p.Argv, r.Harness, r.Role)
+		}
+	}
+	ok := fp(93, 1, "/opt/homebrew/bin/node", []string{"node", "/x/openclaw/dist/index.js", "gateway", "--port", "1"})
+	if r := recognize(ok, proc.NewFakeSnapshot(1000, 501, time.Now(), ok)); r.Role != taxonomy.RoleGateway {
+		t.Errorf("immediate subcommand not recognised: %s", r.Role)
+	}
+}

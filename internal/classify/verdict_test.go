@@ -439,3 +439,12 @@ func TestMultiplexerSessionShell(t *testing.T) {
 	}
 	want(t, r, 2902, taxonomy.VerdictNotAgent)
 }
+
+// Pass 7: only a same-user supervisor protects marked children.
+func TestSupervisorMustShareUID(t *testing.T) {
+	sup := fp(3000, 1, "/usr/bin/python3", []string{"python3", "~/.local/bin/hermes", "gateway"})
+	sup.UID = 0
+	sup.DetailsReadable = false
+	helper := fp(3001, 1, "/usr/bin/python3", []string{"python3", "-m", "browser_harness.daemon"}, "HERMES_SPAWN")
+	want(t, classify(t, nil, sup, helper), 3001, taxonomy.VerdictOrphanCandidate)
+}

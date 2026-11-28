@@ -205,3 +205,17 @@ func TestMultiCookieHeader(t *testing.T) {
 		t.Errorf("over-redacted: %q", out)
 	}
 }
+
+// Pass 7: secrets separated by control whitespace are redacted before escaping.
+func TestControlWhitespaceSeparatedSecret(t *testing.T) {
+	r := New(home)
+	for _, in := range []string{"deploy --password\thunter2", "deploy --password\nhunter2", "API_TOKEN=x1y2\tmake"} {
+		out := strings.Join(r.Argv([]string{in}), " ")
+		if strings.Contains(out, "hunter2") || strings.Contains(out, "x1y2") {
+			t.Errorf("leak in %q -> %q", in, out)
+		}
+		if strings.ContainsAny(out, "\t\n") {
+			t.Errorf("control characters not escaped: %q", out)
+		}
+	}
+}

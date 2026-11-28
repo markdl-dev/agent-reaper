@@ -169,9 +169,11 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 		if uid != snap.CurrentUID {
 			p.ReadError = "owned by another user"
 		} else {
+			// Read the executable first; the second identity read re-reads it,
+			// so an exec during the cmdline/environ reads is detected.
+			exe, err3 := os.Readlink(filepath.Join(dir, "exe"))
 			cmd, err1 := os.ReadFile(filepath.Join(dir, "cmdline"))
 			env, err2 := os.ReadFile(filepath.Join(dir, "environ"))
-			exe, err3 := os.Readlink(filepath.Join(dir, "exe"))
 			// Keep every field that was read; details are complete only when all were.
 			if err3 == nil {
 				p.Executable = exe // raw; redacted only when rendered
@@ -233,13 +235,10 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 			delete(snap.Processes, pid)
 			continue
 		}
-		exeAfter := ""
-		if p.DetailsReadable {
-			exeAfter, _ = os.Readlink(filepath.Join(c.root, strconv.Itoa(pid), "exe"))
-		}
-		exeBefore := ""
-		if p.DetailsReadable && p.Executable != p.Comm {
+		exeBefore, exeAfter := "", ""
+		if p.UID == snap.CurrentUID && p.Executable != p.Comm { // executable was read
 			exeBefore = p.Executable
+			exeAfter, _ = os.Readlink(filepath.Join(c.root, strconv.Itoa(pid), "exe"))
 		}
 		uidAfter, uerr := readUID(filepath.Join(c.root, strconv.Itoa(pid), "status"))
 		if uerr != nil { // exited between reads: gone, not changed

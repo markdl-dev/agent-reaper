@@ -135,14 +135,14 @@ func scriptOf(argv []string) program {
 	return program{}
 }
 
+// positionals returns the subcommand immediately following a program identity,
+// if any. Later tokens are never used: after an option they may be its value
+// (e.g. "--format mcp"), and text alone must not establish identity.
 func positionals(args []string) []string {
-	var out []string
-	for _, a := range args {
-		if !strings.HasPrefix(a, "-") {
-			out = append(out, a)
-		}
+	if len(args) > 0 && args[0] != "" && !strings.HasPrefix(args[0], "-") {
+		return args[:1]
 	}
-	return out
+	return nil
 }
 
 // launcherProgram handles npx/bunx/uvx/pnpx, "npm exec", "pnpm dlx", "pipx run", "yarn dlx".

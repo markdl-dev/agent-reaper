@@ -65,12 +65,19 @@ type Result struct {
 	Items    map[int]*Item
 }
 
+// supervisorKey scopes supervision to one user: a harness run by another
+// account cannot supervise this user's processes.
+type supervisorKey struct {
+	harness taxonomy.Harness
+	uid     int
+}
+
 type classifier struct {
 	s           *proc.Snapshot
 	pol         *policy.Policy
 	items       map[int]*Item
 	selfSet     map[int]bool
-	supervisors map[taxonomy.Harness]int
+	supervisors map[supervisorKey]int
 }
 
 // Classify assigns a verdict to every process in the snapshot.
@@ -79,7 +86,7 @@ func Classify(s *proc.Snapshot, pol *policy.Policy) *Result {
 		pol = policy.Default()
 	}
 	c := &classifier{s: s, pol: pol, items: map[int]*Item{}, selfSet: map[int]bool{s.SelfPID: true},
-		supervisors: map[taxonomy.Harness]int{}}
+		supervisors: map[supervisorKey]int{}}
 	for _, a := range s.Ancestors(s.SelfPID) {
 		c.selfSet[a.PID] = true
 	}
@@ -99,7 +106,7 @@ func Classify(s *proc.Snapshot, pol *policy.Policy) *Result {
 		// Any live gateway or session (attached, detached or service-managed) is a
 		// supervisor whose marked children must not be treated as orphans.
 		if it.Role == taxonomy.RoleGateway || it.Role == taxonomy.RoleSession {
-			c.supervisors[it.Harness] = it.Process.PID
+			c.supervisors[supervisorKey{it.Harness, it.Process.UID}] = it.Process.PID
 		}
 	}
 	for _, it := range c.items {
@@ -326,7 +333,7 @@ func (c *classifier) decide(it *Item) {
 	if it.Lineage == LineageDetached && c.pol.ClassActive(taxonomy.ClassHarnessSupervised) {
 		for _, k := range p.EnvKeys {
 			if h, ok := SupervisedChildMarkers[k]; ok {
-				if sup, running := c.supervisors[h]; running {
+				if sup, running := c.supervisors[supervisorKey{h, p.UID}]; running {
 					it.protect(taxonomy.ClassHarnessSupervised, "", "env-keys",
 						fmt.Sprintf("supervised child (%s) while %s supervisor %d is running", k, h, sup))
 					return
