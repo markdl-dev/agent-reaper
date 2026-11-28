@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/markdl-dev/agent-reaper/internal/audit"
 	"github.com/markdl-dev/agent-reaper/internal/proc"
 )
 
@@ -149,5 +150,47 @@ func TestAuditDamagedLedgerExit7(t *testing.T) {
 	withFake(t, orphanSnapshot(), nil)
 	if code, _, _ := run("plan", "--policy", writePolicy(t, planPolicy), "--state-dir", sd); code != ExitLedger {
 		t.Errorf("plan on damaged ledger: %d", code)
+	}
+}
+
+// Pass-1 finding: a partial tail seen while a writer finishes must be
+// re-read when the lock turns out free; only a persistent partial tail is
+// damage, and a held lock means "in progress".
+func TestAuditViewPartialTail(t *testing.T) {
+	complete := &audit.Log{Records: []audit.Record{{Seq: 1}}}
+	partial := &audit.Log{PartialTail: true, TailLine: 2}
+	seq := func(ls ...*audit.Log) func() (*audit.Log, error) {
+		i := 0
+		return func() (*audit.Log, error) { l := ls[i]; i++; return l, nil }
+	}
+	lg, probs, inProg, err := auditView(seq(partial, complete), func() bool { return false })
+	if err != nil || len(probs) != 0 || inProg || lg != complete {
+		t.Fatalf("finished writer: probs=%v inProg=%v err=%v", probs, inProg, err)
+	}
+	_, probs, inProg, _ = auditView(seq(partial, partial), func() bool { return false })
+	if len(probs) != 1 || inProg {
+		t.Fatalf("persistent partial tail: probs=%v inProg=%v", probs, inProg)
+	}
+	_, probs, inProg, _ = auditView(seq(partial), func() bool { return true })
+	if len(probs) != 0 || !inProg {
+		t.Fatalf("held lock: probs=%v inProg=%v", probs, inProg)
+	}
+}
+
+// Pass-1 finding: unexpected plan-store names are sanitized for output.
+func TestPlanListSanitizesNames(t *testing.T) {
+	sd := privateStateDir(t)
+	tok := "ghp_" + strings.Repeat("Z9y8X7w6", 5)
+	if err := os.MkdirAll(filepath.Join(sd, "plans"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sd, "plans", tok+".txt"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"plan", "list", "--state-dir", sd}, {"plan", "list", "--json", "--state-dir", sd}} {
+		_, so, _ := run(args...)
+		if strings.Contains(so, tok) || !strings.Contains(so, "invalid") {
+			t.Errorf("%v: raw filename or missing row:\n%s", args, so)
+		}
 	}
 }

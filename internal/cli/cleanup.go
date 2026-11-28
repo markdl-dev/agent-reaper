@@ -146,7 +146,7 @@ func runPlanList(o *options, stdout, stderr io.Writer) int {
 		now := time.Now()
 		for _, e := range entries {
 			if e.ID == "" {
-				rows = append(rows, report.PlanRow{ID: e.Name, Status: "invalid", Note: "not a plan file"})
+				rows = append(rows, report.PlanRow{ID: displayPath(e.Name), Status: "invalid", Note: "not a plan file"})
 				continue
 			}
 			seen[e.ID] = true
@@ -162,7 +162,11 @@ func runPlanList(o *options, stdout, stderr io.Writer) int {
 		for _, id := range lg.PlanIDsInOrder() {
 			if !seen[id] {
 				pi := plans[id]
-				rows = append(rows, report.PlanRow{ID: id, Kind: pi.Kind, Status: string(pi.Status(now)), Created: pi.Created,
+				shown := id
+				if !plan.ValidID(id) {
+					shown = displayPath(id) // ids from an edited ledger are untrusted
+				}
+				rows = append(rows, report.PlanRow{ID: shown, Kind: displayPath(pi.Kind), Status: string(pi.Status(now)), Created: pi.Created,
 					Expires: pi.Expires, Note: "plan file missing; can never be applied"})
 			}
 		}
@@ -214,23 +218,56 @@ func runPlanShow(o *options, id string, stdout, stderr io.Writer) int {
 	return code
 }
 
+// auditView reads the ledger and classifies a partial last record: while
+// another command holds the state lock it is a write in progress; if the lock
+// is free the ledger is read once more (the writer may have finished between
+// the read and the probe) and only a partial tail that persists is damage.
+func auditView(read func() (*audit.Log, error), held func() bool) (*audit.Log, []audit.Problem, bool, error) {
+	var lg *audit.Log
+	for attempt := 0; attempt < 2; attempt++ {
+		var err error
+		if lg, err = read(); err != nil {
+			return nil, nil, false, err
+		}
+		if !lg.PartialTail {
+			break
+		}
+		if held() {
+			return lg, append([]audit.Problem{}, lg.Problems...), true, nil
+		}
+	}
+	problems := append([]audit.Problem{}, lg.Problems...)
+	if lg.PartialTail {
+		problems = append(problems, audit.Problem{Line: lg.TailLine, Msg: "incomplete record (truncated write)"})
+	}
+	return lg, problems, false, nil
+}
+
 func runAudit(o *options, stdout, stderr io.Writer) int {
-	sd, lg, err := readOnlyLedger(o)
+	sd, err := openStateDir(o, false)
 	if err != nil {
 		return cleanupExit(stderr, err)
 	}
-	inProgress := false
-	problems := append([]audit.Problem{}, lg.Problems...)
-	if lg.PartialTail {
-		held := false
-		if sd != nil {
-			held, _ = sd.LockHeld()
+	read := func() (*audit.Log, error) {
+		if sd == nil {
+			return &audit.Log{}, nil
 		}
-		if held {
-			inProgress = true
-		} else {
-			problems = append(problems, audit.Problem{Line: lg.TailLine, Msg: "incomplete record (truncated write)"})
+		lg, err := audit.New(sd).Read()
+		if err != nil {
+			return nil, &plan.LedgerError{Err: err}
 		}
+		return lg, nil
+	}
+	held := func() bool {
+		if sd == nil {
+			return false
+		}
+		h, _ := sd.LockHeld()
+		return h
+	}
+	lg, problems, inProgress, err := auditView(read, held)
+	if err != nil {
+		return cleanupExit(stderr, err)
 	}
 	f := report.AuditFilter{Plan: o.planFilter, Since: o.since, Until: o.until, Outcomes: o.outcomes}
 	if err := report.WriteAudit(stdout, lg, f, problems, inProgress, o.json); err != nil {

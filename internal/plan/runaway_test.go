@@ -154,3 +154,36 @@ func TestRunawayDescendants(t *testing.T) {
 		t.Fatal("runaway tree with a tty descendant planned")
 	}
 }
+
+// Pass-1 finding: a root idle in one sample but over the open-file threshold
+// in every sample must be measured in every sample (counts are requested for
+// it even when idle).
+func TestRunawayOpenFilesCountedInIdleSamples(t *testing.T) {
+	gen := func(i int) []*proc.Process {
+		p := withRSS(orphanMCP(100), 10*1024) // below rss; cpu below threshold either way
+		if i == 1 {
+			withCPU(p, 30)
+		}
+		return []*proc.Process{p}
+	}
+	p := pol(t, runawayPolicy+modes("plan", "orphans", "runaways"))
+	b := newBuilder(p, gen)
+	b.OpenFiles = func(_ context.Context, pids []int) map[int]int {
+		out := map[int]int{}
+		for _, pid := range pids { // counts only for pids actually requested
+			if pid == 100 {
+				out[pid] = 500
+			}
+		}
+		return out
+	}
+	r := build(t, b, Request{Runaway: []int{100}})
+	if r.Plan == nil || !r.Plan.Trees[0].Runaway {
+		t.Fatalf("root over open-file threshold in every sample not planned: excluded=%+v", r.Excluded)
+	}
+	for i, m := range r.Plan.Trees[0].Measurements {
+		if m.OpenFiles == nil || *m.OpenFiles != 500 {
+			t.Errorf("sample %d open files = %v", i+1, m.OpenFiles)
+		}
+	}
+}

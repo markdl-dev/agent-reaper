@@ -36,10 +36,24 @@ func preCandidates(s sample) []int {
 	return out
 }
 
-// countRunawayFiles counts open files only for runaway pre-candidates
-// (research R2: the darwin helper runs for those processes only).
+// ignoreRoots are roots that are candidates when activity is ignored, idle or
+// busy in this sample.
+func ignoreRoots(s sample) []int {
+	var out []int
+	for pid, it := range s.ignore.Items {
+		if it.TreeRoot == 0 && it.Verdict == taxonomy.VerdictOrphanCandidate {
+			out = append(out, pid)
+		}
+	}
+	return out
+}
+
+// countRunawayFiles counts open files for every root that could be a runaway
+// in this sample — including samples where it happens to be idle, so a root
+// over the open-file threshold throughout is measured in every sample
+// (research R2: the darwin helper runs for these processes only).
 func (b *Builder) countRunawayFiles(ctx context.Context, s sample) map[int]int {
-	pids := preCandidates(s)
+	pids := ignoreRoots(s)
 	if len(pids) == 0 || b.OpenFiles == nil {
 		return map[int]int{}
 	}

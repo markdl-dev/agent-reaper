@@ -83,3 +83,20 @@ func TestAuditProblemsAndInProgress(t *testing.T) {
 		t.Fatalf("json: %+v %v", d, err)
 	}
 }
+
+// Pass-1 finding: problem messages quote raw ledger content and must be
+// redacted in text and JSON.
+func TestAuditProblemMessagesRedacted(t *testing.T) {
+	tok := "ghp_" + strings.Repeat("A1b2C3d4", 5)
+	probs := []audit.Problem{{Line: 2, Msg: `unknown record type "` + tok + `"`}}
+	lg := &audit.Log{Records: []audit.Record{{Seq: 1, Type: audit.TypePlanRefused, Plan: tok, Reason: "x"}}}
+	for _, asJSON := range []bool{false, true} {
+		var b bytes.Buffer
+		if err := WriteAudit(&b, lg, AuditFilter{}, probs, false, asJSON); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(b.String(), tok) {
+			t.Errorf("json=%v: raw secret in audit output:\n%s", asJSON, b.String())
+		}
+	}
+}

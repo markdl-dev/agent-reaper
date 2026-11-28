@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/audit"
+	"github.com/markdl-dev/agent-reaper/internal/plan"
 )
 
 // AuditSchema identifies the audit command's JSON document.
@@ -48,6 +49,12 @@ type AuditDoc struct {
 // when written; this protects against operator-edited ledgers too).
 func auditRecordView(r audit.Record) audit.Record {
 	r.Reason = displayPath(r.Reason)
+	if r.Plan != "" && !plan.ValidID(r.Plan) {
+		r.Plan = displayPath(r.Plan) // plan ids from an edited ledger are untrusted
+	}
+	if r.SourcePlan != "" && !plan.ValidID(r.SourcePlan) {
+		r.SourcePlan = displayPath(r.SourcePlan)
+	}
 	if r.Member != nil {
 		m := *r.Member
 		m.Exe, m.Comm = displayPath(m.Exe), displayPath(m.Comm)
@@ -59,6 +66,12 @@ func auditRecordView(r audit.Record) audit.Record {
 
 // WriteAudit renders the ledger records selected by f plus integrity problems.
 func WriteAudit(w io.Writer, lg *audit.Log, f AuditFilter, problems []audit.Problem, inProgress bool, asJSON bool) error {
+	// Problem messages can quote raw ledger content; redact them like records.
+	clean := make([]audit.Problem, len(problems))
+	for i, p := range problems {
+		clean[i] = audit.Problem{Line: p.Line, Msg: displayPath(p.Msg)}
+	}
+	problems = clean
 	var recs []audit.Record
 	for _, r := range lg.Records {
 		if f.include(r) {
