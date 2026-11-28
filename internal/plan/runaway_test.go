@@ -1,0 +1,156 @@
+package plan
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/markdl-dev/agent-reaper/internal/proc"
+	"github.com/markdl-dev/agent-reaper/internal/taxonomy"
+)
+
+const runawayPolicy = "[cleanup.runaway]\nrss_mib = 100\ncpu_percent = 80.0\nopen_files = 50\n"
+
+func withRSS(p *proc.Process, kib int64) *proc.Process { p.RSSKiB = &kib; return p }
+
+func hog(pid int) *proc.Process { return withRSS(withCPU(orphanMCP(pid), 30), 200*1024) } // busy, 200 MiB
+
+func runawayIn(r *Result, pid int) *RunawayCandidate {
+	for i := range r.Runaway {
+		if r.Runaway[i].PID == pid {
+			return &r.Runaway[i]
+		}
+	}
+	return nil
+}
+
+func TestRunawayRequiresSelection(t *testing.T) {
+	gen := func(int) []*proc.Process { return []*proc.Process{hog(100)} }
+	p := pol(t, runawayPolicy+modes("plan", "orphans", "runaways"))
+	r := build(t, newBuilder(p, gen), Request{})
+	rc := runawayIn(r, 100)
+	if rc == nil || rc.Selected || len(rc.Measurements) != 2 {
+		t.Fatalf("runaway candidate = %+v", rc)
+	}
+	for _, m := range rc.Measurements {
+		if len(m.Exceeded) == 0 || !strings.Contains(strings.Join(m.Exceeded, ","), "rss") {
+			t.Errorf("measurement = %+v", m)
+		}
+	}
+	if r.Plan != nil {
+		t.Fatal("runaway planned without explicit selection")
+	}
+	r = build(t, newBuilder(p, gen), Request{Runaway: []int{100}})
+	if r.Plan == nil || len(r.Plan.Trees) != 1 || !r.Plan.Trees[0].Runaway || r.Plan.Trees[0].Category != "runaways" ||
+		len(r.Plan.Trees[0].Measurements) != 2 {
+		t.Fatalf("selected runaway plan = %+v", r.Plan)
+	}
+	if rc := runawayIn(r, 100); rc == nil || !rc.Selected {
+		t.Fatalf("selected flag = %+v", rc)
+	}
+}
+
+func TestRunawayMustExceedInEverySample(t *testing.T) {
+	gen := func(i int) []*proc.Process {
+		if i == 0 {
+			return []*proc.Process{withRSS(withCPU(orphanMCP(100), 30), 10*1024)} // below in sample 1
+		}
+		return []*proc.Process{hog(100)}
+	}
+	p := pol(t, runawayPolicy+modes("plan", "orphans", "runaways"))
+	r := build(t, newBuilder(p, gen), Request{Runaway: []int{100}})
+	if r.Plan != nil || (runawayIn(r, 100) != nil && runawayIn(r, 100).Selected) {
+		t.Fatal("process below threshold in one sample was planned")
+	}
+	if c := excluded(r, 100); c == nil || !strings.Contains(c.Reason, "threshold") {
+		t.Fatalf("selected non-runaway must be explained: %+v", c)
+	}
+}
+
+func TestRunawayOpenFilesUnobservableIsMissingEvidence(t *testing.T) {
+	gen := func(int) []*proc.Process {
+		return []*proc.Process{withRSS(withCPU(orphanMCP(100), 30), 10*1024)} // only open files could qualify
+	}
+	p := pol(t, runawayPolicy+modes("plan", "orphans", "runaways"))
+	b := newBuilder(p, gen)
+	b.OpenFiles = func(context.Context, []int) map[int]int { return map[int]int{} } // unobservable
+	r := build(t, b, Request{Runaway: []int{100}})
+	if r.Plan != nil {
+		t.Fatal("unobservable criterion counted toward the threshold")
+	}
+	b.OpenFiles = func(context.Context, []int) map[int]int { return map[int]int{100: 500} }
+	r = build(t, newBuilderWith(b, gen), Request{Runaway: []int{100}})
+	if r.Plan == nil {
+		t.Fatalf("observable open files over threshold not planned; excluded=%+v", r.Excluded)
+	}
+	m := r.Plan.Trees[0].Measurements[0]
+	if m.OpenFiles == nil || *m.OpenFiles != 500 || !strings.Contains(strings.Join(m.Exceeded, ","), "open files") {
+		t.Fatalf("measurement = %+v", m)
+	}
+}
+
+func newBuilderWith(b *Builder, gen func(int) []*proc.Process) *Builder {
+	c := *b
+	c.Collector = &seqCollector{gen: gen}
+	return &c
+}
+
+// FR-015: a protected process over a threshold is reported with a suggestion
+// to use the owning harness's controls and is never targeted.
+func TestProtectedRunawayRefused(t *testing.T) {
+	gen := func(int) []*proc.Process {
+		sess := proc.FakeProcess(200, 8999, 501, "/Users/u/.local/bin/claude", []string{"claude"})
+		mcp := withRSS(withCPU(proc.FakeProcess(201, 200, 501, "/opt/homebrew/bin/node", []string{"npm exec @modelcontextprotocol/server-memory"}), 50), 900*1024)
+		return []*proc.Process{sess, mcp}
+	}
+	p := pol(t, runawayPolicy+modes("apply", "orphans", "runaways"))
+	for _, req := range []Request{{}, {Runaway: []int{201}}} {
+		r := build(t, newBuilder(p, gen), req)
+		if r.Plan != nil {
+			t.Fatalf("%+v: protected runaway planned", req)
+		}
+		c := excluded(r, 201)
+		if c == nil || c.Verdict != taxonomy.VerdictProtected || !strings.Contains(c.Reason, "claude-code") || !strings.Contains(c.Reason, "own controls") {
+			t.Fatalf("%+v: protected runaway report = %+v", req, c)
+		}
+	}
+}
+
+func TestRunawayCategoryGating(t *testing.T) {
+	gen := func(int) []*proc.Process { return []*proc.Process{hog(100)} }
+	// runaways in report mode: listed, never planned even when selected.
+	r := build(t, newBuilder(pol(t, runawayPolicy+modes("plan", "orphans")), gen), Request{Runaway: []int{100}})
+	if r.Plan != nil {
+		t.Fatal("runaway planned while runaways category is report")
+	}
+	// runaways in plan mode but the member's own category (orphans) report.
+	r = build(t, newBuilder(pol(t, runawayPolicy+modes("plan", "runaways")), gen), Request{Runaway: []int{100}})
+	if r.Plan != nil {
+		t.Fatal("runaway planned while the member's own category is report")
+	}
+	if c := excluded(r, 100); c == nil || !strings.Contains(c.Reason, "orphans") {
+		t.Fatalf("member category block not explained: %+v", c)
+	}
+}
+
+// Runaway descendants may be busy but must meet every other FR-010 condition.
+func TestRunawayDescendants(t *testing.T) {
+	gen := func(int) []*proc.Process {
+		c := withCPU(child(101, 100, "/bin/sh"), 60)
+		return []*proc.Process{hog(100), c}
+	}
+	p := pol(t, runawayPolicy+modes("plan", "orphans", "runaways"))
+	r := build(t, newBuilder(p, gen), Request{Runaway: []int{100}})
+	if r.Plan == nil || len(r.Plan.Trees[0].Members) != 2 {
+		t.Fatalf("busy descendant must be allowed in a runaway tree: plan=%+v excluded=%+v", r.Plan, r.Excluded)
+	}
+	gen2 := func(int) []*proc.Process {
+		c := withCPU(child(101, 100, "/bin/sh"), 60)
+		c.HasTTY = true
+		return []*proc.Process{hog(100), c}
+	}
+	r = build(t, newBuilder(p, gen2), Request{Runaway: []int{100}})
+	if r.Plan != nil {
+		t.Fatal("runaway tree with a tty descendant planned")
+	}
+}

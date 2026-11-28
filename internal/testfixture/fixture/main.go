@@ -6,7 +6,7 @@
 //	sleep            sleep until TTL
 //	busy             spin a CPU core until TTL
 //	flip             alternate busy and idle every --period until TTL
-//	hog              hold --rss-mib MiB of resident memory, then sleep
+//	hog              hold --rss-mib MiB of resident memory, then sleep (--spin: spin instead)
 //	log-signals      sleep; requires --siglog
 //	tree             spawn --children `sleep` children (default 1), then sleep
 //	orphan           spawn a child (--child mode), write its pid to --pidfile, exit
@@ -53,6 +53,7 @@ func main() {
 	period := fs.Duration("period", time.Second, "flip period")
 	rssMiB := fs.Int("rss-mib", 64, "resident memory to hold in hog mode")
 	children := fs.Int("children", 1, "number of children in tree mode")
+	spinHog := fs.Bool("spin", false, "hog mode: also spin a CPU core")
 	var childArgs multi
 	fs.Var(&childArgs, "child-arg", "extra flag for the child (repeatable)")
 	_ = fs.Parse(os.Args[2:])
@@ -80,7 +81,11 @@ func main() {
 		for i := 0; i < len(hold); i += 4096 {
 			hold[i] = 1
 		}
-		time.Sleep(time.Until(deadline))
+		if *spinHog {
+			spin(deadline)
+		} else {
+			time.Sleep(time.Until(deadline))
+		}
 		_ = hold[len(hold)-1]
 	case "tree":
 		var cs []*exec.Cmd

@@ -1,0 +1,153 @@
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/proc"
+)
+
+func privateStateDir(t *testing.T) string {
+	t.Helper()
+	d := filepath.Join(t.TempDir(), "state")
+	if err := os.Mkdir(d, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func writePolicy(t *testing.T, src string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "policy.toml")
+	if err := os.WriteFile(p, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+const planPolicy = "version = 1\n[sampling]\nidle_cpu_percent = 5.0\n[cleanup]\nstability_window = \"1s\"\nstability_samples = 2\n[cleanup.category.orphans]\nmode = \"apply\"\n"
+
+func orphanSnapshot() *proc.Snapshot {
+	p := proc.FakeProcess(100, 1, os.Getuid(), "/opt/homebrew/bin/node", []string{"node", "/x/node_modules/@modelcontextprotocol/server-memory/dist/index.js"}, "CLAUDECODE")
+	return proc.NewFakeSnapshot(1, os.Getuid(), time.Now(), p)
+}
+
+func TestPlanCreateListShowAudit(t *testing.T) {
+	withFake(t, orphanSnapshot(), nil)
+	sd := privateStateDir(t)
+	pol := writePolicy(t, planPolicy)
+	code, so, se := run("plan", "--json", "--policy", pol, "--state-dir", sd)
+	if code != ExitOK {
+		t.Fatalf("plan: %d %s", code, se)
+	}
+	var doc struct {
+		Schema string `json:"schema"`
+		Plan   *struct {
+			ID     string `json:"id"`
+			Digest string `json:"digest"`
+		} `json:"plan"`
+		ApplyCommand string `json:"apply_command"`
+		ApplyNote    string `json:"apply_note"`
+	}
+	if err := json.Unmarshal([]byte(so), &doc); err != nil || doc.Plan == nil || len(doc.Plan.Digest) != 64 {
+		t.Fatalf("plan json: %v\n%s", err, so)
+	}
+	if doc.ApplyCommand != "" || !strings.Contains(doc.ApplyNote, "not available") {
+		t.Fatalf("increment A must not offer apply: %+v", doc)
+	}
+	code, so, _ = run("plan", "list", "--state-dir", sd)
+	if code != ExitOK || !strings.Contains(so, doc.Plan.ID) || !strings.Contains(so, "pending") {
+		t.Fatalf("plan list: %d\n%s", code, so)
+	}
+	code, so, _ = run("plan", "show", doc.Plan.ID, "--state-dir", sd)
+	if code != ExitOK || !strings.Contains(so, doc.Plan.Digest) {
+		t.Fatalf("plan show: %d\n%s", code, so)
+	}
+	code, so, _ = run("audit", "--state-dir", sd, "--plan", doc.Plan.ID)
+	if code != ExitOK || !strings.Contains(so, "plan-created") {
+		t.Fatalf("audit: %d\n%s", code, so)
+	}
+}
+
+func TestPlanUsageErrors(t *testing.T) {
+	sd := privateStateDir(t)
+	for _, args := range [][]string{
+		{"plan", "--only", "abc"},
+		{"plan", "--only", "1"},
+		{"plan", "--runaway", "0"},
+		{"plan", "--state-dir", "relative/dir"},
+		{"plan", "list", "--only", "5", "--state-dir", sd},
+		{"plan", "show"},
+		{"plan", "bogus"},
+		{"audit", "extra"},
+		{"audit", "--outcome", "vaporised"},
+		{"audit", "--since", "yesterday"},
+		{"plan", "--verdict", "unknown"},
+	} {
+		if code, _, _ := run(args...); code != ExitUsage {
+			t.Errorf("%v: exit %d, want usage", args, code)
+		}
+	}
+}
+
+func TestPlanShowUnknown(t *testing.T) {
+	sd := privateStateDir(t)
+	if code, _, _ := run("plan", "show", "20261129T120000Z-0123456789abcdef", "--state-dir", sd); code != ExitNotFound {
+		t.Errorf("unknown plan: %d", code)
+	}
+	if code, _, _ := run("plan", "show", "../../etc", "--state-dir", sd); code != ExitNotFound {
+		t.Errorf("invalid id: %d", code)
+	}
+}
+
+func TestPlanRefusesUnsafeStateDir(t *testing.T) {
+	withFake(t, orphanSnapshot(), nil)
+	d := filepath.Join(t.TempDir(), "open")
+	if err := os.Mkdir(d, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chmod(d, 0o755)
+	if code, _, se := run("plan", "--policy", writePolicy(t, planPolicy), "--state-dir", d); code != ExitRefused || !strings.Contains(se, "accessible to other users") {
+		t.Errorf("open state dir: %d %s", code, se)
+	}
+	missing := filepath.Join(t.TempDir(), "missing")
+	if code, _, _ := run("plan", "--policy", writePolicy(t, planPolicy), "--state-dir", missing); code != ExitRefused {
+		t.Errorf("missing explicit state dir: %d", code)
+	}
+	if _, err := os.Lstat(missing); err == nil {
+		t.Error("explicit state dir was created")
+	}
+}
+
+func TestReadOnlyCommandsWithoutStateDir(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", "")
+	if code, so, _ := run("plan", "list"); code != ExitOK || !strings.Contains(so, "No saved plans") {
+		t.Errorf("plan list: %d %s", code, so)
+	}
+	if code, so, _ := run("audit"); code != ExitOK || !strings.Contains(so, "No audit records") {
+		t.Errorf("audit: %d %s", code, so)
+	}
+	entries, _ := os.ReadDir(os.Getenv("HOME"))
+	if len(entries) != 0 {
+		t.Errorf("read-only commands created %v", entries)
+	}
+}
+
+func TestAuditDamagedLedgerExit7(t *testing.T) {
+	sd := privateStateDir(t)
+	if err := os.WriteFile(filepath.Join(sd, "audit.jsonl"), []byte("{bad\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, so, _ := run("audit", "--state-dir", sd); code != ExitLedger || !strings.Contains(so, "ledger: line 1") {
+		t.Errorf("damaged ledger: %d %s", code, so)
+	}
+	withFake(t, orphanSnapshot(), nil)
+	if code, _, _ := run("plan", "--policy", writePolicy(t, planPolicy), "--state-dir", sd); code != ExitLedger {
+		t.Errorf("plan on damaged ledger: %d", code)
+	}
+}

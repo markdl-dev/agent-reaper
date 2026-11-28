@@ -10,12 +10,11 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/user"
 	"path/filepath"
-	"strconv"
 	"syscall"
 	"time"
 
+	"github.com/markdl-dev/agent-reaper/internal/display"
 	"github.com/markdl-dev/agent-reaper/internal/state"
 )
 
@@ -34,14 +33,11 @@ type Ledger struct {
 // New returns the ledger of a validated state directory.
 func New(sd *state.Dir) *Ledger {
 	uid := os.Getuid()
-	name := ""
-	if u, err := user.LookupId(strconv.Itoa(uid)); err == nil {
-		name = u.Username
-	}
 	return &Ledger{
 		Path: filepath.Join(sd.Path, FileName),
 		Now:  time.Now,
-		User: User{UID: uid, Name: name},
+		// Never consult account databases (NSS can reach the network).
+		User: User{UID: uid, Name: display.UserName(uid)},
 		Sync: state.FullSync,
 	}
 }

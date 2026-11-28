@@ -39,8 +39,8 @@ safety controls must land together with it (constitution: no safety half-measure
 
 **Purpose**: test infrastructure that later phases need
 
-- [ ] T001 [P] Add fixture modes `flip` (alternate busy/idle every `--period`), `hog` (hold `--rss-mib` resident memory), and the `--siglog <path>` option. With `--siglog`, every mode records each received signal name to that file before acting, and `log-signals` mode exits on TERM. Add `SignalLog(t, path)` and `StartLogged` helpers. Files: internal/testfixture/fixture/main.go, internal/testfixture/testfixture.go
-- [ ] T002 [P] Write the signalling-surface guard test. It parses every non-test Go file and fails if any package other than internal/testfixture does any of the following:
+- [x] T001 [P] Add fixture modes `flip` (alternate busy/idle every `--period`), `hog` (hold `--rss-mib` resident memory), and the `--siglog <path>` option. With `--siglog`, every mode records each received signal name to that file before acting, and `log-signals` mode exits on TERM. Add `SignalLog(t, path)` and `StartLogged` helpers. Files: internal/testfixture/fixture/main.go, internal/testfixture/testfixture.go
+- [x] T002 [P] Write the signalling-surface guard test. It parses every non-test Go file and fails if any package other than internal/testfixture does any of the following:
   - references `syscall.Kill`, `unix.Kill`, `os.FindProcess`, `(*os.Process).Signal` or `(*os.Process).Kill`, or passes a non-positive pid to a kill call;
   - imports `net` or `net/http` (FR-046);
   - uses `os/exec` outside the trusted-helper runner in internal/proc (FR-046);
@@ -56,7 +56,7 @@ safety controls must land together with it (constitution: no safety half-measure
 
 **⚠️ CRITICAL**: no user-story work begins until this phase is complete
 
-- [ ] T003 [P] Write `[cleanup]` policy tests. File: internal/policy/policy_test.go. Cover:
+- [x] T003 [P] Write `[cleanup]` policy tests. File: internal/policy/policy_test.go. Cover:
   - defaults, and every bound edge (below, at and above each limit);
   - `window/samples` failing the sampling-window rule;
   - unknown category or key → error;
@@ -64,14 +64,14 @@ safety controls must land together with it (constitution: no safety half-measure
   - missing categories default to report/false;
   - `Fingerprint()` changes when any single setting, protect rule or override changes, and is
     stable across reloads of identical files.
-- [ ] T004 Implement `[cleanup]` parsing and validation, the `Category` enum, the `CategoryOf(role, treeCategory)` mapping and `(*Policy).Fingerprint()` (canonical JSON excluding Source). Files: internal/policy/policy.go, internal/policy/cleanup.go. Fields (data-model.md):
+- [x] T004 Implement `[cleanup]` parsing and validation, the `Category` enum, the `CategoryOf(role, treeCategory)` mapping and `(*Policy).Fingerprint()` (canonical JSON excluding Source). Files: internal/policy/policy.go, internal/policy/cleanup.go. Fields (data-model.md):
   - `Policy.cleanup.stability_window`, `Policy.cleanup.stability_samples`;
   - `Policy.cleanup.apply_window`, `Policy.cleanup.apply_samples`;
   - `Policy.cleanup.wait`, `Policy.cleanup.plan_expiry`;
   - `Policy.cleanup.runaway.rss_mib`, `Policy.cleanup.runaway.cpu_percent`,
     `Policy.cleanup.runaway.open_files`;
   - `Policy.cleanup.category.mode`, `Policy.cleanup.category.escalation`.
-- [ ] T005 [P] Write state tests. File: internal/state/state_test.go. Cover:
+- [x] T005 [P] Write state tests. File: internal/state/state_test.go. Cover:
   - the default directory is created with mode 0700 when missing;
   - `--state-dir` is never created;
   - refusal when the directory is a symlink, group- or world-accessible, or owned by another
@@ -80,8 +80,8 @@ safety controls must land together with it (constitution: no safety half-measure
     and after a child process holding it is stopped; never broken by pid or age;
   - atomic durable write: `O_EXCL|O_NOFOLLOW`, mode 0600, rename, directory flush; an injected
     flush failure is returned.
-- [ ] T006 Implement the state package. Files: internal/state/dir.go, internal/state/lock.go, internal/state/durable.go, internal/state/durable_darwin.go (`F_FULLFSYNC`), internal/state/durable_other.go (`fsync`).
-- [ ] T007 [P] Write ledger tests. File: internal/audit/ledger_test.go. Cover:
+- [x] T006 Implement the state package. Files: internal/state/dir.go, internal/state/lock.go, internal/state/durable.go, internal/state/durable_darwin.go (`F_FULLFSYNC`), internal/state/durable_other.go (`fsync`).
+- [x] T007 [P] Write ledger tests. File: internal/audit/ledger_test.go. Cover:
   - append sets contiguous `seq`, `prev` = SHA-256 of the previous line, `user` and `time`, and
     flushes durably (injected flush failure → error, nothing reported as stored);
   - verify detects malformed JSON, unknown fields or types, truncated lines, duplicated or
@@ -91,13 +91,13 @@ safety controls must land together with it (constitution: no safety half-measure
   - status derivation: pending, expired, applied, interrupted; refusal leaves status unchanged;
     a missing `plan-created` record makes the plan invalid;
   - reconcile writes `interrupted` with the members that have no outcome, and is idempotent.
-- [ ] T008 Implement the ledger. Files: internal/audit/record.go, internal/audit/ledger.go, internal/audit/verify.go, internal/audit/status.go, internal/audit/reconcile.go. Fields (data-model.md):
+- [x] T008 Implement the ledger. Files: internal/audit/record.go, internal/audit/ledger.go, internal/audit/verify.go, internal/audit/status.go, internal/audit/reconcile.go. Fields (data-model.md):
   - `AuditRecord.v`, `AuditRecord.seq`, `AuditRecord.time`, `AuditRecord.user`, `AuditRecord.prev`;
   - `AuditRecord.type`, `AuditRecord.plan`, `AuditRecord.digest`, `AuditRecord.kind`,
     `AuditRecord.expires`, `AuditRecord.source_plan`;
   - `AuditRecord.reason`, `AuditRecord.member`, `AuditRecord.signal`, `AuditRecord.outcome`,
     `AuditRecord.missing`, `AuditRecord.counts`.
-- [ ] T009 [P] Write plan model and store tests. Files: internal/plan/model_test.go, internal/plan/store_test.go. Cover:
+- [x] T009 [P] Write plan model and store tests. Files: internal/plan/model_test.go, internal/plan/store_test.go. Cover:
   - canonical marshal round-trip; digest equals the SHA-256 of the file bytes;
   - any edited byte, reordered or duplicated key, or unknown field is rejected;
   - an id failing the regex, or containing a path separator, is rejected before any file
@@ -106,7 +106,7 @@ safety controls must land together with it (constitution: no safety half-measure
   - store writes never touch any path outside `<state>/plans` (FR-046);
   - list reports files without a matching `plan-created` record as invalid;
   - raw executable paths never appear in the file (only `exe_hash` and the redacted form).
-- [ ] T010 Implement the plan model, canonical encoding, digest, id generation and store. Files: internal/plan/model.go, internal/plan/store.go. Fields (data-model.md):
+- [x] T010 Implement the plan model, canonical encoding, digest, id generation and store. Files: internal/plan/model.go, internal/plan/store.go. Fields (data-model.md):
   - `Plan.v`, `Plan.id`, `Plan.kind`, `Plan.source_plan`, `Plan.created`, `Plan.expires`,
     `Plan.user`, `Plan.tool_version`, `Plan.platform`, `Plan.policy_fingerprint`,
     `Plan.overrides`, `Plan.action`, `Plan.wait`, `Plan.trees`, `Plan.report_only`,
@@ -116,10 +116,10 @@ safety controls must land together with it (constitution: no safety half-measure
     `Member.evidence`;
   - `Candidate.pid`, `Candidate.name`, `Candidate.category`, `Candidate.verdict`,
     `Candidate.reason`.
-- [ ] T011 [P] Write `classify.Options{IgnoreActivity}` tests: a busy detached worker past grace is an `orphan-candidate` only with the option; every other F01 blocker (tty, young, protected, unreadable, service, other user) still blocks; default classification is unchanged (all F01 verdict tests still pass). File: internal/classify/verdict_test.go
-- [ ] T012 Implement `classify.ClassifyWith(snapshot, policy, Options)`, with `Classify` unchanged as the default. Activity is ignored only in the decision and in `memberBlock`. File: internal/classify/verdict.go
-- [ ] T013 [P] Write open-file counter tests: parsing of `lsof -F f` output; a timeout, non-zero exit or unparseable output gives "unobservable"; a counter for a pid set; Linux `/proc/<pid>/fd` counting against a temporary fake root; `/usr/sbin/lsof` passes the trusted-helper check. Files: internal/proc/openfiles_test.go, internal/proc/helper_darwin_test.go
-- [ ] T014 Implement the open-file counters (darwin via trusted `/usr/sbin/lsof -n -P -w -F f -p <pids>`, 5 s timeout; linux via `/proc`) and add `lsof` to the trusted helpers. Files: internal/proc/openfiles.go, internal/proc/openfiles_darwin.go, internal/proc/openfiles_linux.go, internal/proc/helper_darwin.go
+- [x] T011 [P] Write `classify.Options{IgnoreActivity}` tests: a busy detached worker past grace is an `orphan-candidate` only with the option; every other F01 blocker (tty, young, protected, unreadable, service, other user) still blocks; default classification is unchanged (all F01 verdict tests still pass). File: internal/classify/verdict_test.go
+- [x] T012 Implement `classify.ClassifyWith(snapshot, policy, Options)`, with `Classify` unchanged as the default. Activity is ignored only in the decision and in `memberBlock`. File: internal/classify/verdict.go
+- [x] T013 [P] Write open-file counter tests: parsing of `lsof -F f` output; a timeout, non-zero exit or unparseable output gives "unobservable"; a counter for a pid set; Linux `/proc/<pid>/fd` counting against a temporary fake root; `/usr/sbin/lsof` passes the trusted-helper check. Files: internal/proc/openfiles_test.go, internal/proc/helper_darwin_test.go
+- [x] T014 Implement the open-file counters (darwin via trusted `/usr/sbin/lsof -n -P -w -F f -p <pids>`, 5 s timeout; linux via `/proc`) and add `lsof` to the trusted helpers. Files: internal/proc/openfiles.go, internal/proc/openfiles_darwin.go, internal/proc/openfiles_linux.go, internal/proc/helper_darwin.go
 
 **Checkpoint**: foundation ready.
 
@@ -131,7 +131,7 @@ safety controls must land together with it (constitution: no safety half-measure
 
 **Independent Test**: fixture orphan plus decoys → the plan contains only the orphan tree; decoys are excluded with reasons; every fixture's signal log is empty.
 
-- [ ] T015 [P] [US1] Write builder tests using fake collector sequences. File: internal/plan/builder_test.go. Cover:
+- [x] T015 [P] [US1] Write builder tests using fake collector sequences. File: internal/plan/builder_test.go. Cover:
   - `TestBuilderAP2`: AP-2 set (orphan helper, live-parent MCP, terminal-less gateway-like
     daemon, argv text "claude mcp") → only the orphan tree is planned, and decoys are excluded
     with verdict and reason; excluded protected candidates name their protection class and
@@ -148,12 +148,12 @@ safety controls must land together with it (constitution: no safety half-measure
   - report-mode categories are listed as report-only;
   - nothing eligible → no plan (FR-005);
   - deterministic ordering.
-- [ ] T016 [US1] Implement `plan.Builder`: `n` collections at window/n, `ClassifyWith` per sample, the all-samples eligibility intersection, categories and modes, report-only and excluded lists, overrides, measurements placeholder, and deterministic order. File: internal/plan/builder.go
-- [ ] T017 [US1] Write tests and implement the creation flow in this order: acquire lock (busy → exit 6) → verify ledger (damaged → exit 7, no plan) → reconcile → build → store the plan file durably → write the `plan-created` record (digest, kind, expires) durably → return the preview. An injected ledger failure after storing must yield no preview and exit 7 (FR-038). Files: internal/plan/create.go, internal/plan/create_test.go
-- [ ] T018 [P] [US1] Write tests and implement renderers for the plan preview (table and `agent-reaper/plan-result/v1` JSON), `plan list` (status and invalid files) and `plan show`. In this increment, the output says that apply is not available in this build. Planted secrets must be absent. Files: internal/report/plan.go, internal/report/plan_test.go
-- [ ] T019 [US1] Write tests and implement CLI `plan`, `plan list`, `plan show <id>`, `--only`, the global `--state-dir`, exit codes 5/6/7 and usage text. No command reads a mode from flags. Files: internal/cli/cli.go, internal/cli/cleanup.go, internal/cli/cli_test.go
-- [ ] T020 [US1] Write e2e `TestPlanOnlyOrphansDecoysExcluded` (AP-2 preview, built binary, isolated state dir, test policy with `orphans` in plan mode and a short stability window, `--only` restricted to fixture pids). Assert: the plan has only the orphan tree; decoys are excluded with reasons; every fixture signal log is empty; the state dir gained only `plans/<id>.json`, `audit.jsonl` and `lock`. File: test/e2e/plan_test.go
-- [ ] T021 [US1] Write e2e `TestPlanListShowReadOnly`: `plan list`, `plan show` and `audit` leave the state dir byte-identical. A tampered plan file is shown as invalid. File: test/e2e/plan_test.go
+- [x] T016 [US1] Implement `plan.Builder`: `n` collections at window/n, `ClassifyWith` per sample, the all-samples eligibility intersection, categories and modes, report-only and excluded lists, overrides, measurements placeholder, and deterministic order. File: internal/plan/builder.go
+- [x] T017 [US1] Write tests and implement the creation flow in this order: acquire lock (busy → exit 6) → verify ledger (damaged → exit 7, no plan) → reconcile → build → store the plan file durably → write the `plan-created` record (digest, kind, expires) durably → return the preview. An injected ledger failure after storing must yield no preview and exit 7 (FR-038). Files: internal/plan/create.go, internal/plan/create_test.go
+- [x] T018 [P] [US1] Write tests and implement renderers for the plan preview (table and `agent-reaper/plan-result/v1` JSON), `plan list` (status and invalid files) and `plan show`. In this increment, the output says that apply is not available in this build. Planted secrets must be absent. Files: internal/report/plan.go, internal/report/plan_test.go
+- [x] T019 [US1] Write tests and implement CLI `plan`, `plan list`, `plan show <id>`, `--only`, the global `--state-dir`, exit codes 5/6/7 and usage text. No command reads a mode from flags. Files: internal/cli/cli.go, internal/cli/cleanup.go, internal/cli/cli_test.go
+- [x] T020 [US1] Write e2e `TestPlanOnlyOrphansDecoysExcluded` (AP-2 preview, built binary, isolated state dir, test policy with `orphans` in plan mode and a short stability window, `--only` restricted to fixture pids). Assert: the plan has only the orphan tree; decoys are excluded with reasons; every fixture signal log is empty; the state dir gained only `plans/<id>.json`, `audit.jsonl` and `lock`. File: test/e2e/plan_test.go
+- [x] T021 [US1] Write e2e `TestPlanListShowReadOnly`: `plan list`, `plan show` and `audit` leave the state dir byte-identical. A tampered plan file is shown as invalid. File: test/e2e/plan_test.go
 
 **Checkpoint**: preview works and is independently useful.
 
@@ -165,8 +165,8 @@ safety controls must land together with it (constitution: no safety half-measure
 
 **Independent Test**: with the default policy, no plan is saved; in plan mode a plan is saved without a runnable apply command.
 
-- [ ] T022 [P] [US4] Write e2e `TestPlanDefaultPolicyReportOnly` (SC-009: no plan saved, candidates listed as report-only, zero signals). Also cover: `off` mode means not evaluated, yet still visible in `scan`; an invalid mode or out-of-range value gives exit 4 and no plan. File: test/e2e/plan_test.go
-- [ ] T023 [US4] Write unit tests and implement mode gating. Plan creation requires plan or apply mode for the tree category and every member category. The preview names categories that are not in apply mode. No CLI flag or environment variable can raise a mode. Files: internal/plan/builder_test.go, internal/plan/builder.go
+- [x] T022 [P] [US4] Write e2e `TestPlanDefaultPolicyReportOnly` (SC-009: no plan saved, candidates listed as report-only, zero signals). Also cover: `off` mode means not evaluated, yet still visible in `scan`; an invalid mode or out-of-range value gives exit 4 and no plan. File: test/e2e/plan_test.go
+- [x] T023 [US4] Write unit tests and implement mode gating. Plan creation requires plan or apply mode for the tree category and every member category. The preview names categories that are not in apply mode. No CLI flag or environment variable can raise a mode. Files: internal/plan/builder_test.go, internal/plan/builder.go
 
 ---
 
@@ -176,9 +176,9 @@ safety controls must land together with it (constitution: no safety half-measure
 
 **Independent Test**: a corrupted ledger gives exit 7 and `plan` refuses; filters work; secrets are absent.
 
-- [ ] T024 [P] [US3] Write tests for audit rendering and filtering: by plan, since/until, outcome; problems; an in-progress partial line while a lock holder exists; `agent-reaper/audit/v1` JSON. File: internal/report/audit_test.go
-- [ ] T025 [US3] Implement the `audit` command and renderer. It is read-only; it probes the lock with a shared non-blocking lock only when the lock file exists, and never creates files. Files: internal/report/audit.go, internal/cli/cleanup.go
-- [ ] T026 [US3] Write e2e `TestAuditIntegrityAndRedaction`. Cover:
+- [x] T024 [P] [US3] Write tests for audit rendering and filtering: by plan, since/until, outcome; problems; an in-progress partial line while a lock holder exists; `agent-reaper/audit/v1` JSON. File: internal/report/audit_test.go
+- [x] T025 [US3] Implement the `audit` command and renderer. It is read-only; it probes the lock with a shared non-blocking lock only when the lock file exists, and never creates files. Files: internal/report/audit.go, internal/cli/cleanup.go
+- [x] T026 [US3] Write e2e `TestAuditIntegrityAndRedaction`. Cover:
   - `plan-created` is visible with the user;
   - a byte-flipped ledger gives `audit` exit 7 and `plan` exit 7;
   - a deleted ledger makes an earlier plan file listed as invalid;
@@ -193,7 +193,7 @@ safety controls must land together with it (constitution: no safety half-measure
 
 **Independent Test**: a `hog` fixture above a lowered threshold is listed, and is planned only with `--runaway`.
 
-- [ ] T027 [P] [US6] Write runaway builder tests. File: internal/plan/runaway_test.go. Cover:
+- [x] T027 [P] [US6] Write runaway builder tests. File: internal/plan/runaway_test.go. Cover:
   - `TestRunawayRequiresSelection`: a threshold exceeded in every sample → listed and not
     planned;
   - `--runaway <pid>` with `runaways` in plan mode → planned with measurements;
@@ -203,16 +203,16 @@ safety controls must land together with it (constitution: no safety half-measure
     harness (FR-015);
   - descendants must meet FR-010 except idleness;
   - each member's category must permit the action.
-- [ ] T028 [US6] Implement runaway detection (an `IgnoreActivity` pre-candidate plus thresholds over every sample, with open-file counts only for pre-candidates) and the `--runaway` CLI option. Files: internal/plan/runaway.go, internal/cli/cleanup.go
-- [ ] T029 [US6] Write e2e `TestPlanRunawayRequiresSelection`: a `hog` fixture with `rss_mib` lowered in the test policy; listed without `--runaway`, planned with it. File: test/e2e/plan_test.go
+- [x] T028 [US6] Implement runaway detection (an `IgnoreActivity` pre-candidate plus thresholds over every sample, with open-file counts only for pre-candidates) and the `--runaway` CLI option. Files: internal/plan/runaway.go, internal/cli/cleanup.go
+- [x] T029 [US6] Write e2e `TestPlanRunawayRequiresSelection`: a `hog` fixture with `rss_mib` lowered in the test policy; listed without `--runaway`, planned with it. File: test/e2e/plan_test.go
 
 ---
 
 ## Phase 7: Polish for increment A
 
-- [ ] T030 [P] Write tests and implement `doctor` checks: the state directory (exists, private, owner, file system type), ledger integrity summary, the durable storage method (`F_FULLFSYNC` or `fsync`), and lock availability. Files: internal/doctor/doctor.go, internal/doctor/doctor_test.go
-- [ ] T031 [P] Document the `plan`, `plan list`, `plan show` and `audit` commands, the `[cleanup]` policy section and the read-only nature of increment A. File: README.md
-- [ ] T032 Run the full verification (`gofmt -l .`, `go vet ./...`, `staticcheck ./...`, `go test -race -count=1 ./...`, and cross builds for darwin/arm64, darwin/amd64 and linux/amd64). Record the commands and results under "Increment A". Also record the SC-010 plan-half timing: a read-only `plan` on the development host with default policy and a temporary `--state-dir`, so no plan is saved and nothing is signalled; elapsed time must be ≤ stability window + 5 s. File: specs/002-process-cleanup/verification.md
+- [x] T030 [P] Write tests and implement `doctor` checks: the state directory (exists, private, owner, file system type), ledger integrity summary, the durable storage method (`F_FULLFSYNC` or `fsync`), and lock availability. Files: internal/doctor/doctor.go, internal/doctor/doctor_test.go
+- [x] T031 [P] Document the `plan`, `plan list`, `plan show` and `audit` commands, the `[cleanup]` policy section and the read-only nature of increment A. File: README.md
+- [x] T032 Run the full verification (`gofmt -l .`, `go vet ./...`, `staticcheck ./...`, `go test -race -count=1 ./...`, and cross builds for darwin/arm64, darwin/amd64 and linux/amd64). Record the commands and results under "Increment A". Also record the SC-010 plan-half timing: a read-only `plan` on the development host with default policy and a temporary `--state-dir`, so no plan is saved and nothing is signalled; elapsed time must be ≤ stability window + 5 s. File: specs/002-process-cleanup/verification.md
 
 **Increment A checkpoint**: PR 1 is complete. There is no apply path, and T002 proves there are no kill calls outside the fixtures.
 

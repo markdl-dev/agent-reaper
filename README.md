@@ -43,6 +43,48 @@ Optional policy file (`~/.config/agent-reaper/policy.toml`, or `--policy`): see
 `specs/001-process-inventory/contracts/policy.md`. A malformed policy stops the command
 (exit 4) instead of being ignored.
 
+## Cleanup plans (preview)
+
+```sh
+agent-reaper plan [--only <pid>,...] [--runaway <pid>,...]   # build and save a cleanup plan
+agent-reaper plan list                                       # saved plans and their status
+agent-reaper plan show <plan-id>                             # one saved plan
+agent-reaper audit [--plan <id>] [--outcome <o>,...]         # append-only audit ledger
+```
+
+`plan` observes the host several times across a stability window and saves a plan of
+eligible orphan trees: agent subprocesses, helpers and MCP servers (`orphans`), headless
+or automation browsers (`browsers`) and dev servers (`dev-servers`). Each plan member has
+its identity snapshot, reason and evidence. The preview also lists:
+
+- **Report-only candidates**: eligible, but their category is in `report` mode.
+- **Excluded processes**: shown with the reason they were left alone.
+- **Runaway candidates**: busy detached workers over a memory, CPU or open-file threshold
+  in every sample. They are planned only when named with `--runaway`.
+
+Every plan has an id, a full SHA-256 digest and an expiry, and is recorded in the audit
+ledger.
+
+**This build creates previews only. It has no apply command and never signals a process.**
+`plan` writes only its plan file and audit records under the private state directory:
+`~/Library/Application Support/agent-reaper` on macOS, or `--state-dir`. The directory is
+mode 0700, and its files are 0600.
+
+Each category has a mode in the policy file's `[cleanup]` section: `off`, `report`, `plan`
+or `apply`. Every category defaults to `report`, so out of the box no plan is ever saved.
+The tool never raises a mode on its own. See `specs/002-process-cleanup/contracts/policy.md`.
+
+Exit codes:
+
+| Code | Meaning |
+| --- | --- |
+| 5 | Refused, for example an unsafe state directory |
+| 6 | Another `plan` holds the state lock |
+| 7 | The audit ledger is damaged or could not be stored durably |
+
+`audit` reports every malformed, truncated, reordered or edited record. `agent-reaper doctor`
+reports the state directory, ledger integrity, file system and durable-flush method.
+
 - Product plan: `docs/plans/agent-reaper-product-plan.md`
 - Upstream inventory and audited hazards: `docs/research/upstream-inventory.md`
 - Governance: `.specify/memory/constitution.md`

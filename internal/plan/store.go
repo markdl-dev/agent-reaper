@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -24,6 +25,10 @@ func OpenStore(sd *state.Dir) (*Store, error) {
 	}
 	return &Store{Dir: dir}, nil
 }
+
+// StoreAt returns the plan store of sd without creating anything; for
+// read-only commands. A missing plans directory lists as empty.
+func StoreAt(sd *state.Dir) *Store { return &Store{Dir: filepath.Join(sd.Path, "plans")} }
 
 // Save durably writes a new plan file and returns its bytes and digest. An
 // existing plan with the same id is never replaced.
@@ -82,6 +87,9 @@ type Entry struct {
 // ignored.
 func (s *Store) List() ([]Entry, error) {
 	des, err := os.ReadDir(s.Dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

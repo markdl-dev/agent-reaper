@@ -1,0 +1,125 @@
+package report
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/audit"
+)
+
+// AuditSchema identifies the audit command's JSON document.
+const AuditSchema = "agent-reaper/audit/v1"
+
+// AuditFilter selects records (spec FR-041).
+type AuditFilter struct {
+	Plan     string
+	Since    *time.Time
+	Until    *time.Time
+	Outcomes []string
+}
+
+func (f AuditFilter) include(r audit.Record) bool {
+	switch {
+	case f.Plan != "" && r.Plan != f.Plan && r.SourcePlan != f.Plan:
+		return false
+	case f.Since != nil && r.Time.Before(*f.Since):
+		return false
+	case f.Until != nil && r.Time.After(*f.Until):
+		return false
+	case len(f.Outcomes) > 0 && (r.Type != audit.TypeOutcome || !slices.Contains(f.Outcomes, r.Outcome)):
+		return false
+	}
+	return true
+}
+
+// AuditDoc is the audit command's JSON document.
+type AuditDoc struct {
+	Schema     string          `json:"schema"`
+	Records    []audit.Record  `json:"records"`
+	Problems   []audit.Problem `json:"problems"`
+	InProgress bool            `json:"in_progress"`
+}
+
+// auditRecordView redacts record text fields for output (they were redacted
+// when written; this protects against operator-edited ledgers too).
+func auditRecordView(r audit.Record) audit.Record {
+	r.Reason = displayPath(r.Reason)
+	if r.Member != nil {
+		m := *r.Member
+		m.Exe, m.Comm = displayPath(m.Exe), displayPath(m.Comm)
+		r.Member = &m
+	}
+	r.User.Name = displayPath(r.User.Name)
+	return r
+}
+
+// WriteAudit renders the ledger records selected by f plus integrity problems.
+func WriteAudit(w io.Writer, lg *audit.Log, f AuditFilter, problems []audit.Problem, inProgress bool, asJSON bool) error {
+	var recs []audit.Record
+	for _, r := range lg.Records {
+		if f.include(r) {
+			recs = append(recs, auditRecordView(r))
+		}
+	}
+	if asJSON {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(AuditDoc{Schema: AuditSchema, Records: orEmpty(recs), Problems: orEmpty(problems), InProgress: inProgress})
+	}
+	if len(recs) == 0 {
+		fmt.Fprintln(w, "No audit records.")
+	}
+	for _, r := range recs {
+		fmt.Fprintf(w, "%6d  %s  %-10s %-18s %s\n", r.Seq, r.Time.UTC().Format("2006-01-02 15:04:05.000"), userLabel(r.User), r.Type, auditDetail(r))
+	}
+	for _, p := range problems {
+		fmt.Fprintf(w, "ledger: line %d: %s\n", p.Line, p.Msg)
+	}
+	if inProgress {
+		fmt.Fprintln(w, "ledger: last line: write in progress (another command holds the state lock)")
+	}
+	return nil
+}
+
+func userLabel(u audit.User) string {
+	if u.Name != "" {
+		return displayPath(u.Name)
+	}
+	return fmt.Sprintf("uid:%d", u.UID)
+}
+
+func auditDetail(r audit.Record) string {
+	var parts []string
+	if r.Plan != "" {
+		parts = append(parts, "plan "+r.Plan)
+	}
+	switch r.Type {
+	case audit.TypePlanCreated, audit.TypeEscalationCreated:
+		parts = append(parts, "digest "+r.Digest, "expires "+r.Expires.UTC().Format("2006-01-02 15:04:05"))
+		if r.SourcePlan != "" {
+			parts = append(parts, "source "+r.SourcePlan)
+		}
+	case audit.TypeIntent:
+		parts = append(parts, fmt.Sprintf("%s → %d (%s, %s)", r.Signal, r.Member.PID, r.Member.Comm, r.Member.Category))
+	case audit.TypeOutcome:
+		parts = append(parts, fmt.Sprintf("%d (%s, %s): %s", r.Member.PID, r.Member.Comm, r.Member.Category, r.Outcome))
+	case audit.TypeInterrupted:
+		parts = append(parts, fmt.Sprintf("members without outcome: %v", r.Missing))
+	case audit.TypeApplyEnded:
+		var cs []string
+		for _, o := range audit.AllOutcomes {
+			if n := r.Counts[o]; n > 0 {
+				cs = append(cs, fmt.Sprintf("%s=%d", o, n))
+			}
+		}
+		parts = append(parts, "counts "+strings.Join(cs, " "))
+	}
+	if r.Reason != "" {
+		parts = append(parts, "reason: "+r.Reason)
+	}
+	return strings.Join(parts, "; ")
+}

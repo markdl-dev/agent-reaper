@@ -373,8 +373,10 @@ func (e *evaluation) reportListed() {
 		switch {
 		case it.TreeRoot != 0:
 			e.exclude(it, cat, fmt.Sprintf("not a tree root (member of tree %d); listed processes must be roots", it.TreeRoot))
+		case it.Verdict == taxonomy.VerdictOrphanCandidate && cat != "" && e.pol.CategoryPolicy(cat).Mode == policy.ModeOff:
+			e.exclude(it, cat, fmt.Sprintf("category %s is off; not evaluated for cleanup", cat))
 		case it.Verdict == taxonomy.VerdictOrphanCandidate:
-			e.exclude(it, cat, "eligible but not selectable here (category off or not requested)")
+			e.exclude(it, cat, "eligible but not selectable here (not requested)")
 		default:
 			e.exclude(it, cat, it.Verdict+": "+candidateReason(it))
 		}

@@ -1,9 +1,21 @@
 package plan
 
-import "context"
+import (
+	"context"
+	"fmt"
+	"strings"
 
-// RunawayCandidate is a busy tree root over a runaway threshold in every
-// stability sample (spec FR-013). Increment A task T028 implements detection.
+	"github.com/markdl-dev/agent-reaper/internal/classify"
+	"github.com/markdl-dev/agent-reaper/internal/display"
+	"github.com/markdl-dev/agent-reaper/internal/policy"
+	"github.com/markdl-dev/agent-reaper/internal/proc"
+	"github.com/markdl-dev/agent-reaper/internal/taxonomy"
+)
+
+// RunawayCandidate is a busy tree root that satisfies every orphan-candidate
+// condition except idleness and exceeds a runaway threshold in every
+// stability sample (spec FR-013). It enters a plan only when selected
+// (FR-014).
 type RunawayCandidate struct {
 	PID          int           `json:"pid"`
 	Name         string        `json:"name"`
@@ -11,6 +23,183 @@ type RunawayCandidate struct {
 	Selected     bool          `json:"selected"`
 }
 
-func (b *Builder) countRunawayFiles(context.Context, sample) map[int]int { return nil }
+// preCandidates are roots that are candidates only when activity is ignored.
+func preCandidates(s sample) []int {
+	var out []int
+	for pid, it := range s.ignore.Items {
+		if it.TreeRoot == 0 && it.Verdict == taxonomy.VerdictOrphanCandidate {
+			if n := s.normal.Items[pid]; n == nil || n.Verdict != taxonomy.VerdictOrphanCandidate {
+				out = append(out, pid)
+			}
+		}
+	}
+	return out
+}
 
-func (e *evaluation) considerRunaways() {}
+// countRunawayFiles counts open files only for runaway pre-candidates
+// (research R2: the darwin helper runs for those processes only).
+func (b *Builder) countRunawayFiles(ctx context.Context, s sample) map[int]int {
+	pids := preCandidates(s)
+	if len(pids) == 0 || b.OpenFiles == nil {
+		return map[int]int{}
+	}
+	return b.OpenFiles(ctx, pids)
+}
+
+// measure returns one sample's measurement of pid against the thresholds;
+// unobservable values are nil and never count (FR-013).
+func (e *evaluation) measure(s sample, pid int) Measurement {
+	c := e.pol.Cleanup
+	m := Measurement{Exceeded: []string{}}
+	p := s.snap.Processes[pid]
+	if p == nil {
+		return m
+	}
+	if p.RSSKiB != nil {
+		v := *p.RSSKiB
+		m.RSSKiB = &v
+		if v > c.RunawayRSSMiB*1024 {
+			m.Exceeded = append(m.Exceeded, fmt.Sprintf("rss > %d MiB", c.RunawayRSSMiB))
+		}
+	}
+	if p.CPUPercent != nil {
+		v := *p.CPUPercent
+		m.CPUPercent = &v
+		if v > c.RunawayCPUPercent {
+			m.Exceeded = append(m.Exceeded, fmt.Sprintf("cpu > %g%%", c.RunawayCPUPercent))
+		}
+	}
+	if n, ok := s.files[pid]; ok {
+		v := n
+		m.OpenFiles = &v
+		if v > c.RunawayOpenFiles {
+			m.Exceeded = append(m.Exceeded, fmt.Sprintf("open files > %d", c.RunawayOpenFiles))
+		}
+	}
+	return m
+}
+
+func (e *evaluation) considerRunaways() {
+	last := e.last()
+	roots := map[int]bool{}
+	for _, s := range e.samples {
+		for _, pid := range preCandidates(s) {
+			roots[pid] = true
+		}
+	}
+	for _, pid := range sortedKeys(roots) {
+		e.considerRunaway(pid)
+	}
+	// FR-015: protected workers over a threshold are reported, never targeted.
+	for _, pid := range sortedPIDs(last.normal) {
+		it := last.normal.Items[pid]
+		if e.listed[pid] || it.Verdict != taxonomy.VerdictProtected || !taxonomy.WorkerRole(it.Role) {
+			continue
+		}
+		if len(e.only) > 0 && !e.only[pid] && !e.runawaySel[pid] {
+			continue
+		}
+		m := e.measure(last, pid)
+		if len(m.Exceeded) == 0 {
+			continue
+		}
+		cat, _ := policy.CategoryOf(it.Role, "")
+		e.exclude(it, cat, fmt.Sprintf("exceeds runaway threshold (%s) but %s", strings.Join(m.Exceeded, ", "), candidateReason(it)))
+	}
+}
+
+func (e *evaluation) considerRunaway(pid int) {
+	last := e.last()
+	it := last.ignore.Items[pid]
+	selected := e.runawaySel[pid]
+	if it == nil || (len(e.only) > 0 && !e.only[pid] && !selected) {
+		return
+	}
+	members := treeMembers(last.snap, pid)
+	if members[0] == nil {
+		return
+	}
+	explain := func(reason string) {
+		if selected {
+			// The runaway-specific reason replaces any orphan exclusion.
+			e.dropExcluded(members[:1])
+			delete(e.listed, pid)
+			e.exclude(last.normal.Items[pid], policy.CategoryRunaways, reason)
+		}
+	}
+	if why := e.stable(members, true); why != "" {
+		explain(why)
+		return
+	}
+	ms := make([]Measurement, len(e.samples))
+	for i, s := range e.samples {
+		ms[i] = e.measure(s, pid)
+		if len(ms[i].Exceeded) == 0 {
+			explain(fmt.Sprintf("below every runaway threshold in sample %d of %d", i+1, len(e.samples)))
+			return
+		}
+	}
+	rc := RunawayCandidate{PID: pid, Name: display.Name(members[0].Executable), Measurements: ms}
+	if !selected {
+		e.runaway = append(e.runaway, rc)
+		return
+	}
+	cats, why := e.runawayCategories(last.ignore, members)
+	if why != "" {
+		e.runaway = append(e.runaway, rc)
+		explain(why)
+		return
+	}
+	if m := e.effectiveMode(policy.CategoryRunaways, cats); !m.AtLeast(policy.ModePlan) {
+		e.runaway = append(e.runaway, rc)
+		explain(fmt.Sprintf("selected runaway, but the runaways category (or a member's category) is in %s mode", m))
+		return
+	}
+	rc.Selected = true
+	e.runaway = append(e.runaway, rc)
+	e.trees = append(e.trees, e.tree(last.ignore, members, policy.CategoryRunaways, cats, true, ms))
+	// A selected runaway that was also excluded as an orphan is now planned.
+	e.dropExcluded(members)
+	for _, m := range members {
+		e.listed[m.PID] = true
+	}
+}
+
+// runawayCategories assigns member categories for a runaway tree; every
+// member's own category, the root's included, must permit planning (FR-012).
+func (e *evaluation) runawayCategories(r *classify.Result, members []*procAlias) ([]policy.Category, string) {
+	cats := make([]policy.Category, len(members))
+	for i, m := range members {
+		it := r.Items[m.PID]
+		role := it.Role
+		if it.Inherited {
+			role = taxonomy.RoleNone
+		}
+		c, ok := policy.CategoryOf(role, policy.CategoryRunaways)
+		if !ok {
+			return nil, fmt.Sprintf("member %d (%s) has no cleanup category (role %s)", m.PID, display.Name(m.Executable), it.Role)
+		}
+		if mode := e.pol.CategoryPolicy(c).Mode; !mode.AtLeast(policy.ModePlan) {
+			return nil, fmt.Sprintf("member %d (%s) is category %s, which is in %s mode", m.PID, display.Name(m.Executable), c, mode)
+		}
+		cats[i] = c
+	}
+	return cats, ""
+}
+
+func (e *evaluation) dropExcluded(members []*procAlias) {
+	drop := map[int]bool{}
+	for _, m := range members {
+		drop[m.PID] = true
+	}
+	kept := e.excluded[:0]
+	for _, c := range e.excluded {
+		if !drop[c.PID] {
+			kept = append(kept, c)
+		}
+	}
+	e.excluded = kept
+}
+
+// procAlias keeps signatures short.
+type procAlias = proc.Process
