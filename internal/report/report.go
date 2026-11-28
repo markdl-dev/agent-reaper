@@ -193,10 +193,7 @@ func BuildDocument(r *classify.Result, f Filter) Document {
 	d.Sampling.Available = r.Snapshot.SamplingAvailable
 	d.Sampling.Error = r.Snapshot.SamplingError
 	d.Policy.Source = displayPath(r.Policy.Source)
-	d.Policy.Overrides = r.Policy.Overrides
-	if d.Policy.Overrides == nil {
-		d.Policy.Overrides = []policy.Override{}
-	}
+	d.Policy.Overrides = SanitizedOverrides(r.Policy.Overrides)
 	d.Processes = []ProcessJSON{}
 	for _, it := range sorted(r, f) {
 		d.Processes = append(d.Processes, ToProcessJSON(r, it))
@@ -212,6 +209,16 @@ func WriteJSON(w io.Writer, r *classify.Result, f Filter) error {
 	return enc.Encode(BuildDocument(r, f))
 }
 
+// SanitizedOverrides returns display copies of policy overrides (operator text
+// may contain paths, secrets or control characters).
+func SanitizedOverrides(in []policy.Override) []policy.Override {
+	out := make([]policy.Override, len(in))
+	for i, o := range in {
+		out[i] = policy.Override{Name: displayPath(o.Name), UnprotectClass: displayPath(o.UnprotectClass), Reason: displayPath(o.Reason)}
+	}
+	return out
+}
+
 // OverrideBanner returns the visible notice for active overrides, or "".
 func OverrideBanner(pol *policy.Policy) string {
 	if len(pol.Overrides) == 0 {
@@ -219,7 +226,7 @@ func OverrideBanner(pol *policy.Policy) string {
 	}
 	var b strings.Builder
 	b.WriteString("WARNING: built-in protections disabled by policy overrides:\n")
-	for _, o := range pol.Overrides {
+	for _, o := range SanitizedOverrides(pol.Overrides) {
 		fmt.Fprintf(&b, "  - %s removes %q: %s\n", o.Name, o.UnprotectClass, o.Reason)
 	}
 	return b.String()
@@ -262,7 +269,7 @@ func WriteTable(w io.Writer, r *classify.Result, f Filter) error {
 		p := it.Process
 		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", p.PID, trunc(displayPath(path.Base(p.Executable)), 24),
 			it.Harness, it.Role, userName(p.UID), it.Lineage, it.Activity, fmtRSS(p.RSSKiB),
-			fmtAge(r.Snapshot.Taken.Sub(p.StartTime)), it.Verdict, trunc(it.Reason, 70))
+			fmtAge(r.Snapshot.Taken.Sub(p.StartTime)), it.Verdict, trunc(displayPath(it.Reason), 70))
 	}
 	if err := tw.Flush(); err != nil {
 		return err

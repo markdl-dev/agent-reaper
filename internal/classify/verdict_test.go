@@ -405,3 +405,37 @@ func TestRuleProtectsUnrecognised(t *testing.T) {
 		t.Errorf("rule protection not visible: %+v", it.Protection)
 	}
 }
+
+// Pass 6: an overridden service is not described as unmanaged.
+func TestOverriddenServiceEvidence(t *testing.T) {
+	pol, _ := policy.Parse([]byte("version = 1\n[[override]]\nname = \"o\"\nunprotect_class = \"service\"\nreason = \"r\"\n"))
+	p := orphanMCP(2800, "CLAUDECODE")
+	p.ServiceLabel = "com.example.old-agent"
+	it := classify(t, pol, p).Items[2800]
+	for _, e := range it.Evidence {
+		if e.Code == "not-service" {
+			t.Errorf("claims not-service for a service job: %+v", it.Evidence)
+		}
+	}
+	found := false
+	for _, e := range it.Evidence {
+		if e.Code == "service-overridden" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("override not recorded: %+v", it.Evidence)
+	}
+}
+
+// Pass 6: a multiplexer's session shells are protected; deeper descendants are not made agents.
+func TestMultiplexerSessionShell(t *testing.T) {
+	tm := fp(2900, 1, "/opt/homebrew/bin/tmux", []string{"tmux"})
+	sh := fp(2901, 2900, "/bin/zsh", []string{"zsh"})
+	vim := fp(2902, 2901, "/usr/bin/vim", []string{"vim"})
+	r := classify(t, nil, tm, sh, vim)
+	if it := want(t, r, 2901, taxonomy.VerdictProtected); it.Protection.Class != taxonomy.ClassMultiplexer {
+		t.Errorf("class %s", it.Protection.Class)
+	}
+	want(t, r, 2902, taxonomy.VerdictNotAgent)
+}

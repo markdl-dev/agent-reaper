@@ -58,16 +58,21 @@ func TestCPUPercentOver(t *testing.T) {
 func TestSameImage(t *testing.T) {
 	cases := []struct {
 		cb, ca, eb, ea string
-		want           bool
+		trusted, want  bool
 	}{
-		{"node", "node", "/a/node", "/a/node", true},
-		{"node", "sleep", "/a/node", "/bin/sleep", false},
-		{"node", "node", "/a/node", "/b/node", false},
-		{"node", "node", "", "/b/node", true},
-		{"python3", "python3", "/a/python3", "", true},
+		{"node", "node", "/a/node", "/a/node", true, true},
+		{"node", "sleep", "/a/node", "/bin/sleep", true, false},
+		{"node", "node", "/a/node", "/b/node", true, false},
+		{"node", "node", "", "/b/node", true, true},
+		{"node", "sleep", "", "", true, false},
+		// linux: comm is mutable, so a title change with the same exe is not an exec
+		{"node", "worker-1", "/a/node", "/a/node", false, true},
+		{"node", "node", "/a/node", "/bin/sleep", false, false},
+		// linux without executables falls back to comm
+		{"node", "sleep", "", "", false, false},
 	}
 	for _, c := range cases {
-		if got := SameImage(c.cb, c.ca, c.eb, c.ea); got != c.want {
+		if got := SameImage(c.cb, c.ca, c.eb, c.ea, c.trusted); got != c.want {
 			t.Errorf("SameImage(%+v) = %v", c, got)
 		}
 	}

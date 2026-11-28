@@ -103,13 +103,20 @@ type Collector interface {
 }
 
 // SameImage reports whether two reads of the same pid show the same program
-// image. An exec keeps pid, start time and uid but changes the command name or
-// executable path; such a process is treated as a different identity.
-func SameImage(commBefore, commAfter, exeBefore, exeAfter string) bool {
-	if commBefore != commAfter {
+// image. An exec keeps pid, start time and uid but changes the executable path
+// (and the kernel command name); such a process is a different identity.
+// commTrusted is true where the command name is kernel-maintained (darwin
+// p_comm changes only on exec); where a process can rename itself (linux
+// /proc/self/comm) the name is compared only when executables are unknown.
+func SameImage(commBefore, commAfter, exeBefore, exeAfter string, commTrusted bool) bool {
+	exeKnown := exeBefore != "" && exeAfter != ""
+	if exeKnown && exeBefore != exeAfter {
 		return false
 	}
-	return exeBefore == "" || exeAfter == "" || exeBefore == exeAfter
+	if commTrusted || !exeKnown {
+		return commBefore == commAfter
+	}
+	return true
 }
 
 // CPUPercentOver converts a CPU-time delta into percent of one core over the

@@ -50,10 +50,7 @@ func WriteExplainJSON(w io.Writer, r *classify.Result, it *classify.Item) error 
 		Ancestry:      ancestry(r, it.Process.PID),
 		EnvKeyCount:   len(it.Process.EnvKeys),
 		PolicySource:  displayPath(r.Policy.Source),
-		Overrides:     r.Policy.Overrides,
-	}
-	if d.Overrides == nil {
-		d.Overrides = []policy.Override{}
+		Overrides:     SanitizedOverrides(r.Policy.Overrides),
 	}
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")

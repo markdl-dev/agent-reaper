@@ -135,8 +135,12 @@ func (c *classifier) inherit(it *Item) {
 			r = Recognition{Harness: ar.Harness, Role: taxonomy.RoleHelper}
 		case ar.Role == taxonomy.RoleRuntime:
 			r = Recognition{Harness: ar.Harness, Role: taxonomy.RoleRuntime}
+		case ar.Role == taxonomy.RoleMultiplexer && a.PID == it.Process.PPID:
+			// A multiplexer's direct children are its sessions (protected);
+			// deeper descendants are not made agents by the multiplexer.
+			r = Recognition{Harness: ar.Harness, Role: taxonomy.RoleMultiplexer}
 		default:
-			return // multiplexers and terminals do not make their children agents
+			return
 		}
 		r.Rule = fmt.Sprintf("ancestor:%d:%s", a.PID, ar.Rule)
 		r.Inherited = true
@@ -351,9 +355,13 @@ func (c *classifier) decide(it *Item) {
 	} else {
 		it.add("details", "process details fully read", "procargs", Supports)
 	}
-	if !c.s.ServiceMapAvailable {
+	switch {
+	case !c.s.ServiceMapAvailable:
 		it.miss("service-map", "service-manager membership unavailable: "+c.s.ServiceMapError, "service-manager")
-	} else {
+	case p.ServiceLabel != "":
+		// Only reachable when policy overrides the service class.
+		it.add("service-overridden", "service-manager job "+nameRedactor.String(p.ServiceLabel)+"; service protection removed by policy override", "policy", Supports)
+	default:
 		it.add("not-service", "not a service-manager job", "service-manager", Supports)
 	}
 	if p.LaunchedUnder != "" {

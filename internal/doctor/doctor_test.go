@@ -33,7 +33,12 @@ func probes(t *testing.T, goos string) Probes {
 		Paths:      paths.Env{GOOS: goos, Getenv: func(k string) string { return map[string]string{"HOME": home}[k] }},
 		PolicyPath: filepath.Join(home, "absent.toml"),
 		Collect:    func(context.Context, proc.Options) (*proc.Snapshot, error) { return snap, nil },
-		Stat:       func(string) (fs.FileInfo, error) { return nil, fs.ErrNotExist },
+		Stat: func(p string) (fs.FileInfo, error) {
+			if p == "/bin/ps" || p == "/bin/launchctl" {
+				return fakeInfo{mode: 0o755}, nil
+			}
+			return nil, fs.ErrNotExist
+		},
 		LookPath: func(n string) (string, error) {
 			if n == "docker" {
 				return "", errors.New("missing")
@@ -100,5 +105,28 @@ func TestDoctorShortensHomePaths(t *testing.T) {
 		if strings.Contains(c.Reason, home) {
 			t.Errorf("%s reason leaks home path: %s", c.Name, c.Reason)
 		}
+	}
+}
+
+// Pass 6: doctor probes the fixed helper paths and names active overrides.
+func TestDoctorTrustedHelpersAndOverrides(t *testing.T) {
+	pr := probes(t, "darwin")
+	statted := map[string]bool{}
+	pr.Stat = func(p string) (fs.FileInfo, error) { statted[p] = true; return nil, fs.ErrNotExist }
+	pr.LookPath = func(n string) (string, error) { return "/shadow/" + n, nil }
+	pol := filepath.Join(t.TempDir(), "p.toml")
+	if err := os.WriteFile(pol, []byte("version = 1\n[[override]]\nname = \"lab\"\nunprotect_class = \"gateway\"\nreason = \"testing\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pr.PolicyPath = pol
+	m := byName(Run(context.Background(), pr))
+	if tp, ok := proc.TrustedHelper("ps"); ok {
+		if !statted[tp] || strings.Contains(m["helper:ps"].Reason, "/shadow/") {
+			t.Errorf("ps probed via PATH: %+v", m["helper:ps"])
+		}
+	}
+	o, ok := m["policy-override:lab"]
+	if !ok || !strings.Contains(o.Reason, "gateway") || !strings.Contains(o.Reason, "testing") {
+		t.Errorf("override not named: %+v", o)
 	}
 }

@@ -69,7 +69,8 @@ var (
 		regexp.MustCompile(`eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}`),
 	}
 	schemeValue = regexp.MustCompile(`(?i)\b(bearer|basic|digest|negotiate)\s+[^\s"',;]+`)
-	authHeader  = regexp.MustCompile(`(?i)\b((?:proxy-)?authorization|x-api-key|api-key|cookie|set-cookie)(\s*[:=]\s*)[^\s"',;]+`)
+	authHeader  = regexp.MustCompile(`(?i)\b((?:proxy-)?authorization|x-api-key|api-key)(\s*[:=]\s*)[^\s"',;]+`)
+	cookieHdr   = regexp.MustCompile(`(?i)\b((?:set-)?cookie)(\s*:\s*)[^"'\n]+`)
 	urlUserinfo = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.\-]*://)[^/@\s]+@`)
 	queryParam  = regexp.MustCompile(`([?&;])([A-Za-z0-9_.\-]+)=([^&;\s#"']+)`)
 	highEntropy = regexp.MustCompile(`[A-Za-z0-9_\-+=]{32,}`)
@@ -114,6 +115,7 @@ func (r *Redactor) String(s string) string {
 	s = urlUserinfo.ReplaceAllString(s, "${1}"+Mask+"@")
 	s = maskNamed(s, queryParam, 2, 3) // same vocabulary as option names (SecretName)
 	s = schemeValue.ReplaceAllString(s, "${1} "+Mask)
+	s = cookieHdr.ReplaceAllString(s, "${1}${2}"+Mask) // every cookie in the header value
 	s = authHeader.ReplaceAllStringFunc(s, func(m string) string {
 		sub := authHeader.FindStringSubmatch(m)
 		rest := m[len(sub[1])+len(sub[2]):]

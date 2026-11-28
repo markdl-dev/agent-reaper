@@ -172,16 +172,19 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 			cmd, err1 := os.ReadFile(filepath.Join(dir, "cmdline"))
 			env, err2 := os.ReadFile(filepath.Join(dir, "environ"))
 			exe, err3 := os.Readlink(filepath.Join(dir, "exe"))
+			// Keep every field that was read; details are complete only when all were.
+			if err3 == nil {
+				p.Executable = exe // raw; redacted only when rendered
+			}
+			if err1 == nil {
+				p.Argv = r.Argv(splitNUL(cmd))
+			}
 			switch {
 			case err1 != nil:
 				p.ReadError = "process details unreadable: " + err1.Error()
 			case err2 != nil:
 				p.ReadError = "process environment unreadable: " + err2.Error()
 			default:
-				if err3 == nil {
-					p.Executable = exe // raw; redacted only when rendered
-				}
-				p.Argv = r.Argv(splitNUL(cmd))
 				for _, kv := range splitNUL(env) {
 					if k, v, ok := strings.Cut(kv, "="); ok && k != "" {
 						p.EnvKeys = append(p.EnvKeys, k)
@@ -243,7 +246,7 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 			delete(snap.Processes, pid)
 			continue
 		}
-		if uidAfter != p.UID || !startOf(e).Equal(p.StartTime) || !SameImage(p.Comm, e.comm, exeBefore, exeAfter) {
+		if uidAfter != p.UID || !startOf(e).Equal(p.StartTime) || !SameImage(p.Comm, e.comm, exeBefore, exeAfter, false) {
 			delete(snap.Processes, pid)
 			snap.Changed[pid] = true
 			continue

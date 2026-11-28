@@ -136,6 +136,9 @@ func Run(ctx context.Context, pr Probes) []Capability {
 		add("policy-file", Available, "not present at "+pr.PolicyPath+"; built-in defaults in use")
 	default:
 		add("policy-file", Available, fmt.Sprintf("%s valid: %d protect rule(s), %d override(s)", p.Source, len(p.Protect), len(p.Overrides)))
+		for _, o := range p.Overrides {
+			add("policy-override:"+o.Name, Partial, fmt.Sprintf("built-in protection %q disabled: %s", o.UnprotectClass, o.Reason))
+		}
 	}
 
 	if d, err := pr.Paths.ConfigDir(); err != nil {
@@ -151,6 +154,14 @@ func Run(ctx context.Context, pr Probes) []Capability {
 
 	for _, h := range Helpers {
 		if h == "launchctl" && pr.GOOS != "darwin" {
+			continue
+		}
+		if tp, ok := proc.TrustedHelper(h); ok && pr.GOOS == "darwin" {
+			if _, err := pr.Stat(tp); err == nil {
+				add("helper:"+h, Available, tp+" (fixed path used by the collector)")
+			} else {
+				add("helper:"+h, Unavailable, tp+" missing: the collector never falls back to PATH")
+			}
 			continue
 		}
 		if p, err := pr.LookPath(h); err == nil {

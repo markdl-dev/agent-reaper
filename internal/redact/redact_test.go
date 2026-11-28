@@ -192,3 +192,16 @@ func TestQuerySecretVocabulary(t *testing.T) {
 		t.Errorf("over-redacted: %q", out)
 	}
 }
+
+// Pass 6: every cookie in a Cookie/Set-Cookie header is redacted.
+func TestMultiCookieHeader(t *testing.T) {
+	out := New(home).String(`curl -H "Cookie: a=one; b=two; c=three" https://x`)
+	for _, s := range []string{"one", "two", "three"} {
+		if strings.Contains(out, "="+s) {
+			t.Errorf("cookie %q leaked: %q", s, out)
+		}
+	}
+	if !strings.Contains(out, "https://x") {
+		t.Errorf("over-redacted: %q", out)
+	}
+}

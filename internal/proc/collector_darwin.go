@@ -195,7 +195,7 @@ func (darwinCollector) Collect(ctx context.Context, opt Options) (*Snapshot, err
 		if p.DetailsReadable {
 			exeBefore = p.Executable
 		}
-		if e.uid != p.UID || !e.start.Equal(p.StartTime) || !SameImage(p.Comm, e.comm, exeBefore, exeAfter) {
+		if e.uid != p.UID || !e.start.Equal(p.StartTime) || !SameImage(p.Comm, e.comm, exeBefore, exeAfter, true) {
 			delete(snap.Processes, pid)
 			snap.Changed[pid] = true
 			continue

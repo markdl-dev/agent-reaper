@@ -40,3 +40,9 @@ func runHelper(ctx context.Context, name string, args ...string) ([]byte, error)
 	}
 	return out, nil
 }
+
+// TrustedHelper returns the fixed path the collector executes for a helper.
+func TrustedHelper(name string) (string, bool) {
+	p, ok := trustedHelpers[name]
+	return p, ok
+}

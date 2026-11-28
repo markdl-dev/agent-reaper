@@ -126,3 +126,23 @@ func TestRuleSourceShortened(t *testing.T) {
 		}
 	}
 }
+
+// Pass 6: override text is sanitised in every renderer.
+func TestOverrideTextSanitised(t *testing.T) {
+	pol, err := policy.Parse([]byte("version = 1\n[[override]]\nname = \"lab\"\nunprotect_class = \"multiplexer\"\nreason = \"see ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := proc.FakeProcess(500, 1, 501, "/opt/homebrew/bin/node", []string{"npm exec @x/mcp-server"}, "CLAUDECODE")
+	r := classify.Classify(proc.NewFakeSnapshot(9, 501, time.Now(), p), pol)
+	var j, tb, e, ej bytes.Buffer
+	_ = WriteJSON(&j, r, Filter{})
+	_ = WriteTable(&tb, r, Filter{})
+	_ = WriteExplain(&e, r, r.Items[500])
+	_ = WriteExplainJSON(&ej, r, r.Items[500])
+	for name, out := range map[string]string{"json": j.String(), "table": tb.String(), "explain": e.String(), "explain-json": ej.String()} {
+		if strings.Contains(out, "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123") {
+			t.Errorf("override secret leaked in %s", name)
+		}
+	}
+}

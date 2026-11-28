@@ -92,7 +92,7 @@ func TestEnvMarkersAndInheritance(t *testing.T) {
 	check(53, taxonomy.HarnessClaude, taxonomy.RoleSubprocess)
 	check(54, taxonomy.HarnessHermes, taxonomy.RoleHelper)
 	check(56, taxonomy.HarnessBrowser, taxonomy.RoleBrowser)
-	check(58, taxonomy.HarnessNone, taxonomy.RoleNone)
+	check(58, taxonomy.HarnessTmux, taxonomy.RoleMultiplexer) // a multiplexer session
 }
 
 func withService(p *proc.Process, label string) *proc.Process {
