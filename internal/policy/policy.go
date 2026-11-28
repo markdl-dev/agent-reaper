@@ -73,6 +73,7 @@ type Policy struct {
 	GracePeriod    time.Duration
 	Protect        []Rule
 	Overrides      []Override
+	Cleanup        Cleanup
 	Source         string
 }
 
@@ -83,6 +84,7 @@ func Default() *Policy {
 		SamplingWindow: time.Second,
 		IdleCPUPercent: 1.0,
 		GracePeriod:    10 * time.Minute,
+		Cleanup:        defaultCleanup(),
 		Source:         "defaults",
 	}
 }
@@ -119,6 +121,7 @@ type file struct {
 	Classify  fileClassify `toml:"classify"`
 	Protect   []Rule       `toml:"protect"`
 	Overrides []Override   `toml:"override"`
+	Cleanup   fileCleanup  `toml:"cleanup"`
 }
 
 // Load reads the policy at path. When explicit is false and the file does not
@@ -185,6 +188,9 @@ func Parse(b []byte) (*Policy, error) {
 		p.IdleCPUPercent = v
 	}
 	if err := CheckWindow(p.SamplingWindow, p.IdleCPUPercent); err != nil {
+		return nil, err
+	}
+	if err := p.applyCleanup(f.Cleanup); err != nil {
 		return nil, err
 	}
 	if f.Classify.GracePeriod != nil {

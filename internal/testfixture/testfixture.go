@@ -102,8 +102,19 @@ func Start(t testing.TB, exe string, env []string, args ...string) *Fixture {
 // its launcher has exited.
 func Orphan(t testing.TB, exe string, env []string, childMode string, decoys ...string) *Fixture {
 	t.Helper()
+	return OrphanWith(t, exe, env, childMode, nil, decoys...)
+}
+
+// OrphanWith is Orphan with extra flags for the child (for example
+// "--siglog=<path>" or "--rss-mib=128").
+func OrphanWith(t testing.TB, exe string, env []string, childMode string, childArgs []string, decoys ...string) *Fixture {
+	t.Helper()
 	pidfile := filepath.Join(t.TempDir(), "child.pid")
-	args := append([]string{"orphan", "--pidfile", pidfile, "--child", childMode, "--ttl", "120s", "--"}, decoys...)
+	args := []string{"orphan", "--pidfile", pidfile, "--child", childMode, "--ttl", "120s"}
+	for _, a := range childArgs {
+		args = append(args, "--child-arg", a)
+	}
+	args = append(append(args, "--"), decoys...)
 	cmd := exec.Command(exe, args...)
 	cmd.Env = env
 	if err := cmd.Run(); err != nil {
@@ -180,6 +191,26 @@ func (f *Fixture) StopTree(t testing.TB) {
 	f.Stop(t)
 }
 
+// SignalLog returns the signal names a fixture started with --siglog=path has
+// recorded so far (empty when none or the file does not exist yet).
+func SignalLog(t testing.TB, path string) []string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		t.Fatal(err)
+	}
+	return strings.Fields(string(b))
+}
+
+// Alive reports whether the fixture is still the same running process.
+func (f *Fixture) Alive() bool {
+	st, ok := lookupStart(f.PID)
+	return ok && st.Equal(f.Start)
+}
+
 func readPID(t testing.TB, path string) int {
 	t.Helper()
 	var pid int
@@ -235,4 +266,16 @@ func waitFor(t testing.TB, cond func() bool) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatalf("condition not met within 10s (%s)", runtime.GOOS)
+}
+
+// term sends SIGTERM to the fixture only if it is still the same process. It
+// is unexported: only this package's own tests use it.
+func (f *Fixture) term(t testing.TB) {
+	t.Helper()
+	if f == nil || f.PID <= 1 {
+		return
+	}
+	if st, ok := lookupStart(f.PID); ok && st.Equal(f.Start) {
+		_ = syscall.Kill(f.PID, syscall.SIGTERM)
+	}
 }

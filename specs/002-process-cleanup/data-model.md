@@ -68,7 +68,8 @@ sample: `rss_kib`, `cpu_percent`, `open_files` or `null` when unobservable, `exc
 
 - `identity`: `pid`, `start` (RFC 3339 ns), `uid`, `exe` (redacted display form),
   `exe_hash` (sha256 of the raw executable path, compared at apply so a raw path is never
-  stored), `comm`, `ppid`, `pgid`.
+  stored), `comm` (redacted display form), `comm_hash` (sha256 of the raw command name),
+  `ppid`, `pgid`.
 - `category`, `role`, `harness`.
 - `reason`.
 - `evidence`: the F01 `Evidence` list, redacted.
