@@ -82,6 +82,7 @@ type Snapshot struct {
 	Processes           map[int]*Process
 	Changed             map[int]bool // PIDs whose identity changed during collection
 	ChangedPPID         map[int]int  // original parent of each changed PID
+	LatePPID            map[int]int  // parent of each PID seen only in the second table read
 	SamplingWindow      time.Duration
 	SamplingAvailable   bool
 	SamplingError       string

@@ -150,6 +150,7 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 		Processes:       map[int]*Process{},
 		Changed:         map[int]bool{},
 		ChangedPPID:     map[int]int{},
+		LatePPID:        map[int]int{},
 		SamplingWindow:  opt.SampleWindow,
 		ServiceMapError: "service-manager membership is not available on linux",
 		SubreaperPIDs:   map[int]bool{},
@@ -232,6 +233,11 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 	t1, err := c.readStats()
 	if err != nil {
 		return nil, err
+	}
+	for pid, e := range t1 {
+		if _, seen := t0[pid]; !seen {
+			snap.LatePPID[pid] = e.ppid // started during collection: not inspected
+		}
 	}
 	elapsed := time.Since(begin)
 	for pid, p := range snap.Processes {

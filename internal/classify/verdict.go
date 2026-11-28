@@ -95,7 +95,7 @@ func Classify(s *proc.Snapshot, pol *policy.Policy) *Result {
 	}
 	for _, it := range c.items {
 		c.inherit(it)
-		it.AgentRelated = it.Harness != taxonomy.HarnessNone && it.Harness != taxonomy.HarnessTerminal
+		it.AgentRelated = it.Harness != taxonomy.HarnessNone // terminals included so their class applies
 		it.Lineage = c.lineage(it.Process)
 		it.Activity = c.activity(it.Process)
 	}
@@ -458,13 +458,18 @@ func (c *classifier) checkTree(root *Item) {
 	for _, d := range desc {
 		inTree[d.PID] = true
 	}
-	for pid, ppid := range c.s.ChangedPPID {
-		if inTree[ppid] {
-			// A member that changed identity during collection was dropped from
-			// the snapshot, so the tree's eligibility cannot be established.
-			root.add("tree-blocked", fmt.Sprintf("descendant %d changed identity during collection", pid), "process-table", Blocks)
-			root.set(taxonomy.VerdictUnknown, fmt.Sprintf("descendant %d changed identity during collection", pid))
-			return
+	for _, unseen := range []struct {
+		m    map[int]int
+		what string
+	}{{c.s.ChangedPPID, "changed identity during collection"}, {c.s.LatePPID, "started during collection"}} {
+		for pid, ppid := range unseen.m {
+			if inTree[ppid] {
+				// A member that was not fully observed (dropped or new) means the
+				// tree's eligibility cannot be established.
+				root.add("tree-blocked", fmt.Sprintf("descendant %d %s", pid, unseen.what), "process-table", Blocks)
+				root.set(taxonomy.VerdictUnknown, fmt.Sprintf("descendant %d %s", pid, unseen.what))
+				return
+			}
 		}
 	}
 	for _, d := range desc {

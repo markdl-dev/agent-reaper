@@ -485,3 +485,23 @@ func TestStoppedSupervisorAndChangedChild(t *testing.T) {
 		t.Errorf("root with changed child: %s (%s)", it.Verdict, it.Reason)
 	}
 }
+
+// Pass 12: late descendants block trees; terminals reach their class (and its override).
+func TestLateDescendantAndTerminal(t *testing.T) {
+	me := fp(self, 8999, "/usr/local/bin/agent-reaper", []string{"agent-reaper"})
+	sh := fp(8999, 1, "/bin/zsh", []string{"zsh"})
+	root := orphanMCP(3500, "CLAUDECODE")
+	s := proc.NewFakeSnapshot(self, 501, time.Now(), me, sh, root)
+	s.LatePPID[3501] = 3500
+	if it := Classify(s, nil).Items[3500]; it.Verdict != taxonomy.VerdictUnknown {
+		t.Errorf("late child: %s", it.Verdict)
+	}
+	term := fp(3600, 1, "/Applications/iTerm.app/Contents/MacOS/iTerm2", nil)
+	if it := want(t, classify(t, nil, term), 3600, taxonomy.VerdictProtected); it.Protection.Class != taxonomy.ClassTerminal {
+		t.Errorf("terminal class %s", it.Protection.Class)
+	}
+	pol, _ := policy.Parse([]byte("version = 1\n[[override]]\nname = \"o\"\nunprotect_class = \"terminal\"\nreason = \"r\"\n"))
+	if it := classify(t, pol, term).Items[3600]; it.Verdict == taxonomy.VerdictProtected {
+		t.Errorf("terminal override not honoured: %s", it.Verdict)
+	}
+}

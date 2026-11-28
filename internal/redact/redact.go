@@ -78,6 +78,9 @@ var (
 	urlUserinfo = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.\-]*://)[^/@\s]+@`)
 	queryParam  = regexp.MustCompile(`([?&;])([A-Za-z0-9_.\-]+)=([^&;\s#"']+)`)
 	highEntropy = regexp.MustCompile(`[A-Za-z0-9_\-+=]{32,}`)
+	// Standard-alphabet Base64 may contain '/'; it has no '.', '_' or '-', which
+	// keeps ordinary paths (and absolute/home paths, excluded below) intact.
+	base64Slash = regexp.MustCompile(`(^|[^A-Za-z0-9+/=._~\-])([A-Za-z0-9+][A-Za-z0-9+/]{30,}[A-Za-z0-9+/=]={0,2})`)
 	// Values consume shell escapes ("abc\ def", "a\"b") so no suffix survives.
 	namedOption = regexp.MustCompile(`(^|\s)(--?[A-Za-z0-9][A-Za-z0-9_.\-]*)(=|\s+)("(?:\\.|[^"\\])*"|'[^']*'|(?:\\.|[^\s"'])+)`)
 	envInString = regexp.MustCompile(`(^|\s)([A-Za-z_][A-Za-z0-9_]*)=("(?:\\.|[^"\\])*"|'[^']*'|(?:\\.|[^\s"'])+)`)
@@ -122,6 +125,7 @@ func (r *Redactor) String(s string) string {
 	for _, p := range patterns {
 		s = p.ReplaceAllString(s, Mask)
 	}
+	s = maskBase64Slash(s)
 	s = highEntropy.ReplaceAllStringFunc(s, func(tok string) string {
 		if tok == Mask || !hasLetterAndDigit(tok) {
 			return tok
@@ -129,6 +133,44 @@ func (r *Redactor) String(s string) string {
 		return Mask
 	})
 	return r.Path(sanitize(s))
+}
+
+// maskBase64Slash masks Base64 tokens containing '/' or '+' that have upper
+// and lower case letters and digits.
+func maskBase64Slash(s string) string {
+	idx := base64Slash.FindAllStringSubmatchIndex(s, -1)
+	if idx == nil {
+		return s
+	}
+	var b strings.Builder
+	last := 0
+	for _, m := range idx {
+		ts, te := m[4], m[5]
+		tok := s[ts:te]
+		if !strings.ContainsAny(tok, "/+") || !mixedCaseDigits(tok) {
+			continue
+		}
+		b.WriteString(s[last:ts])
+		b.WriteString(Mask)
+		last = te
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+func mixedCaseDigits(s string) bool {
+	var lo, up, dg bool
+	for _, c := range s {
+		switch {
+		case c >= 'a' && c <= 'z':
+			lo = true
+		case c >= 'A' && c <= 'Z':
+			up = true
+		case c >= '0' && c <= '9':
+			dg = true
+		}
+	}
+	return lo && up && dg
 }
 
 // maskNamed masks the value group of every match whose name group is a

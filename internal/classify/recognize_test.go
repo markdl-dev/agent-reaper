@@ -239,3 +239,26 @@ func TestOptionArityFailClosed(t *testing.T) {
 		}
 	}
 }
+
+// Pass 12: native openclaw gateway, versioned packages, terminals.
+func TestNativeGatewayVersionedPackages(t *testing.T) {
+	gw := fp(400, 1, "/opt/homebrew/bin/openclaw", []string{"openclaw", "gateway", "--port", "18789"})
+	if r := recognize(gw, proc.NewFakeSnapshot(1000, 501, time.Now(), gw)); r.Role != taxonomy.RoleGateway {
+		t.Errorf("native gateway: %s", r.Role)
+	}
+	for _, c := range []struct {
+		argv []string
+		h    taxonomy.Harness
+	}{
+		{[]string{"npx", "@openai/codex@latest"}, taxonomy.HarnessCodex},
+		{[]string{"npx", "-y", "@anthropic-ai/claude-code@1.2.3"}, taxonomy.HarnessClaude},
+	} {
+		p := fp(401, 9, "/opt/homebrew/bin/npx", c.argv)
+		if r := recognize(p, proc.NewFakeSnapshot(1000, 501, time.Now(), p)); r.Harness != c.h {
+			t.Errorf("%v: %s", c.argv, r.Harness)
+		}
+	}
+	if packageName("@scope/pkg@1") != "@scope/pkg" || packageName("vite@5") != "vite" || packageName("@scope/pkg") != "@scope/pkg" {
+		t.Error("packageName")
+	}
+}

@@ -379,6 +379,21 @@ func launcherProgram(argv []string) (program, bool) {
 	return program{identity: id, positionals: positionals(rest), launcher: true}, true
 }
 
+// packageName strips a version from a package spec, keeping any scope:
+// "@openai/codex@latest" -> "@openai/codex", "vite@5" -> "vite".
+func packageName(id string) string {
+	if strings.HasPrefix(id, "@") {
+		if i := strings.Index(id[1:], "@"); i >= 0 {
+			return id[:i+1]
+		}
+		return id
+	}
+	if i := strings.Index(id, "@"); i > 0 {
+		return id[:i]
+	}
+	return id
+}
+
 func identityName(id string) string {
 	n := base(versionRe.ReplaceAllString(id, ""))
 	for _, ext := range []string{".js", ".mjs", ".cjs", ".ts", ".py"} {
@@ -440,6 +455,9 @@ func recognize(p *proc.Process, s *proc.Snapshot) Recognition {
 	case "hermes":
 		return rec(taxonomy.HarnessHermes, taxonomy.RoleSession, "exe:hermes")
 	case "openclaw":
+		if len(argv) > 1 && argv[1] == "gateway" {
+			return rec(taxonomy.HarnessOpenClaw, taxonomy.RoleGateway, "exe:openclaw gateway")
+		}
 		return rec(taxonomy.HarnessOpenClaw, taxonomy.RoleSession, "exe:openclaw")
 	case "esbuild":
 		if hasFlag(argv, "--service", "--serve") {
@@ -517,9 +535,9 @@ func recognizeProgram(p *proc.Process, prog program) (Recognition, bool) {
 		return Recognition{}, false
 	}
 	switch {
-	case strings.Contains(id, "/@anthropic-ai/claude-code/") || id == "@anthropic-ai/claude-code":
+	case strings.Contains(id, "/@anthropic-ai/claude-code/") || packageName(id) == "@anthropic-ai/claude-code":
 		return rec(taxonomy.HarnessClaude, taxonomy.RoleSession, "script:claude-code"), true
-	case strings.Contains(id, "/@openai/codex/") || id == "@openai/codex":
+	case strings.Contains(id, "/@openai/codex/") || packageName(id) == "@openai/codex":
 		return rec(taxonomy.HarnessCodex, taxonomy.RoleSession, "script:codex"), true
 	case strings.Contains(id, "/openclaw/") || strings.HasPrefix(identityName(id), "openclaw"):
 		if len(prog.positionals) > 0 && prog.positionals[0] == "gateway" {

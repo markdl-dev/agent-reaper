@@ -261,3 +261,18 @@ func TestShellEscapedSecretValues(t *testing.T) {
 		}
 	}
 }
+
+// Pass 12: standard Base64 credentials containing '/' are redacted; paths are not.
+func TestBase64WithSlash(t *testing.T) {
+	r := New(home)
+	for _, tok := range []string{"Abcdefghij1234567890/KLMNOPQRST098765432", "QmFzZTY0K2Jsb2I/xYz12345+AbCdEfGh0987654321=="} {
+		if out := r.String("key " + tok + " end"); strings.Contains(out, tok) {
+			t.Errorf("base64 leaked: %q", out)
+		}
+	}
+	for _, path := range []string{"/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js", "~/Library/Caches/ms-playwright/chromium-1100/chrome-mac/Chromium.app", "node_modules/vite/bin/vite.js", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"} {
+		if out := r.String(path); out != path {
+			t.Errorf("path over-redacted: %q -> %q", path, out)
+		}
+	}
+}

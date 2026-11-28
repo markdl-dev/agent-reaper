@@ -86,6 +86,7 @@ func (darwinCollector) Collect(ctx context.Context, opt Options) (*Snapshot, err
 		Processes:      map[int]*Process{},
 		Changed:        map[int]bool{},
 		ChangedPPID:    map[int]int{},
+		LatePPID:       map[int]int{},
 		SamplingWindow: opt.SampleWindow,
 		SubreaperPIDs:  map[int]bool{},
 	}
@@ -177,6 +178,11 @@ func (darwinCollector) Collect(ctx context.Context, opt Options) (*Snapshot, err
 	t1, err := readTable()
 	if err != nil {
 		return nil, err
+	}
+	for pid, e := range t1 {
+		if _, seen := t0[pid]; !seen {
+			snap.LatePPID[pid] = e.ppid // started during collection: not inspected
+		}
 	}
 	for pid, p := range snap.Processes {
 		e, ok := t1[pid]
