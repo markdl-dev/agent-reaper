@@ -82,8 +82,10 @@ var (
 	// keeps ordinary paths (and absolute/home paths, excluded below) intact.
 	base64Slash = regexp.MustCompile(`(^|[^A-Za-z0-9+/=._~\-])([A-Za-z0-9+][A-Za-z0-9+/]{30,}[A-Za-z0-9+/=]={0,2})`)
 	// Values consume shell escapes ("abc\ def", "a\"b") so no suffix survives.
-	namedOption = regexp.MustCompile(`(^|\s)(--?[A-Za-z0-9][A-Za-z0-9_.\-]*)(=|\s+)("(?:\\.|[^"\\])*"|'[^']*'|(?:\\.|[^\s"'])+)`)
-	envInString = regexp.MustCompile(`(^|\s)([A-Za-z_][A-Za-z0-9_]*)=("(?:\\.|[^"\\])*"|'[^']*'|(?:\\.|[^\s"'])+)`)
+	// Names start after whitespace or shell punctuation (|, ;, &, parentheses,
+	// backticks, $( ), so "a|API_TOKEN=x" and "(--password x)" are covered.
+	namedOption = regexp.MustCompile(`(^|[\s|;&()<>` + "`" + `])(--?[A-Za-z0-9][A-Za-z0-9_.\-]*)(=|\s+)("(?:\\.|[^"\\])*"|'[^']*'|(?:\\.|[^\s"'&;|<>()])+)`)
+	envInString = regexp.MustCompile(`(^|[^A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)=("(?:\\.|[^"\\])*"|'[^']*'|(?:\\.|[^\s"'&;|<>()])+)`)
 )
 
 // Argv returns a redacted, sanitised and size-bounded copy of argv.

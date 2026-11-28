@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/user"
 	"path"
 	"slices"
 	"sort"
@@ -94,18 +93,18 @@ func (d Document) MarshalJSON() ([]byte, error) {
 	}{alias(d), d.GeneratedAt.UTC().Format(time.RFC3339)})
 }
 
-var userCache = map[int]string{}
-
+// userName never consults account databases (NSS may reach LDAP/NIS/SSSD over
+// the network): the invoking user's name comes from the environment, every
+// other owner is shown as a numeric uid.
 func userName(uid int) string {
-	if n, ok := userCache[uid]; ok {
-		return n
+	if uid == os.Getuid() {
+		for _, k := range []string{"USER", "LOGNAME"} {
+			if n := os.Getenv(k); n != "" && !strings.ContainsAny(n, " /\t\n") {
+				return n
+			}
+		}
 	}
-	n := strconv.Itoa(uid)
-	if u, err := user.LookupId(n); err == nil {
-		n = u.Username
-	}
-	userCache[uid] = n
-	return n
+	return "uid:" + strconv.Itoa(uid)
 }
 
 // ToProcessJSON converts one item.

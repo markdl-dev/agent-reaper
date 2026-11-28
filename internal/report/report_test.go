@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -144,5 +145,16 @@ func TestOverrideTextSanitised(t *testing.T) {
 		if strings.Contains(out, "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123") {
 			t.Errorf("override secret leaked in %s", name)
 		}
+	}
+}
+
+// Pass 16: owners render without account-database lookups.
+func TestUserNameNoLookup(t *testing.T) {
+	t.Setenv("USER", "operator")
+	if got := userName(os.Getuid()); got != "operator" {
+		t.Errorf("current user: %q", got)
+	}
+	if got := userName(os.Getuid() + 12345); got != "uid:"+strconv.Itoa(os.Getuid()+12345) {
+		t.Errorf("other uid: %q", got)
 	}
 }

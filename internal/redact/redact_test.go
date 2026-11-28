@@ -287,3 +287,13 @@ func TestArgvZeroSecretOption(t *testing.T) {
 		t.Errorf("leak: %q", got)
 	}
 }
+
+// Pass 16: assignments and options after shell punctuation are redacted.
+func TestShellSeparatorBoundaries(t *testing.T) {
+	r := New(home)
+	for _, in := range []string{"producer|API_TOKEN=hunter2 consumer", "a||API_TOKEN=hunter2 b", "x;SECRET_KEY=hunter2 y", "(DB_PASSWORD=hunter2 run)", "a&&tool --password hunter2"} {
+		if out := strings.Join(r.Argv([]string{"sh", "-c", in}), " "); strings.Contains(out, "hunter2") {
+			t.Errorf("leak in %q: %q", in, out)
+		}
+	}
+}
