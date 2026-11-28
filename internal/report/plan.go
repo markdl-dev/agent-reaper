@@ -256,14 +256,19 @@ func WritePlanShow(out io.Writer, p *plan.Plan, digest string, status string, as
 	return ew.err
 }
 
-// WriteInvalidPlan reports a plan file that cannot be trusted without
-// rendering any of its (possibly tampered) contents.
-func WriteInvalidPlan(out io.Writer, id, note string, asJSON bool) error {
+// WriteUntrustedPlan reports a plan file that cannot be trusted (invalid, or
+// still being created) without rendering any of its contents.
+func WriteUntrustedPlan(out io.Writer, id, status, note string, asJSON bool) error {
 	if asJSON {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
-		return enc.Encode(map[string]any{"schema": "agent-reaper/plan-show/v1", "id": id, "status": "invalid", "note": note, "plan": nil})
+		return enc.Encode(map[string]any{"schema": "agent-reaper/plan-show/v1", "id": id, "status": status, "note": note, "plan": nil})
 	}
-	_, err := fmt.Fprintf(out, "Plan %s — invalid: %s\nIts contents are not shown because they cannot be trusted.\n", id, note)
+	_, err := fmt.Fprintf(out, "Plan %s — %s: %s\nIts contents are not shown because they cannot be trusted.\n", id, status, note)
 	return err
+}
+
+// WriteInvalidPlan is WriteUntrustedPlan with status "invalid".
+func WriteInvalidPlan(out io.Writer, id, note string, asJSON bool) error {
+	return WriteUntrustedPlan(out, id, "invalid", note, asJSON)
 }

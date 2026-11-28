@@ -109,8 +109,7 @@ func (r *Record) validate() error {
 	if !validTypes[r.Type] {
 		return fmt.Errorf("unknown record type %q", r.Type)
 	}
-	needPlan := r.Type != TypePlanRefused
-	if needPlan && r.Plan == "" {
+	if r.Plan == "" { // every record type names its plan (refusals: the requested id)
 		return fmt.Errorf("%s record without plan", r.Type)
 	}
 	switch r.Type {

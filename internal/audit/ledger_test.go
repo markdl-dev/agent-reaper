@@ -317,3 +317,12 @@ func TestVerifyRejectsTrailingBytes(t *testing.T) {
 		}
 	}
 }
+
+// Pass-5 finding: refusal records must name a plan like every other type.
+func TestRefusalRequiresPlanID(t *testing.T) {
+	l, _ := newLedger(t)
+	lg := mustRead(t, l)
+	if err := l.Append(lg, Record{Type: TypePlanRefused, Reason: "wrong digest"}); err == nil {
+		t.Fatal("refusal without plan id accepted")
+	}
+}

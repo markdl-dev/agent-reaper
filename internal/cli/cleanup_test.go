@@ -10,6 +10,7 @@ import (
 
 	"github.com/markdl-dev/agent-reaper/internal/audit"
 	"github.com/markdl-dev/agent-reaper/internal/proc"
+	"github.com/markdl-dev/agent-reaper/internal/state"
 )
 
 func privateStateDir(t *testing.T) string {
@@ -241,5 +242,69 @@ func TestDoctorStateDirFlag(t *testing.T) {
 	_, so, _ = run("doctor", "--state-dir", sd)
 	if !strings.Contains(so, "refuse") {
 		t.Fatalf("doctor must report the unusable selected state dir:\n%s", so)
+	}
+}
+
+// Pass-5 finding: views tolerate a concurrent writer — a plan file whose
+// creation record is not yet written, and a partial ledger tail, while the
+// state lock is held, are "in progress", not invalid/damaged.
+func TestPlanViewsDuringActiveWriter(t *testing.T) {
+	withFake(t, orphanSnapshot(), nil)
+	sdPath := privateStateDir(t)
+	_, so, _ := run("plan", "--json", "--policy", writePolicy(t, planPolicy), "--state-dir", sdPath)
+	var doc struct {
+		Plan struct {
+			ID string `json:"id"`
+		} `json:"plan"`
+	}
+	if err := json.Unmarshal([]byte(so), &doc); err != nil || doc.Plan.ID == "" {
+		t.Fatalf("plan: %v", err)
+	}
+	ledger := filepath.Join(sdPath, "audit.jsonl")
+	// Simulate "file published, record not yet appended": move the ledger
+	// aside and leave a partial record as an in-flight append.
+	if err := os.WriteFile(ledger, []byte(`{"v":1,"seq":1`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sd, err := state.Open(sdPath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := sd.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, so, se := run("plan", "list", "--state-dir", sdPath)
+	if code != ExitOK || !strings.Contains(so, "in-progress") || strings.Contains(so, "can never be applied") {
+		t.Fatalf("plan list during writer: %d\n%s\n%s", code, so, se)
+	}
+	if code, so, _ := run("plan", "show", doc.Plan.ID, "--state-dir", sdPath); code != ExitRefused || !strings.Contains(so, "in-progress") {
+		t.Fatalf("plan show during writer: %d\n%s", code, so)
+	}
+	_ = lock.Release()
+	if code, _, _ := run("plan", "list", "--state-dir", sdPath); code != ExitLedger {
+		t.Fatalf("persistent partial tail after the writer left must be damage: %d", code)
+	}
+}
+
+// Pass-5 finding: an existing but untrusted plan file is refused (exit 5)
+// without rendering contents, not reported as absent.
+func TestPlanShowUntrustedFileRefused(t *testing.T) {
+	withFake(t, orphanSnapshot(), nil)
+	sd := privateStateDir(t)
+	_, so, _ := run("plan", "--json", "--policy", writePolicy(t, planPolicy), "--state-dir", sd)
+	var doc struct {
+		Plan struct {
+			ID string `json:"id"`
+		} `json:"plan"`
+	}
+	_ = json.Unmarshal([]byte(so), &doc)
+	path := filepath.Join(sd, "plans", doc.Plan.ID+".json")
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, so, _ := run("plan", "show", doc.Plan.ID, "--state-dir", sd)
+	if code != ExitRefused || !strings.Contains(so, "invalid") || strings.Contains(so, "detached idle worker") {
+		t.Fatalf("untrusted file: %d\n%s", code, so)
 	}
 }

@@ -95,23 +95,42 @@ func runPlanCreate(o *options, stdout, stderr io.Writer) int {
 	return ExitOK
 }
 
-// readOnlyLedger reads the ledger of an existing state directory without
-// writing anything. A missing state directory yields an empty log.
-func readOnlyLedger(o *options) (*state.Dir, *audit.Log, error) {
-	sd, err := openStateDir(o, false)
-	if err != nil || sd == nil {
-		return sd, &audit.Log{}, err
+// stateView is a read-only snapshot for plan views that tolerates a
+// concurrent writer: a partial ledger tail while the state lock is held is a
+// write in progress, not damage.
+type stateView struct {
+	sd      *state.Dir
+	lg      *audit.Log
+	damaged bool // integrity problems that are not a write in progress
+	held    bool // another command holds the state lock
+}
+
+func readerFor(sd *state.Dir) (func() (*audit.Log, error), func() bool) {
+	read := func() (*audit.Log, error) {
+		lg, err := audit.New(sd).Read()
+		if err != nil {
+			return nil, &plan.LedgerError{Err: err}
+		}
+		return lg, nil
 	}
-	lg, err := audit.New(sd).Read()
+	held := func() bool { h, _ := sd.LockHeld(); return h }
+	return read, held
+}
+
+func loadView(sd *state.Dir) (*stateView, error) {
+	read, held := readerFor(sd)
+	lg, problems, inProgress, err := auditView(read, held)
 	if err != nil {
-		return sd, nil, &plan.LedgerError{Err: err}
+		return nil, err
 	}
-	return sd, lg, nil
+	return &stateView{sd: sd, lg: lg, damaged: len(problems) > 0, held: inProgress || held()}, nil
 }
 
 // planStatus derives the displayed status and note of a stored plan.
 func planStatus(pi *audit.PlanInfo, raw []byte, now time.Time, lockHeld bool) (string, string) {
 	switch {
+	case pi == nil && lockHeld:
+		return "in-progress", "no creation record yet; a plan or apply command holds the state lock"
 	case pi == nil:
 		return "invalid", "no creation record in the audit ledger; can never be applied"
 	case plan.Digest(raw) != pi.Digest:
@@ -124,53 +143,81 @@ func planStatus(pi *audit.PlanInfo, raw []byte, now time.Time, lockHeld bool) (s
 	return string(st), ""
 }
 
+// planRows builds `plan list` rows from one view; missing reports whether a
+// plan file lacked its creation record (a writer may have just finished).
+func planRows(v *stateView) ([]report.PlanRow, bool, error) {
+	var rows []report.PlanRow
+	plans := v.lg.Plans()
+	seen := map[string]bool{}
+	entries, err := plan.StoreAt(v.sd).List()
+	if err != nil {
+		return nil, false, err
+	}
+	missing := false
+	now := time.Now()
+	for _, e := range entries {
+		if e.ID == "" {
+			rows = append(rows, report.PlanRow{ID: displayPath(e.Name), Status: "invalid", Note: "not a plan file"})
+			continue
+		}
+		seen[e.ID] = true
+		p, raw, err := plan.StoreAt(v.sd).Load(e.ID)
+		if err != nil {
+			rows = append(rows, report.PlanRow{ID: e.ID, Status: "invalid", Note: displayPath(err.Error())})
+			continue
+		}
+		if plans[e.ID] == nil {
+			missing = true
+		}
+		st, note := planStatus(plans[e.ID], raw, now, v.held)
+		rows = append(rows, report.PlanRow{ID: p.ID, Kind: displayPath(p.Kind), Status: st, Created: p.Created, Expires: p.Expires,
+			Trees: len(p.Trees), Members: len(p.MemberPIDs()), Note: note})
+	}
+	for _, id := range v.lg.PlanIDsInOrder() {
+		if !seen[id] {
+			pi := plans[id]
+			shown := id
+			if !plan.ValidID(id) {
+				shown = displayPath(id) // ids from an edited ledger are untrusted
+			}
+			rows = append(rows, report.PlanRow{ID: shown, Kind: displayPath(pi.Kind), Status: string(pi.Status(now)), Created: pi.Created,
+				Expires: pi.Expires, Note: "plan file missing; can never be applied"})
+		}
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
+	return rows, missing, nil
+}
+
 func runPlanList(o *options, stdout, stderr io.Writer) int {
-	sd, lg, err := readOnlyLedger(o)
+	sd, err := openStateDir(o, false)
 	if err != nil {
 		return cleanupExit(stderr, err)
 	}
-	code := ExitOK
-	if !lg.Intact() {
-		fmt.Fprintln(stderr, "agent-reaper: audit ledger is damaged; plan statuses cannot be trusted (see `agent-reaper audit`)")
-		code = ExitLedger
-	}
 	var rows []report.PlanRow
+	code := ExitOK
 	if sd != nil {
-		held, _ := sd.LockHeld()
-		plans := lg.Plans()
-		seen := map[string]bool{}
-		entries, err := plan.StoreAt(sd).List()
+		v, err := loadView(sd)
 		if err != nil {
 			return cleanupExit(stderr, err)
 		}
-		now := time.Now()
-		for _, e := range entries {
-			if e.ID == "" {
-				rows = append(rows, report.PlanRow{ID: displayPath(e.Name), Status: "invalid", Note: "not a plan file"})
-				continue
-			}
-			seen[e.ID] = true
-			p, raw, err := plan.StoreAt(sd).Load(e.ID)
-			if err != nil {
-				rows = append(rows, report.PlanRow{ID: e.ID, Status: "invalid", Note: displayPath(err.Error())})
-				continue
-			}
-			st, note := planStatus(plans[e.ID], raw, now, held)
-			rows = append(rows, report.PlanRow{ID: p.ID, Kind: displayPath(p.Kind), Status: st, Created: p.Created, Expires: p.Expires,
-				Trees: len(p.Trees), Members: len(p.MemberPIDs()), Note: note})
+		r, missing, err := planRows(v)
+		if err != nil {
+			return cleanupExit(stderr, err)
 		}
-		for _, id := range lg.PlanIDsInOrder() {
-			if !seen[id] {
-				pi := plans[id]
-				shown := id
-				if !plan.ValidID(id) {
-					shown = displayPath(id) // ids from an edited ledger are untrusted
+		if missing {
+			// Creation publishes the plan file before its ledger record; a
+			// writer may have finished since the first read.
+			if v2, err := loadView(sd); err == nil {
+				if r2, _, err := planRows(v2); err == nil {
+					v, r = v2, r2
 				}
-				rows = append(rows, report.PlanRow{ID: shown, Kind: displayPath(pi.Kind), Status: string(pi.Status(now)), Created: pi.Created,
-					Expires: pi.Expires, Note: "plan file missing; can never be applied"})
 			}
 		}
-		sort.SliceStable(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
+		rows = r
+		if v.damaged {
+			fmt.Fprintln(stderr, "agent-reaper: audit ledger is damaged; plan statuses cannot be trusted (see `agent-reaper audit`)")
+			code = ExitLedger
+		}
 	}
 	if err := report.WritePlanList(stdout, rows, o.json); err != nil {
 		fmt.Fprintf(stderr, "agent-reaper: %v\n", err)
@@ -184,7 +231,7 @@ func runPlanShow(o *options, id string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "agent-reaper: %s is not a plan id\n", displayPath(id))
 		return ExitNotFound
 	}
-	sd, lg, err := readOnlyLedger(o)
+	sd, err := openStateDir(o, false)
 	if err != nil {
 		return cleanupExit(stderr, err)
 	}
@@ -192,30 +239,41 @@ func runPlanShow(o *options, id string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "agent-reaper: plan %s not found\n", id)
 		return ExitNotFound
 	}
+	untrusted := func(status, note string) int {
+		// Never render an untrusted plan's contents.
+		if err := report.WriteUntrustedPlan(stdout, id, status, note, o.json); err != nil {
+			fmt.Fprintf(stderr, "agent-reaper: %v\n", err)
+			return ExitRuntime
+		}
+		return ExitRefused
+	}
 	p, raw, err := plan.StoreAt(sd).Load(id)
 	if errors.Is(err, fs.ErrNotExist) {
 		fmt.Fprintf(stderr, "agent-reaper: plan %s not found\n", id)
 		return ExitNotFound
 	}
 	if err != nil {
-		errOut(stderr, err)
-		return ExitNotFound
+		// The file exists but is unsafe or malformed: refused, not absent.
+		return untrusted("invalid", displayPath(err.Error()))
 	}
-	held, _ := sd.LockHeld()
-	st, note := planStatus(lg.Plans()[id], raw, time.Now(), held)
-	if st == "invalid" {
-		// Never render an untrusted (unrecorded or altered) plan's contents.
-		if err := report.WriteInvalidPlan(stdout, id, note, o.json); err != nil {
-			fmt.Fprintf(stderr, "agent-reaper: %v\n", err)
-			return ExitRuntime
+	v, err := loadView(sd)
+	if err != nil {
+		return cleanupExit(stderr, err)
+	}
+	if v.lg.Plans()[id] == nil {
+		if v2, err := loadView(sd); err == nil {
+			v = v2 // the creating command may have finished meanwhile
 		}
-		return ExitRefused
+	}
+	st, note := planStatus(v.lg.Plans()[id], raw, time.Now(), v.held)
+	if st == "invalid" || st == "in-progress" {
+		return untrusted(st, note)
 	}
 	if note != "" {
 		st += " (" + note + ")"
 	}
 	code := ExitOK
-	if !lg.Intact() {
+	if v.damaged {
 		fmt.Fprintln(stderr, "agent-reaper: audit ledger is damaged; the status cannot be trusted (see `agent-reaper audit`)")
 		code = ExitLedger
 	}
