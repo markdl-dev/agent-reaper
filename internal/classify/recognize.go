@@ -42,6 +42,12 @@ var envMarkers = []struct {
 	{"HERMES_SPAWN", taxonomy.HarnessHermes, taxonomy.RoleHelper},
 	{"HERMES_SUPERVISED_CHILD", taxonomy.HarnessHermes, taxonomy.RoleHelper},
 	{"HERMES_SESSION_ID", taxonomy.HarnessHermes, taxonomy.RoleSubprocess},
+	{"OPENCLAW_LAUNCHD_LABEL", taxonomy.HarnessOpenClaw, taxonomy.RoleHelper},
+	// Pane markers: a process started inside a multiplexer pane is part of that
+	// session (protected). HERMES_HOME is deliberately not a marker: shell
+	// profiles commonly export it, so it does not identify Hermes-spawned work.
+	{"HERDR_ENV", taxonomy.HarnessHerdr, taxonomy.RoleMultiplexer},
+	{"TMUX", taxonomy.HarnessTmux, taxonomy.RoleMultiplexer},
 }
 
 // SupervisedChildMarkers are marker keys meaning "a harness supervisor keeps
@@ -607,7 +613,7 @@ func recognizeProgram(p *proc.Process, prog program) (Recognition, bool) {
 			return rec(taxonomy.HarnessDevServer, taxonomy.RoleDevServer, "module:"+mod), true
 		}
 		if mcpTokenRe.MatchString(mod) {
-			return rec(taxonomy.HarnessMCP, taxonomy.RoleMCPServer, "module:"+mod), true
+			return rec(taxonomy.HarnessMCP, taxonomy.RoleMCPServer, "module:mcp"), true // never echo the raw module name
 		}
 		return Recognition{}, false
 	}

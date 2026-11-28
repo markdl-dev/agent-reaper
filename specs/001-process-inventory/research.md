@@ -49,9 +49,13 @@
   flags (`--headless`, `--remote-debugging-port`, `--user-data-dir`, `--type=`), (5)
   environment marker **key names** (`CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`,
   `CODEX_MANAGED_BY_NPM`/`CODEX_*` keys, `OPENCLAW_SERVICE_MARKER`, `OPENCLAW_LAUNCHD_LABEL`,
-  `HERMES_SPAWN`, `HERMES_SUPERVISED_CHILD`, `HERMES_HOME`, `HERDR_ENV`, `TMUX`), and (6)
+  `HERMES_SPAWN`, `HERMES_SUPERVISED_CHILD`, `HERMES_SESSION_ID`, `HERDR_ENV`, `TMUX`), and (6)
   ancestry (role inherited from nearest recognised ancestor). Arbitrary argv substrings are
   never used.
+- **Excluded marker**: `HERMES_HOME` is not used — shell profiles commonly export it, so
+  it would label unrelated detached processes as Hermes workers and widen orphan candidacy.
+  `HERDR_ENV`/`TMUX` mark multiplexer-pane sessions (protected). Recognition rule IDs are a
+  fixed vocabulary and never echo raw argv tokens.
 - **Dev-server program identities**: vite, next, nuxt, astro, webpack / webpack-dev-server,
   esbuild (`--serve`, `--service`), parcel, remix, wrangler, http-server, serve,
   `python -m http.server`, uvicorn, gunicorn, flask, rails server.

@@ -323,3 +323,21 @@ func TestInterpreterPathWithSpaces(t *testing.T) {
 		t.Errorf("got %s/%s", r.Harness, r.Role)
 	}
 }
+
+// Pass 19: rules never echo raw argv; documented marker keys are recognised.
+func TestRuleVocabularyAndMarkers(t *testing.T) {
+	m := fp(800, 9, "/usr/bin/python3", []string{"python3", "-m", "mcp_hunter2secret"})
+	if r := recognize(m, proc.NewFakeSnapshot(1000, 501, time.Now(), m)); strings.Contains(r.Rule, "hunter2") || r.Role != taxonomy.RoleMCPServer {
+		t.Errorf("rule %q role %s", r.Rule, r.Role)
+	}
+	for key, h := range map[string]taxonomy.Harness{"OPENCLAW_LAUNCHD_LABEL": taxonomy.HarnessOpenClaw, "TMUX": taxonomy.HarnessTmux, "HERDR_ENV": taxonomy.HarnessHerdr} {
+		p := fp(801, 1, "/usr/bin/make", []string{"make"}, key)
+		if r := recognize(p, proc.NewFakeSnapshot(1000, 501, time.Now(), p)); r.Harness != h {
+			t.Errorf("%s: %s", key, r.Harness)
+		}
+	}
+	hh := fp(802, 1, "/usr/bin/make", []string{"make"}, "HERMES_HOME")
+	if r := recognize(hh, proc.NewFakeSnapshot(1000, 501, time.Now(), hh)); r.Harness != taxonomy.HarnessNone {
+		t.Errorf("HERMES_HOME must not be a marker: %s", r.Harness)
+	}
+}

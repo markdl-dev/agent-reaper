@@ -89,7 +89,7 @@ func WriteExplain(w io.Writer, r *classify.Result, it *classify.Item) error {
 	}
 	fmt.Fprintf(w, "\nRecognition: %s / %s", it.Harness, it.Role)
 	if it.Rule != "" {
-		fmt.Fprintf(w, " (rule %s)", it.Rule)
+		fmt.Fprintf(w, " (rule %s)", displayPath(it.Rule))
 	}
 	fmt.Fprintf(w, "\nLineage: %s   Activity: %s\n", it.Lineage, it.Activity)
 	prot, evidence, missing := sanitized(it)

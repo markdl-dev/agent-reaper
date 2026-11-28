@@ -522,3 +522,11 @@ func TestSupervisedDescendantBlocksTree(t *testing.T) {
 	r2 := classify(t, nil, orphanMCP(3801, "CLAUDECODE"), fp(3802, 3801, "/usr/bin/python3", []string{"python3", "-m", "browser_harness.daemon"}, "HERMES_SPAWN"))
 	want(t, r2, 3801, taxonomy.VerdictOrphanCandidate)
 }
+
+// Pass 19: a detached process from a multiplexer pane is protected.
+func TestPaneMarkerProtected(t *testing.T) {
+	p := fp(3900, 1, "/usr/bin/make", []string{"make"}, "TMUX")
+	if it := want(t, classify(t, nil, p), 3900, taxonomy.VerdictProtected); it.Protection.Class != taxonomy.ClassMultiplexer {
+		t.Errorf("class %s", it.Protection.Class)
+	}
+}
