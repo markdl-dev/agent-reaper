@@ -69,8 +69,8 @@ orphan trees, decoys are listed as excluded with reasons, and no fixture receive
 4. **Given** a candidate that was idle in one activity sample but busy in another during the
    stability window, **When** the operator runs `plan`, **Then** it is excluded as not
    consistently idle.
-5. **Given** an orphan tree with one descendant that is protected, unreadable, not agent-related
-   or of a category whose mode does not permit planning, **When** the operator runs `plan`,
+5. **Given** an orphan tree with one descendant that is protected, unreadable, attached to a
+   terminal or of a category whose mode does not permit planning, **When** the operator runs `plan`,
    **Then** the whole tree is excluded and the blocking descendant and reason are shown.
 6. **Given** the operator passes `--only` with specific process ids, **When** the plan is
    created, **Then** only trees rooted at those processes can appear (subject to whole-tree
@@ -337,11 +337,13 @@ applying the plan re-confirms the threshold rather than idleness.
   rules and current policy, and it was idle in every one of the repeated activity samples taken
   across the configured stability window.
 - **FR-010**: A tree MUST comprise the root and all of its descendants at planning time. Every
-  descendant MUST be agent-related (F01 recognition), owned by the invoking user, fully read,
-  unprotected, not managed by the service manager, idle in every stability sample, not an agent
-  session, gateway, multiplexer or container/VM runtime, and of a category whose mode permits
-  planning. Any condition that is false or cannot be established for any descendant MUST
-  exclude the whole tree, with the blocking members and reasons shown.
+  descendant MUST be agent-related (F01 recognition, including F01's attribution of an orphaned
+  worker's unrecognised descendants to its tree), owned by the invoking user, fully read,
+  unprotected, not managed by the service manager, idle in every stability sample, without a
+  controlling terminal, past the start-up grace period, not an agent session, gateway,
+  multiplexer, terminal or container/VM runtime, and of a category whose mode permits planning.
+  Any condition that is false or cannot be established for any descendant MUST exclude the
+  whole tree, with the blocking members and reasons shown.
 - **FR-011**: Built-in protected classes (F01 FR-012, including children claimed by a live
   harness supervisor or session) and operator protection rules MUST make a process untargetable
   by every path, including `--only`, `--runaway` and escalation; active named overrides MUST be
@@ -350,7 +352,9 @@ applying the plan re-confirms the threshold rather than idleness.
   names the owning harness.
 - **FR-012**: Every member MUST be assigned exactly one category from its own role:
   `orphans` (agent subprocesses, helpers and MCP servers), `browsers` (headless or automation
-  browsers) or `dev-servers`; a tree's category is its root's. Explicitly selected runaway trees
+  browsers) or `dev-servers`; a member without a recognised role of its own (an unrecognised
+  descendant attributed by F01) takes its tree's category; a tree's category is its root's.
+  Explicitly selected runaway trees
   MUST be category `runaways`, and their members' own categories MUST also permit the action.
 - **FR-013**: A runaway candidate MUST satisfy every `orphan-candidate` condition except
   idleness and MUST exceed at least one configured threshold — resident memory, sustained CPU
