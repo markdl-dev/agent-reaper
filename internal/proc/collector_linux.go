@@ -154,6 +154,7 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 		SubreaperPIDs:   map[int]bool{},
 	}
 	startOf := func(e statEntry) time.Time { return boot.Add(ticksToDuration(e.startTicks)) }
+	exeRead := map[int]bool{}
 	for pid, e := range t0 {
 		dir := filepath.Join(c.root, strconv.Itoa(pid))
 		uid, err := readUID(filepath.Join(dir, "status"))
@@ -177,11 +178,14 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 			// Keep every field that was read; details are complete only when all were.
 			if err3 == nil {
 				p.Executable = exe // raw; redacted only when rendered
+				exeRead[pid] = true
 			}
 			if err1 == nil {
 				p.Argv = r.Argv(splitNUL(cmd))
 			}
 			switch {
+			case err3 != nil:
+				p.ReadError = "executable unreadable: " + err3.Error()
 			case err1 != nil:
 				p.ReadError = "process details unreadable: " + err1.Error()
 			case err2 != nil:
@@ -235,17 +239,20 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 			delete(snap.Processes, pid)
 			continue
 		}
-		exeBefore, exeAfter := "", ""
-		if p.UID == snap.CurrentUID && p.Executable != p.Comm { // executable was read
-			exeBefore = p.Executable
-			exeAfter, _ = os.Readlink(filepath.Join(c.root, strconv.Itoa(pid), "exe"))
-		}
 		uidAfter, uerr := readUID(filepath.Join(c.root, strconv.Itoa(pid), "status"))
 		if uerr != nil { // exited between reads: gone, not changed
 			delete(snap.Processes, pid)
 			continue
 		}
-		if uidAfter != p.UID || !startOf(e).Equal(p.StartTime) || !SameImage(p.Comm, e.comm, exeBefore, exeAfter, false) {
+		exeBefore, exeAfter := "", ""
+		revalidated := true
+		if exeRead[pid] {
+			exeBefore = p.Executable
+			var rerr error
+			exeAfter, rerr = os.Readlink(filepath.Join(c.root, strconv.Itoa(pid), "exe"))
+			revalidated = rerr == nil // cannot confirm the image: fail closed
+		}
+		if !revalidated || uidAfter != p.UID || !startOf(e).Equal(p.StartTime) || !SameImage(p.Comm, e.comm, exeBefore, exeAfter, false) {
 			delete(snap.Processes, pid)
 			snap.Changed[pid] = true
 			continue

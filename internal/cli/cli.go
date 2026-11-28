@@ -66,13 +66,23 @@ type options struct {
 	verdicts   []string
 	help       bool
 	version    bool
+	set        map[string]bool // flags given on the command line
+}
+
+// commandFlags lists the flags each command accepts besides --help.
+var commandFlags = map[string]map[string]bool{
+	"scan":    {"policy": true, "json": true, "no-color": true, "all": true, "sample": true, "verdict": true},
+	"explain": {"policy": true, "json": true, "no-color": true, "sample": true},
+	"doctor":  {"policy": true, "json": true, "no-color": true},
+	"version": {},
+	"help":    {},
 }
 
 var valueFlags = map[string]bool{"policy": true, "sample": true, "verdict": true}
 var boolFlags = map[string]bool{"json": true, "no-color": true, "all": true, "help": true, "h": true, "version": true}
 
 func parse(args []string) (*options, error) {
-	o := &options{}
+	o := &options{set: map[string]bool{}}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
@@ -88,6 +98,7 @@ func parse(args []string) (*options, error) {
 			continue
 		}
 		name, val, hasVal := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		o.set[name] = true
 		switch {
 		case valueFlags[name]:
 			if !hasVal {
@@ -154,6 +165,14 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "agent-reaper: %v\n\n%s", err, usage)
 		return ExitUsage
+	}
+	if allowed, known := commandFlags[o.cmd]; known {
+		for f := range o.set {
+			global := f == "help" || f == "h" || f == "version"
+			if !global && !allowed[f] {
+				return usageErr(stderr, fmt.Sprintf("flag --%s is not supported by %s", f, o.cmd))
+			}
+		}
 	}
 	if o.version || o.cmd == "version" {
 		fmt.Fprintf(stdout, "agent-reaper %s (%s/%s)\n", Version, runtime.GOOS, runtime.GOARCH)

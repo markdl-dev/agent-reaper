@@ -83,3 +83,17 @@ func TestParse(t *testing.T) {
 		t.Errorf("no args: %d", code)
 	}
 }
+
+// Pass 8: flags a command does not support are usage errors.
+func TestPerCommandFlags(t *testing.T) {
+	withFake(t, proc.NewFakeSnapshot(1, 501, time.Now()), nil)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	for _, args := range [][]string{{"explain", "1", "--all"}, {"explain", "1", "--verdict", "unknown"}, {"doctor", "--sample", "1s"}, {"doctor", "--all"}, {"version", "--json"}} {
+		if code, _, se := run(args...); code != ExitUsage || !strings.Contains(se, "not supported") {
+			t.Errorf("%v: code %d %q", args, code, se)
+		}
+	}
+	if code, so, _ := run("scan", "--version"); code != ExitOK || !strings.Contains(so, "agent-reaper") {
+		t.Errorf("global --version: %d", code)
+	}
+}

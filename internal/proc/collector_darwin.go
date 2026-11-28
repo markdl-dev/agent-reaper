@@ -183,19 +183,19 @@ func (darwinCollector) Collect(ctx context.Context, opt Options) (*Snapshot, err
 			delete(snap.Processes, pid)
 			continue
 		}
-		exeAfter := ""
+		exeBefore, exeAfter := "", ""
+		revalidated := true
 		if p.DetailsReadable {
+			exeBefore = p.Executable
+			revalidated = false
 			if buf, err := unix.SysctlRaw("kern.procargs2", pid); err == nil {
 				if pa, err := ParseProcArgs2(buf); err == nil {
-					exeAfter = pa.Executable
+					exeAfter, revalidated = pa.Executable, true
 				}
 			}
 		}
-		exeBefore := ""
-		if p.DetailsReadable {
-			exeBefore = p.Executable
-		}
-		if e.uid != p.UID || !e.start.Equal(p.StartTime) || !SameImage(p.Comm, e.comm, exeBefore, exeAfter, true) {
+		// A failed executable re-read cannot confirm the image: fail closed.
+		if !revalidated || e.uid != p.UID || !e.start.Equal(p.StartTime) || !SameImage(p.Comm, e.comm, exeBefore, exeAfter, true) {
 			delete(snap.Processes, pid)
 			snap.Changed[pid] = true
 			continue

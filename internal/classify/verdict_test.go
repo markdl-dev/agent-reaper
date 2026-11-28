@@ -448,3 +448,11 @@ func TestSupervisorMustShareUID(t *testing.T) {
 	helper := fp(3001, 1, "/usr/bin/python3", []string{"python3", "-m", "browser_harness.daemon"}, "HERMES_SPAWN")
 	want(t, classify(t, nil, sup, helper), 3001, taxonomy.VerdictOrphanCandidate)
 }
+
+// Pass 8: a zombie harness session is not a live supervisor.
+func TestZombieSupervisorIgnored(t *testing.T) {
+	sup := fp(3100, 1, "/usr/bin/python3", []string{"python3", "~/.local/bin/hermes", "gateway"})
+	sup.State = proc.StateZombie
+	helper := fp(3101, 1, "/usr/bin/python3", []string{"python3", "-m", "browser_harness.daemon"}, "HERMES_SPAWN")
+	want(t, classify(t, nil, sup, helper), 3101, taxonomy.VerdictOrphanCandidate)
+}

@@ -105,6 +105,9 @@ func Classify(s *proc.Snapshot, pol *policy.Policy) *Result {
 		}
 		// Any live gateway or session (attached, detached or service-managed) is a
 		// supervisor whose marked children must not be treated as orphans.
+		if p := it.Process; p.State == proc.StateZombie || p.State == proc.StateStopped {
+			continue // an exited (zombie) or stopped harness supervises nothing
+		}
 		if it.Role == taxonomy.RoleGateway || it.Role == taxonomy.RoleSession {
 			c.supervisors[supervisorKey{it.Harness, it.Process.UID}] = it.Process.PID
 		}
