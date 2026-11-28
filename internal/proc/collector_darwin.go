@@ -207,6 +207,7 @@ func (darwinCollector) Collect(ctx context.Context, opt Options) (*Snapshot, err
 			delete(snap.Processes, pid)
 			snap.Changed[pid] = true
 			snap.ChangedPPID[pid] = p.PPID
+			snap.LatePPID[pid] = e.ppid // the replacement is an uninspected process too
 			continue
 		}
 		// Parent and state may legitimately change; keep the later view.

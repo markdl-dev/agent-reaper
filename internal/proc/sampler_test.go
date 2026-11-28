@@ -126,3 +126,13 @@ func TestSensitiveNeverRenders(t *testing.T) {
 		}
 	}
 }
+
+// Pass 23: Linux's deleted-executable suffix is normalised.
+func TestNormalizeLinuxExe(t *testing.T) {
+	if got := NormalizeLinuxExe("/usr/bin/codex (deleted)"); got != "/usr/bin/codex" {
+		t.Errorf("got %q", got)
+	}
+	if got := NormalizeLinuxExe("/usr/bin/node"); got != "/usr/bin/node" {
+		t.Errorf("got %q", got)
+	}
+}

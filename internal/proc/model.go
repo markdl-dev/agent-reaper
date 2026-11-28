@@ -4,6 +4,7 @@ package proc
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
@@ -209,3 +210,7 @@ func TicksToDurationHz(ticks, hz uint64) time.Duration {
 	}
 	return time.Duration(ticks/hz)*time.Second + time.Duration(ticks%hz)*time.Second/time.Duration(hz)
 }
+
+// NormalizeLinuxExe removes the " (deleted)" suffix Linux appends to
+// /proc/<pid>/exe when the running executable has been unlinked.
+func NormalizeLinuxExe(exe string) string { return strings.TrimSuffix(exe, " (deleted)") }

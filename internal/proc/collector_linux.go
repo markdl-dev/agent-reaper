@@ -174,7 +174,7 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 		} else {
 			// Read the executable first; the second identity read re-reads it,
 			// so an exec during the cmdline/environ reads is detected.
-			exe, err3 := os.Readlink(filepath.Join(dir, "exe"))
+			exe, err3 := readExe(filepath.Join(dir, "exe"))
 			cmd, err1 := os.ReadFile(filepath.Join(dir, "cmdline"))
 			env, err2 := os.ReadFile(filepath.Join(dir, "environ"))
 			// Keep every field that was read; details are complete only when all were.
@@ -258,13 +258,14 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 		if exeRead[pid] {
 			exeBefore = p.Executable
 			var rerr error
-			exeAfter, rerr = os.Readlink(filepath.Join(c.root, strconv.Itoa(pid), "exe"))
+			exeAfter, rerr = readExe(filepath.Join(c.root, strconv.Itoa(pid), "exe"))
 			revalidated = rerr == nil // cannot confirm the image: fail closed
 		}
 		if !revalidated || uidAfter != p.UID || !startOf(e).Equal(p.StartTime) || !SameImage(p.Comm, e.comm, exeBefore, exeAfter, false) {
 			delete(snap.Processes, pid)
 			snap.Changed[pid] = true
 			snap.ChangedPPID[pid] = p.PPID
+			snap.LatePPID[pid] = e.ppid // the replacement is an uninspected process too
 			continue
 		}
 		if b, ok := cpu0[pid]; ok && opt.SampleWindow > 0 {
@@ -294,3 +295,10 @@ func splitNUL(b []byte) []string {
 }
 
 func ticksToDuration(ticks uint64) time.Duration { return TicksToDurationHz(ticks, clkTck) }
+
+// readExe reads /proc/<pid>/exe, removing the " (deleted)" suffix Linux adds
+// when the running executable has been unlinked (e.g. after an upgrade).
+func readExe(path string) (string, error) {
+	exe, err := os.Readlink(path)
+	return NormalizeLinuxExe(exe), err
+}

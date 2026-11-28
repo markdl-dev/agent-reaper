@@ -139,3 +139,14 @@ func TestDoctorWriteError(t *testing.T) {
 		t.Errorf("code %d, stderr %q", code, se.String())
 	}
 }
+
+// Pass 23: usage errors win over policy-path resolution failures.
+func TestUsageBeforePolicyPath(t *testing.T) {
+	t.Setenv("HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "relative")
+	for _, args := range [][]string{{"bogus"}, {"explain", "abc"}, {"scan", "extra"}, {"explain"}} {
+		if code, _, _ := run(args...); code != ExitUsage {
+			t.Errorf("%v: exit %d, want 2", args, code)
+		}
+	}
+}

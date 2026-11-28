@@ -549,3 +549,17 @@ func TestForeignUnreadableProtected(t *testing.T) {
 		t.Errorf("class %s", it.Protection.Class)
 	}
 }
+
+// Pass 23: a reused PID whose replacement joined the tree blocks the root.
+func TestReplacementChildBlocksTree(t *testing.T) {
+	me := fp(self, 8999, "/usr/local/bin/agent-reaper", []string{"agent-reaper"})
+	sh := fp(8999, 1, "/bin/zsh", []string{"zsh"})
+	root := orphanMCP(4200, "CLAUDECODE")
+	s := proc.NewFakeSnapshot(self, 501, time.Now(), me, sh, root)
+	s.Changed[4201] = true
+	s.ChangedPPID[4201] = 77 // old process belonged elsewhere
+	s.LatePPID[4201] = 4200  // its replacement is a child of the orphan root
+	if it := Classify(s, nil).Items[4200]; it.Verdict != taxonomy.VerdictUnknown {
+		t.Errorf("root: %s", it.Verdict)
+	}
+}

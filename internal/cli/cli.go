@@ -212,6 +212,26 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		}
 		return ExitOK
 	}
+	// Syntax first: bad commands and arguments are usage errors (exit 2) even
+	// when the default policy path cannot be resolved.
+	pid := 0
+	switch o.cmd {
+	case "scan", "doctor":
+		if len(o.positional) > 0 {
+			return usageErr(stderr, o.cmd+" takes no arguments")
+		}
+	case "explain":
+		if len(o.positional) != 1 {
+			return usageErr(stderr, "explain needs exactly one <pid>")
+		}
+		n, err := strconv.Atoi(o.positional[0])
+		if err != nil || n <= 0 {
+			return usageErr(stderr, "explain: <pid> must be a positive integer")
+		}
+		pid = n
+	default:
+		return usageErr(stderr, "unknown command "+strconv.Quote(o.cmd))
+	}
 	if !o.policySet {
 		p, err := paths.System().PolicyFile()
 		if err != nil {
@@ -224,23 +244,10 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	defer cancel()
 	switch o.cmd {
 	case "scan":
-		if len(o.positional) > 0 {
-			return usageErr(stderr, "scan takes no arguments")
-		}
 		return runScan(ctx, o, stdout, stderr)
 	case "explain":
-		if len(o.positional) != 1 {
-			return usageErr(stderr, "explain needs exactly one <pid>")
-		}
-		pid, err := strconv.Atoi(o.positional[0])
-		if err != nil || pid <= 0 {
-			return usageErr(stderr, "explain: <pid> must be a positive integer")
-		}
 		return runExplain(ctx, o, pid, stdout, stderr)
 	case "doctor":
-		if len(o.positional) > 0 {
-			return usageErr(stderr, "doctor takes no arguments")
-		}
 		caps := doctor.Run(ctx, doctor.System(runtime.GOOS, o.policy, o.policySet))
 		code := ExitOK
 		for _, cp := range caps {
