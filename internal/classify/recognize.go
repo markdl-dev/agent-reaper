@@ -37,6 +37,7 @@ var envMarkers = []struct {
 	{"CLAUDE_CODE_ENTRYPOINT", taxonomy.HarnessClaude, taxonomy.RoleSubprocess},
 	{"CODEX_SANDBOX", taxonomy.HarnessCodex, taxonomy.RoleSubprocess},
 	{"CODEX_SANDBOX_NETWORK_DISABLED", taxonomy.HarnessCodex, taxonomy.RoleSubprocess},
+	{"CODEX_MANAGED_BY_NPM", taxonomy.HarnessCodex, taxonomy.RoleSubprocess},
 	{"OPENCLAW_SERVICE_MARKER", taxonomy.HarnessOpenClaw, taxonomy.RoleHelper},
 	{"HERMES_SPAWN", taxonomy.HarnessHermes, taxonomy.RoleHelper},
 	{"HERMES_SUPERVISED_CHILD", taxonomy.HarnessHermes, taxonomy.RoleHelper},
@@ -59,7 +60,10 @@ var serviceHarness = map[string]taxonomy.Harness{
 // devServer describes when a multipurpose CLI is running a server: allow lists
 // the server subcommands ("" = no subcommand); deny lists non-server ones; a
 // rule with neither means every invocation is a server.
-type devServer struct{ allow, deny map[string]bool }
+type devServer struct {
+	allow, deny map[string]bool
+	opts        *argSpec // global options that may precede the subcommand
+}
 
 func set(xs ...string) map[string]bool {
 	m := map[string]bool{}
@@ -84,20 +88,29 @@ var devServers = map[string]devServer{
 	"serve":              {},
 	"uvicorn":            {},
 	"gunicorn":           {},
-	"flask":              {allow: set("run")},
+	"flask":              {allow: set("run"), opts: &flaskSpec},
 	"http.server":        {},
 	"rails":              {allow: set("server", "s")},
 }
 
-// serves reports whether name with the given immediate subcommand runs a server.
-func serves(name string, positionals []string) bool {
+var flaskSpec = argSpec{value: set("--app", "-A", "--env-file", "-e"), boolean: set("--debug", "--no-debug")}
+
+// serves reports whether the program runs a server, using its subcommand
+// (found after any modelled global options; unmodelled options fail closed).
+func serves(name string, prog program) bool {
 	d, ok := devServers[name]
 	if !ok {
 		return false
 	}
 	sub := ""
-	if len(positionals) > 0 {
-		sub = positionals[0]
+	if len(prog.positionals) > 0 {
+		sub = prog.positionals[0]
+	} else if d.opts != nil && len(prog.rest) > 0 {
+		s, _, ok := firstProgram(prog.rest, *d.opts)
+		if !ok {
+			return false
+		}
+		sub = s
 	}
 	switch {
 	case d.allow != nil:
@@ -143,7 +156,8 @@ func normalizedArgv(p *proc.Process) []string {
 // program describes what an interpreter or launcher is actually running.
 type program struct {
 	identity    string   // script path, package, or module ("module:x")
-	positionals []string // non-option arguments after the identity
+	positionals []string // the subcommand immediately after the identity, if any
+	rest        []string // every token after the identity
 	launcher    bool
 }
 
@@ -316,7 +330,7 @@ func scriptOf(lb string, argv []string) program {
 	args := argv[1:]
 	if strings.HasPrefix(lb, "python") {
 		if mod, rest, ok := pythonModule(args); ok {
-			return program{identity: "module:" + mod, positionals: positionals(rest)}
+			return program{identity: "module:" + mod, positionals: positionals(rest), rest: rest}
 		}
 	}
 	spec, ok := interpreterSpec(lb)
@@ -332,7 +346,7 @@ func scriptOf(lb string, argv []string) program {
 			return program{}
 		}
 	}
-	return program{identity: id, positionals: positionals(rest)}
+	return program{identity: id, positionals: positionals(rest), rest: rest}
 }
 
 // positionals returns the subcommand immediately following a program identity,
@@ -376,7 +390,7 @@ func launcherProgram(argv []string) (program, bool) {
 	if !ok {
 		return program{launcher: true}, true // recognised launcher, unknown program: no identity
 	}
-	return program{identity: id, positionals: positionals(rest), launcher: true}, true
+	return program{identity: id, positionals: positionals(rest), rest: rest, launcher: true}, true
 }
 
 // packageName strips a version from a package spec, keeping any scope:
@@ -526,7 +540,7 @@ func indexOf(argv []string, s string) int {
 func recognizeProgram(p *proc.Process, prog program) (Recognition, bool) {
 	id := prog.identity
 	if mod, ok := strings.CutPrefix(id, "module:"); ok {
-		if serves(mod, prog.positionals) {
+		if serves(mod, prog) {
 			return rec(taxonomy.HarnessDevServer, taxonomy.RoleDevServer, "module:"+mod), true
 		}
 		if mcpTokenRe.MatchString(mod) {
@@ -551,7 +565,7 @@ func recognizeProgram(p *proc.Process, prog program) (Recognition, bool) {
 	if mcpTokenRe.MatchString(id) || (len(prog.positionals) > 0 && prog.positionals[0] == "mcp") {
 		return rec(markerHarness(p, taxonomy.HarnessMCP), taxonomy.RoleMCPServer, "program:mcp"), true
 	}
-	if serves(name, prog.positionals) {
+	if serves(name, prog) {
 		return rec(taxonomy.HarnessDevServer, taxonomy.RoleDevServer, "program:"+name), true
 	}
 	return Recognition{}, false
@@ -560,6 +574,23 @@ func recognizeProgram(p *proc.Process, prog program) (Recognition, bool) {
 var browserNames = map[string]bool{
 	"google chrome": true, "google chrome for testing": true, "chromium": true, "chrome": true,
 	"chrome-headless-shell": true, "headless_shell": true, "microsoft edge": true, "brave browser": true,
+}
+
+// managedProfile reports a harness-managed browser profile (OpenClaw keeps its
+// managed Chrome profile under <state>/browser/<profile>/user-data).
+func managedProfile(argv []string) bool {
+	for i, a := range argv {
+		dir := ""
+		if v, ok := strings.CutPrefix(a, "--user-data-dir="); ok {
+			dir = v
+		} else if a == "--user-data-dir" && i+1 < len(argv) {
+			dir = argv[i+1]
+		}
+		if dir != "" && strings.Contains(dir, "/.openclaw") && strings.Contains(dir, "/browser/") {
+			return true
+		}
+	}
+	return false
 }
 
 func recognizeBrowser(exe string, argv []string) (Recognition, bool) {
@@ -572,7 +603,8 @@ func recognizeBrowser(exe string, argv []string) (Recognition, bool) {
 	lexe := strings.ToLower(exe)
 	automationPath := strings.Contains(lexe, "ms-playwright") || strings.Contains(lexe, "puppeteer") ||
 		strings.Contains(lexe, "chrome-headless-shell") || strings.Contains(lexe, "for testing")
-	automationFlag := hasFlag(argv, "--headless", "--remote-debugging-port", "--remote-debugging-pipe", "--enable-automation")
+	automationFlag := hasFlag(argv, "--headless", "--remote-debugging-port", "--remote-debugging-pipe", "--enable-automation") ||
+		managedProfile(argv)
 	if root && (automationPath || automationFlag) {
 		return rec(taxonomy.HarnessBrowser, taxonomy.RoleBrowser, "browser:automation"), true
 	}

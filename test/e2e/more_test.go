@@ -182,4 +182,12 @@ func TestDoctor(t *testing.T) {
 	if after := tree(t, e.home); after != before {
 		t.Errorf("doctor wrote files:\n%s", after)
 	}
+	// Invalid policy: full report still printed, exit 4 (contract).
+	bad := e.writePolicy("version = = 1")
+	for _, args := range [][]string{{"doctor", "--policy", bad}, {"doctor", "--json", "--policy", bad}} {
+		r := e.run(args...)
+		if r.code != 4 || !strings.Contains(r.stdout, "policy-file") {
+			t.Errorf("%v: exit %d, report present=%v", args, r.code, strings.Contains(r.stdout, "policy-file"))
+		}
+	}
 }

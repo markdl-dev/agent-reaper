@@ -262,3 +262,27 @@ func TestNativeGatewayVersionedPackages(t *testing.T) {
 		t.Error("packageName")
 	}
 }
+
+// Pass 13: flask global options, managed browser profiles, codex npm marker.
+func TestFlaskOptionsManagedProfileCodexMarker(t *testing.T) {
+	fl := fp(500, 9, "/usr/bin/python3", []string{"python3", "-m", "flask", "--app", "myapp", "run"})
+	if r := recognize(fl, proc.NewFakeSnapshot(1000, 501, time.Now(), fl)); r.Role != taxonomy.RoleDevServer {
+		t.Errorf("flask --app run: %s", r.Role)
+	}
+	routes := fp(501, 9, "/usr/bin/python3", []string{"python3", "-m", "flask", "--app", "myapp", "routes"})
+	if r := recognize(routes, proc.NewFakeSnapshot(1000, 501, time.Now(), routes)); r.Role == taxonomy.RoleDevServer {
+		t.Error("flask routes is not a server")
+	}
+	ch := fp(502, 1, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", []string{"Google Chrome", "--user-data-dir=/Users/x/.openclaw-stable/browser/main/user-data"})
+	if r := recognize(ch, proc.NewFakeSnapshot(1000, 501, time.Now(), ch)); r.Role != taxonomy.RoleBrowser {
+		t.Errorf("managed profile chrome: %s", r.Role)
+	}
+	user := fp(503, 1, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", []string{"Google Chrome", "--user-data-dir=/Users/x/Library/Application Support/Google/Chrome"})
+	if r := recognize(user, proc.NewFakeSnapshot(1000, 501, time.Now(), user)); r.Harness != taxonomy.HarnessNone {
+		t.Errorf("user chrome profile recognised: %s", r.Harness)
+	}
+	cx := fp(504, 1, "/usr/bin/make", []string{"make"}, "CODEX_MANAGED_BY_NPM")
+	if r := recognize(cx, proc.NewFakeSnapshot(1000, 501, time.Now(), cx)); r.Harness != taxonomy.HarnessCodex {
+		t.Errorf("codex npm marker: %s", r.Harness)
+	}
+}

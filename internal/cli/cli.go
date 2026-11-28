@@ -242,11 +242,20 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			return usageErr(stderr, "doctor takes no arguments")
 		}
 		caps := doctor.Run(ctx, doctor.System(runtime.GOOS, o.policy, o.policySet))
+		code := ExitOK
+		for _, cp := range caps {
+			if cp.Name == "policy-file" && cp.Status == doctor.Unavailable {
+				code = ExitPolicy // full report is still printed; scripts see the policy error
+			}
+		}
 		if o.json {
-			return writeJSON(stdout, stderr, map[string]any{"schema_version": report.SchemaVersion, "capabilities": caps})
+			if rc := writeJSON(stdout, stderr, map[string]any{"schema_version": report.SchemaVersion, "capabilities": caps}); rc != ExitOK {
+				return rc
+			}
+			return code
 		}
 		doctor.Write(stdout, caps)
-		return ExitOK
+		return code
 	default:
 		return usageErr(stderr, "unknown command "+strconv.Quote(o.cmd))
 	}
