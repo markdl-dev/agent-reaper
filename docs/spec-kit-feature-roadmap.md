@@ -24,8 +24,14 @@ own feature directories; the mapping is recorded below once created.
 4. Background/unattended behaviour (scheduler, hooks) comes after every
    category it could trigger exists with the same gates.
 5. Cloud/remote providers and release packaging come last.
-6. Each slice ships as one native feature, one GitHub issue, one PR, gated by CI
-   on the exact PR head and a completed full review loop.
+6. Each slice is one cohesive native Spec Kit feature tracked by one parent GitHub
+   issue and delivered through one or more independently safe, reviewable PRs
+   (small features stay one PR). Multi-PR features plan their increments in
+   `plan.md`/`tasks.md` before implementation; safety controls merge before or
+   with the effects they guard; every PR is gated by required CI on its exact head
+   and an independent full review; the parent issue closes only after aggregate
+   feature acceptance (constitution v1.1.0; decision record
+   `docs/decisions/0001-multi-pr-delivery.md`).
 
 ## Decision Gates
 
@@ -63,7 +69,7 @@ own feature directories; the mapping is recorded below once created.
 - **Completion:** live read-only scan of a real host completes; fixture tests show
   live-parent MCP, gateway-like daemon, decoy argv text and multiplexer are never
   `orphan-candidate`; redaction tests pass; CI green.
-- **Status:** in review (PR #12).
+- **Status:** merged (PR #12).
 
 ### F02 — Process cleanup plans with revalidated execution and audit
 
@@ -409,12 +415,12 @@ dependency references an earlier slice; F01 has no prerequisites.
 
 ## Native Feature Mapping
 
-| Roadmap ID | Native directory | Issue | PR |
+| Roadmap ID | Native directory | Parent issue | PRs (increments) |
 | --- | --- | --- | --- |
-| F01 | `specs/001-process-inventory` | #1 | #12 |
+| F01 | `specs/001-process-inventory` | #1 | #12 (single PR) |
 
 ## Recommended Starting Invocation
 
 ```text
-/start-spec-feat docs/spec-kit-feature-roadmap.md F01 — Read-only agent process inventory and explanation. Respect its outcome, inclusions, exclusions, dependencies (none), the cross-cutting constraints CC-1…CC-12, and the cited PP/INV source items.
+/start-spec-feat docs/spec-kit-feature-roadmap.md F02 — Process cleanup plans with revalidated execution and audit. Respect its outcome, inclusions, exclusions, dependency on F01 (merged), the cross-cutting constraints CC-1…CC-12 and the cited PP/INV source items; if delivered in several PRs, plan the increments in plan.md/tasks.md per constitution v1.1.0.
 ```
