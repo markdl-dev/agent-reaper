@@ -84,7 +84,9 @@ var (
 	// Values consume shell escapes ("abc\ def", "a\"b") so no suffix survives.
 	// Names start after whitespace or shell punctuation (|, ;, &, parentheses,
 	// backticks, $( ), so "a|API_TOKEN=x" and "(--password x)" are covered.
-	namedOption = regexp.MustCompile(`(^|[\s|;&()<>` + "`" + `])(--?[A-Za-z0-9][A-Za-z0-9_.\-]*)(=|\s+)("(?:\\.|[^"\\])*"|'[^']*'|(?:\\.|[^\s"'&;|<>()])+)`)
+	// optionName finds option names after whitespace or shell punctuation; the
+	// value is read separately (see maskOptions) so names never overlap values.
+	optionName  = regexp.MustCompile(`(^|[\s|;&()<>` + "`" + `])(--?[A-Za-z0-9][A-Za-z0-9_.\-]*)`)
 	envInString = regexp.MustCompile(`(^|[^A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)=("(?:\\.|[^"\\])*"|'[^']*'|(?:\\.|[^\s"'&;|<>()])+)`)
 )
 
@@ -117,7 +119,7 @@ func (r *Redactor) Argv(argv []string) []string {
 
 // String redacts secrets inside free text and shortens home-directory paths.
 func (r *Redactor) String(s string) string {
-	s = maskNamed(s, namedOption, 2, 4)
+	s = maskOptions(s)
 	s = maskNamed(s, envInString, 2, 3)
 	s = urlUserinfo.ReplaceAllString(s, "${1}"+Mask+"@")
 	s = maskNamed(s, queryParam, 2, 3)                  // same vocabulary as option names (SecretName)
@@ -135,6 +137,96 @@ func (r *Redactor) String(s string) string {
 		return Mask
 	})
 	return r.Path(sanitize(s))
+}
+
+// maskOptions masks the value of every secret-named option embedded in free
+// text: "--name=value" masks value; "--name value" masks the next shell token
+// whatever it looks like (fail closed, matching Argv).
+func maskOptions(s string) string {
+	idx := optionName.FindAllStringSubmatchIndex(s, -1)
+	if idx == nil {
+		return s
+	}
+	type span struct{ start, end int }
+	var spans []span
+	for _, m := range idx {
+		ns, ne := m[4], m[5]
+		if !SecretName(s[ns:ne]) {
+			continue
+		}
+		vs := ne
+		if vs < len(s) && s[vs] == '=' {
+			vs++
+		} else {
+			for vs < len(s) && (s[vs] == ' ' || s[vs] == '\t' || s[vs] == '\n' || s[vs] == '\r') {
+				vs++
+			}
+			if vs == ne { // no separator: the name is just a prefix of something else
+				continue
+			}
+		}
+		ve := shellTokenEnd(s, vs)
+		if ve > vs {
+			spans = append(spans, span{vs, ve})
+		}
+	}
+	if len(spans) == 0 {
+		return s
+	}
+	var b strings.Builder
+	last := 0
+	for _, sp := range spans {
+		if sp.start < last {
+			continue
+		}
+		b.WriteString(s[last:sp.start])
+		val := s[sp.start:sp.end]
+		if n := len(val); n >= 2 && (val[0] == '"' || val[0] == '\'') && val[n-1] == val[0] {
+			b.WriteByte(val[0])
+			b.WriteString(Mask)
+			b.WriteByte(val[0])
+		} else {
+			b.WriteString(Mask)
+		}
+		last = sp.end
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// shellTokenEnd returns the end of the shell token starting at i, honouring
+// single/double quotes and backslash escapes; unquoted whitespace and shell
+// metacharacters end the token.
+func shellTokenEnd(s string, i int) int {
+	for i < len(s) {
+		switch c := s[i]; {
+		case c == '\\' && i+1 < len(s):
+			i += 2
+		case c == '\'':
+			j := strings.IndexByte(s[i+1:], '\'')
+			if j < 0 {
+				return len(s)
+			}
+			i += j + 2
+		case c == '"':
+			k := i + 1
+			for k < len(s) && s[k] != '"' {
+				if s[k] == '\\' {
+					k++
+				}
+				k++
+			}
+			if k >= len(s) {
+				return len(s)
+			}
+			i = k + 1
+		case strings.IndexByte(" \t\n\r&;|<>()", c) >= 0:
+			return i
+		default:
+			i++
+		}
+	}
+	return i
 }
 
 // maskBase64Slash masks Base64 tokens containing '/' or '+' that have upper

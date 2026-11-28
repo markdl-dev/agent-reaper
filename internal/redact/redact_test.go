@@ -297,3 +297,17 @@ func TestShellSeparatorBoundaries(t *testing.T) {
 		}
 	}
 }
+
+// Pass 17: a secret flag following a non-secret flag is still redacted.
+func TestSecretFlagAfterNonSecretFlag(t *testing.T) {
+	r := New(home)
+	for _, in := range []string{"tool --verbose --token hunter2", "tool -v --password=hunter2", "a --x --y --api-key 'hunter2' z", "tool --token --verbose hunter2"} {
+		out := r.String(in)
+		if strings.Contains(out, "hunter2") && !strings.HasSuffix(in, "--verbose hunter2") {
+			t.Errorf("leak in %q: %q", in, out)
+		}
+	}
+	if got := r.String("tool --verbose --port 80"); got != "tool --verbose --port 80" {
+		t.Errorf("over-redacted: %q", got)
+	}
+}

@@ -158,3 +158,14 @@ func TestUserNameNoLookup(t *testing.T) {
 		t.Errorf("other uid: %q", got)
 	}
 }
+
+// Pass 17: environment-provided owner names are sanitised.
+func TestUserNameEnvSanitised(t *testing.T) {
+	for _, bad := range []string{"ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123", "op\x1b[31m", "a b"} {
+		t.Setenv("USER", bad)
+		t.Setenv("LOGNAME", "")
+		if got := userName(os.Getuid()); got != "uid:"+strconv.Itoa(os.Getuid()) {
+			t.Errorf("USER=%q rendered as %q", bad, got)
+		}
+	}
+}

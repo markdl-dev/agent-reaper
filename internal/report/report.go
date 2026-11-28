@@ -99,7 +99,9 @@ func (d Document) MarshalJSON() ([]byte, error) {
 func userName(uid int) string {
 	if uid == os.Getuid() {
 		for _, k := range []string{"USER", "LOGNAME"} {
-			if n := os.Getenv(k); n != "" && !strings.ContainsAny(n, " /\t\n") {
+			// Caller-controlled: use it only if the redactor leaves it unchanged
+			// (no secret shapes, control bytes or separators).
+			if n := os.Getenv(k); n != "" && !strings.ContainsAny(n, " /\t\n") && redact.New("").String(n) == n {
 				return n
 			}
 		}
