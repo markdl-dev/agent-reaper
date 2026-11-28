@@ -42,7 +42,8 @@ func want(t *testing.T, r *Result, pid int, verdict string) *Item {
 }
 
 func orphanMCP(pid int, env ...string) *proc.Process {
-	return fp(pid, 1, "/opt/homebrew/bin/node", []string{"npm exec @modelcontextprotocol/server-memory"}, env...)
+	// Real argv (not a rewritten title): the interpreter runs an MCP package script.
+	return fp(pid, 1, "/opt/homebrew/bin/node", []string{"node", "/x/node_modules/@modelcontextprotocol/server-memory/dist/index.js"}, env...)
 }
 
 func TestGenuineOrphanCandidate(t *testing.T) {
@@ -585,4 +586,16 @@ func TestInheritedRuleSource(t *testing.T) {
 	if it.Protection.Source != pol.Source || it.Protection.Rule != "b" {
 		t.Errorf("protection %+v", it.Protection)
 	}
+}
+
+// Pass 29: identity from a rewritten process title never yields a candidate.
+func TestTitleIdentityNotCandidate(t *testing.T) {
+	titled := fp(4500, 1, "/opt/homebrew/bin/node", []string{"npm exec @modelcontextprotocol/server-memory"})
+	it := want(t, classify(t, nil, titled), 4500, taxonomy.VerdictUnknown)
+	if !it.FromTitle || it.Role != taxonomy.RoleMCPServer {
+		t.Errorf("FromTitle=%v role=%s", it.FromTitle, it.Role)
+	}
+	// Real argv (not a title) still allows candidacy.
+	real := fp(4501, 1, "/opt/homebrew/bin/node", []string{"node", "/x/node_modules/@modelcontextprotocol/server-memory/dist/index.js"}, "CLAUDECODE")
+	want(t, classify(t, nil, real), 4501, taxonomy.VerdictOrphanCandidate)
 }

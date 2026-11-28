@@ -17,7 +17,7 @@ import (
 
 func result(t *testing.T) *classify.Result {
 	t.Helper()
-	orphan := proc.FakeProcess(100, 1, 501, "/opt/homebrew/bin/node", []string{"npm exec @x/mcp-server"}, "CLAUDECODE")
+	orphan := proc.FakeProcess(100, 1, 501, "/opt/homebrew/bin/node", []string{"node", "/x/node_modules/@x/mcp-server/index.js"}, "CLAUDECODE")
 	other := proc.FakeProcess(101, 1, 501, "/bin/cat", []string{"cat"})
 	pol, err := policy.Parse([]byte("version = 1\n[[override]]\nname = \"lab\"\nunprotect_class = \"multiplexer\"\nreason = \"why\"\n"))
 	if err != nil {
@@ -117,7 +117,7 @@ func TestRuleSourceShortened(t *testing.T) {
 		t.Fatal(err)
 	}
 	pol.Source = home + "/.config/agent-reaper/policy.toml"
-	p := proc.FakeProcess(400, 1, 501, "/opt/homebrew/bin/node", []string{"npm exec @x/mcp-server"}, "CLAUDECODE")
+	p := proc.FakeProcess(400, 1, 501, "/opt/homebrew/bin/node", []string{"node", "/x/node_modules/@x/mcp-server/index.js"}, "CLAUDECODE")
 	r := classify.Classify(proc.NewFakeSnapshot(9, 501, time.Now(), p), pol)
 	var j, e bytes.Buffer
 	_ = WriteJSON(&j, r, Filter{})
@@ -135,7 +135,7 @@ func TestOverrideTextSanitised(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := proc.FakeProcess(500, 1, 501, "/opt/homebrew/bin/node", []string{"npm exec @x/mcp-server"}, "CLAUDECODE")
+	p := proc.FakeProcess(500, 1, 501, "/opt/homebrew/bin/node", []string{"node", "/x/node_modules/@x/mcp-server/index.js"}, "CLAUDECODE")
 	r := classify.Classify(proc.NewFakeSnapshot(9, 501, time.Now(), p), pol)
 	var j, tb, e, ej bytes.Buffer
 	_ = WriteJSON(&j, r, Filter{})

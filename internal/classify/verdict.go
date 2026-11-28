@@ -388,6 +388,11 @@ func (c *classifier) decide(it *Item) {
 		return
 	}
 	it.add("detached", "launching parent exited; reparented to init", "process-table", Supports)
+	if it.FromTitle {
+		it.miss("identity", "role derived only from a rewritten process title (process-controlled)", "recognition")
+		it.set(taxonomy.VerdictUnknown, "identity derived only from a rewritten process title")
+		return
+	}
 	if !taxonomy.WorkerRole(it.Role) {
 		it.set(taxonomy.VerdictUnknown, fmt.Sprintf("detached %s (%s); abandonment cannot be established", it.Role, it.Harness))
 		return

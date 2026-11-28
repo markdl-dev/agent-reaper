@@ -41,7 +41,7 @@ func TestExplainIdentityChangedAndGone(t *testing.T) {
 }
 
 func TestExplainShowsUnknownReasons(t *testing.T) {
-	p := proc.FakeProcess(77, 1, 501, "/opt/homebrew/bin/node", []string{"npm exec @x/mcp-server"}, "CLAUDECODE")
+	p := proc.FakeProcess(77, 1, 501, "/opt/homebrew/bin/node", []string{"node", "/x/node_modules/@x/mcp-server/index.js"}, "CLAUDECODE")
 	p.CPUPercent = nil
 	s := proc.NewFakeSnapshot(1, 501, time.Now(), p)
 	s.SamplingAvailable = false

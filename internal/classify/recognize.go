@@ -17,6 +17,10 @@ type Recognition struct {
 	Role      taxonomy.Role
 	Rule      string
 	Inherited bool
+	// FromTitle is set when the harness/role came only from a rewritten
+	// process title (argv[0] not naming the executable), which the process
+	// controls; such identity never supports orphan candidacy (FR-007).
+	FromTitle bool
 }
 
 var none = Recognition{Harness: taxonomy.HarnessNone, Role: taxonomy.RoleNone}
@@ -170,8 +174,8 @@ func base(p string) string { return path.Base(strings.TrimRight(p, "/")) }
 
 // normalizedArgv re-splits a process title (e.g. "npm exec pkg") that node
 // wrote into argv[0].
-func normalizedArgv(p *proc.Process) []string {
-	argv := []string(p.IdentityArgv)
+func normalizedArgv(p *proc.Process) (argv []string, titled bool) {
+	argv = []string(p.IdentityArgv)
 	if len(argv) == 0 {
 		argv = p.Argv
 	}
@@ -179,9 +183,36 @@ func normalizedArgv(p *proc.Process) []string {
 	// rewritten title (not the executable path or name) is re-split.
 	isExe := len(argv) > 0 && (argv[0] == p.Executable || base(argv[0]) == base(p.Executable))
 	if len(argv) > 0 && !isExe && strings.Contains(argv[0], " ") && interpreterRe.MatchString(base(p.Executable)) {
-		return append(strings.Fields(argv[0]), argv[1:]...)
+		return append(strings.Fields(argv[0]), argv[1:]...), true
 	}
-	return argv
+	return argv, false
+}
+
+// recognize derives harness and role from the process's own identity and
+// marker keys; identity that depends on a rewritten title is flagged.
+func recognize(p *proc.Process, s *proc.Snapshot) Recognition {
+	argv, titled := normalizedArgv(p)
+	r := recognizeArgv(p, s, argv)
+	if titled {
+		// Recompute without the title: if the outcome differs, the title alone
+		// established it.
+		plain := append([]string{p.Executable}, argv[min(len(argv), len(strings.Fields(firstArg(p)))):]...)
+		if r0 := recognizeArgv(p, s, plain); r0.Harness != r.Harness || r0.Role != r.Role {
+			r.FromTitle = true
+		}
+	}
+	return r
+}
+
+func firstArg(p *proc.Process) string {
+	argv := []string(p.IdentityArgv)
+	if len(argv) == 0 {
+		argv = p.Argv
+	}
+	if len(argv) == 0 {
+		return ""
+	}
+	return argv[0]
 }
 
 // program describes what an interpreter or launcher is actually running.
@@ -502,13 +533,12 @@ func rec(h taxonomy.Harness, r taxonomy.Role, rule string) Recognition {
 	return Recognition{Harness: h, Role: r, Rule: rule}
 }
 
-// recognize derives harness and role from the process's own identity and
-// marker keys. Ancestry inheritance happens in Classify.
-func recognize(p *proc.Process, s *proc.Snapshot) Recognition {
+// recognizeArgv derives harness and role from the executable, the given
+// argument vector and marker keys. Ancestry inheritance happens in Classify.
+func recognizeArgv(p *proc.Process, s *proc.Snapshot, argv []string) Recognition {
 	exe := p.Executable
 	b := base(exe)
 	lb := strings.ToLower(b)
-	argv := normalizedArgv(p)
 
 	if h, ok := multiplexers[lb]; ok {
 		return rec(h, taxonomy.RoleMultiplexer, "exe:"+lb)
