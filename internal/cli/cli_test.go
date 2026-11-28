@@ -150,3 +150,19 @@ func TestUsageBeforePolicyPath(t *testing.T) {
 		}
 	}
 }
+
+// Pass 24: doctor reports a degraded environment instead of exiting early;
+// sub-resolution --sample is a usage error.
+func TestDoctorWithoutHomeAndSampleResolution(t *testing.T) {
+	withFake(t, proc.NewFakeSnapshot(1, 501, time.Now()), nil)
+	t.Setenv("HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "relative")
+	code, so, _ := run("doctor")
+	if !strings.Contains(so, "policy-file") || !strings.Contains(so, "cannot determine the default policy location") {
+		t.Errorf("doctor without HOME: code %d\n%s", code, so)
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if code, _, se := run("scan", "--sample", "1ns"); code != ExitUsage || !strings.Contains(se, "cannot resolve") {
+		t.Errorf("--sample 1ns: %d %q", code, se)
+	}
+}

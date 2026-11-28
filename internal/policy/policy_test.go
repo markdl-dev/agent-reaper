@@ -149,3 +149,28 @@ func TestExpandHome(t *testing.T) {
 		t.Fatalf("expand: %+v", p.Protect)
 	}
 }
+
+// Pass 24: windows that cannot resolve the idle threshold are rejected.
+func TestSamplingResolution(t *testing.T) {
+	for _, src := range []string{
+		"version = 1\n[sampling]\nwindow = \"1ns\"\n",
+		"version = 1\n[sampling]\nwindow = \"500ms\"\n",
+		"version = 1\n[sampling]\nidle_cpu_percent = 0.0\n",
+	} {
+		if _, err := Parse([]byte(src)); err == nil {
+			t.Errorf("accepted: %q", src)
+		}
+	}
+	for _, src := range []string{
+		"version = 1\n[sampling]\nwindow = \"0s\"\n",
+		"version = 1\n[sampling]\nwindow = \"500ms\"\nidle_cpu_percent = 2.0\n",
+		"version = 1\n[sampling]\nwindow = \"1s\"\n",
+	} {
+		if _, err := Parse([]byte(src)); err != nil {
+			t.Errorf("rejected %q: %v", src, err)
+		}
+	}
+	if MinWindowFor(1) != time.Second {
+		t.Errorf("MinWindowFor(1) = %s", MinWindowFor(1))
+	}
+}

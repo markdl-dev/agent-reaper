@@ -413,7 +413,8 @@ func (r *Redactor) Path(s string) string {
 			return b.String()
 		}
 		end := i + len(r.home)
-		if end == len(s) || s[end] == '/' || !isPathChar(s[end]) {
+		leading := i == 0 || (!isPathChar(s[i-1]) && s[i-1] != '/' && s[i-1] != '~')
+		if leading && (end == len(s) || s[end] == '/' || !isPathChar(s[end])) {
 			b.WriteString(s[:i])
 			b.WriteString("~")
 		} else {

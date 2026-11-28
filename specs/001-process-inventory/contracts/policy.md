@@ -6,8 +6,8 @@ TOML. Unknown keys, wrong types or out-of-bounds values are errors (exit 4).
 version = 1
 
 [sampling]
-window = "1s"             # 0s..10s; "0s" disables activity sampling
-idle_cpu_percent = 1.0    # 0..100
+window = "1s"             # "0s" disables sampling; otherwise >= 10ms*100/idle_cpu_percent (1s at 1%), <= 10s
+idle_cpu_percent = 1.0    # > 0 and <= 100
 
 [classify]
 grace_period = "10m"      # 5s..24h

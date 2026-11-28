@@ -39,9 +39,11 @@ type Probes struct {
 	Paths      paths.Env
 	PolicyPath string
 	Explicit   bool
-	Collect    func(ctx context.Context, opt proc.Options) (*proc.Snapshot, error)
-	Stat       func(string) (fs.FileInfo, error)
-	LookPath   func(string) (string, error)
+	// PolicyPathErr is set when the default policy location cannot be resolved.
+	PolicyPathErr error
+	Collect       func(ctx context.Context, opt proc.Options) (*proc.Snapshot, error)
+	Stat          func(string) (fs.FileInfo, error)
+	LookPath      func(string) (string, error)
 	// OpenReadOnly opens and immediately closes a path without reading it.
 	OpenReadOnly func(string) error
 }
@@ -130,6 +132,8 @@ func Run(ctx context.Context, pr Probes) []Capability {
 	}
 
 	switch p, err := policy.Load(pr.PolicyPath, pr.Explicit); {
+	case pr.PolicyPathErr != nil:
+		add("policy-file", Unavailable, "cannot determine the default policy location: "+pr.PolicyPathErr.Error())
 	case err != nil:
 		add("policy-file", Unavailable, err.Error())
 	case p.Source == "defaults":

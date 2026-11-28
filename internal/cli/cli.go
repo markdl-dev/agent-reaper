@@ -94,6 +94,7 @@ type options struct {
 	help       bool
 	version    bool
 	set        map[string]bool // flags given on the command line
+	policyErr  error           // default policy path could not be resolved (doctor only)
 }
 
 // commandFlags lists the flags each command accepts besides --help.
@@ -234,11 +235,15 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	}
 	if !o.policySet {
 		p, err := paths.System().PolicyFile()
-		if err != nil {
+		switch {
+		case err == nil:
+			o.policy = p
+		case o.cmd == "doctor":
+			o.policyErr = err // doctor reports a degraded environment instead of failing
+		default:
 			fmt.Fprintf(stderr, "agent-reaper: %v\n", err)
 			return ExitRuntime
 		}
-		o.policy = p
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -248,7 +253,9 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	case "explain":
 		return runExplain(ctx, o, pid, stdout, stderr)
 	case "doctor":
-		caps := doctor.Run(ctx, doctor.System(runtime.GOOS, o.policy, o.policySet))
+		pr := doctor.System(runtime.GOOS, o.policy, o.policySet)
+		pr.PolicyPathErr = o.policyErr
+		caps := doctor.Run(ctx, pr)
 		code := ExitOK
 		for _, cp := range caps {
 			if cp.Name == "policy-file" && cp.Status == doctor.Unavailable {
@@ -303,6 +310,10 @@ func loadAndCollect(ctx context.Context, o *options, stderr io.Writer) (*classif
 	}
 	window := pol.SamplingWindow
 	if o.sample != nil {
+		if err := policy.CheckWindow(*o.sample, pol.IdleCPUPercent); err != nil {
+			fmt.Fprintf(stderr, "agent-reaper: --sample: %v\n", strings.TrimPrefix(err.Error(), "policy: "))
+			return nil, ExitUsage
+		}
 		window = *o.sample
 	}
 	home, _ := os.UserHomeDir()

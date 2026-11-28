@@ -25,6 +25,29 @@ const (
 	MaxGrace  = 24 * time.Hour
 )
 
+// CPUTimeResolution is the coarsest CPU-time resolution of the collectors
+// (macOS ps reports centiseconds; Linux USER_HZ is 100).
+const CPUTimeResolution = 10 * time.Millisecond
+
+// MinWindowFor is the shortest sampling window that can resolve idlePercent:
+// one resolution tick must not exceed the idle threshold, otherwise a process
+// whose counter does not advance would look idle without evidence.
+func MinWindowFor(idlePercent float64) time.Duration {
+	return time.Duration(float64(CPUTimeResolution) * 100 / idlePercent)
+}
+
+// CheckWindow validates a sampling window against the idle threshold; 0
+// disables sampling (activity unknown).
+func CheckWindow(window time.Duration, idlePercent float64) error {
+	if window == 0 {
+		return nil
+	}
+	if min := MinWindowFor(idlePercent); window < min {
+		return errf("sampling window %s cannot resolve idle_cpu_percent %.2f; use 0s or at least %s", window, idlePercent, min)
+	}
+	return nil
+}
+
 // Rule adds protection; all non-empty matchers must match.
 type Rule struct {
 	Name         string `toml:"name"`
@@ -156,10 +179,13 @@ func Parse(b []byte) (*Policy, error) {
 	}
 	if f.Sampling.IdleCPUPercent != nil {
 		v := *f.Sampling.IdleCPUPercent
-		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 100 {
-			return nil, errf("sampling.idle_cpu_percent must be between 0 and 100")
+		if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 || v > 100 {
+			return nil, errf("sampling.idle_cpu_percent must be greater than 0 and at most 100")
 		}
 		p.IdleCPUPercent = v
+	}
+	if err := CheckWindow(p.SamplingWindow, p.IdleCPUPercent); err != nil {
+		return nil, err
 	}
 	if f.Classify.GracePeriod != nil {
 		d, err := time.ParseDuration(*f.Classify.GracePeriod)

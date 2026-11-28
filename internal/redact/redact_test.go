@@ -365,3 +365,18 @@ func TestUnverifiedArgv0(t *testing.T) {
 		t.Errorf("title rendering: %q", out)
 	}
 }
+
+// Pass 24: the home prefix is shortened only at a path boundary.
+func TestHomeLeadingBoundary(t *testing.T) {
+	r := New(home)
+	for in, want := range map[string]string{
+		"/backup/Users/alice/project": "/backup/Users/alice/project",
+		"x=/Users/alice/p":            "x=~/p",
+		"/Users/alice":                "~",
+		"http://h/Users/alice/x":      "http://h/Users/alice/x",
+	} {
+		if got := r.Path(in); got != want {
+			t.Errorf("Path(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
