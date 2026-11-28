@@ -116,7 +116,9 @@ func Run(ctx context.Context, pr Probes) []Capability {
 		}
 	}
 
-	if pr.GOOS == "darwin" {
+	if pr.GOOS == "darwin" && home == "" {
+		add("privacy-protected-folders", Unavailable, "cannot determine the home directory; privacy permission not probed")
+	} else if pr.GOOS == "darwin" {
 		// Opening (not listing) this directory requires Full Disk Access and never prompts.
 		db := filepath.Join(home, "Library", "Application Support", "com.apple.TCC")
 		switch err := pr.OpenReadOnly(db); {

@@ -91,7 +91,7 @@ func TestSanitizeAndTruncate(t *testing.T) {
 	}
 	long := []string{"tool"}
 	for i := 0; i < 100; i++ {
-		long = append(long, "/x/"+strings.Repeat("y", 100))
+		long = append(long, "--"+strings.Repeat("y", 100)) // option names are displayed
 	}
 	out := r.Argv(long)
 	total := 0
@@ -111,12 +111,12 @@ func TestSanitizeAndTruncate(t *testing.T) {
 func TestNoFalsePositivesOnOrdinaryArgs(t *testing.T) {
 	r := New(home)
 	in := []string{"node", "/opt/app/server.js", "--port=3000", "--host", "127.0.0.1", "build", "short-hash-abc123"}
-	want := []string{"node", "/opt/app/server.js", "--port=" + Mask, "--host", Mask, "build", Mask}
+	want := []string{"node", Mask, "--port=" + Mask, "--host", Mask, "build", Mask}
 	if got := r.Argv(in); strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("structural display: %q, want %q", got, want)
 	}
-	if got := r.Argv([]string{"npx", "-y", "@modelcontextprotocol/server-memory", "mcp"}); strings.Join(got, " ") != "npx -y @modelcontextprotocol/server-memory mcp" {
-		t.Errorf("scoped package and subcommand should stay visible: %q", got)
+	if got := r.Argv([]string{"npx", "-y", "@modelcontextprotocol/server-memory", "mcp"}); strings.Join(got, " ") != "npx -y "+Mask+" mcp" {
+		t.Errorf("package names are data; subcommands stay visible: %q", got)
 	}
 }
 
@@ -358,10 +358,10 @@ func TestUnverifiedArgv0(t *testing.T) {
 	if out := strings.Join(r.ArgvFor("/usr/bin/sleep", []string{"hunter2", "100"}), " "); strings.Contains(out, "hunter2") {
 		t.Errorf("custom argv[0] leaked: %q", out)
 	}
-	if out := strings.Join(r.ArgvFor("/opt/homebrew/bin/node", []string{"node", "/w/app.js"}), " "); out != "node /w/app.js" {
+	if out := strings.Join(r.ArgvFor("/opt/homebrew/bin/node", []string{"node", "/w/app.js"}), " "); out != "node "+Mask {
 		t.Errorf("verified basename argv[0] should show: %q", out)
 	}
-	if out := strings.Join(r.ArgvFor("/opt/homebrew/bin/node", []string{"npm exec @x/mcp-server --token t"}), " "); strings.Contains(out, " t") || !strings.HasPrefix(out, "npm exec @x/mcp-server") {
+	if out := strings.Join(r.ArgvFor("/opt/homebrew/bin/node", []string{"npm exec @x/mcp-server --token t"}), " "); strings.Contains(out, " t") || out != "npm exec "+Mask+" --token "+Mask {
 		t.Errorf("title rendering: %q", out)
 	}
 }
@@ -389,7 +389,24 @@ func TestArgv0PathAlias(t *testing.T) {
 			t.Errorf("alias leaked: %q -> %q", argv, out)
 		}
 	}
-	if out := strings.Join(r.ArgvFor("/usr/bin/node", []string{"/usr/bin/node", "/w/app.js"}), " "); out != "/usr/bin/node /w/app.js" {
+	if out := strings.Join(r.ArgvFor("/usr/bin/node", []string{"/usr/bin/node", "/w/app.js"}), " "); out != "/usr/bin/node "+Mask {
 		t.Errorf("exact path should show: %q", out)
+	}
+}
+
+// Pass 26: untrusted title tokens and positional paths are never displayed;
+// a verified argv[0] with spaces stays one token.
+func TestTitlePathsMaskedAndTrustedArgv0WithSpaces(t *testing.T) {
+	r := New(home)
+	if out := strings.Join(r.ArgvFor("/usr/bin/node", []string{"hunter2/node worker"}), " "); strings.Contains(out, "hunter2") {
+		t.Errorf("title path leaked: %q", out)
+	}
+	if out := strings.Join(r.ArgvFor("/usr/bin/tool", []string{"tool", "/tmp/hunter2/x", "@hunter2/pkg"}), " "); strings.Contains(out, "hunter2") {
+		t.Errorf("positional path/package leaked: %q", out)
+	}
+	exe := "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+	got := r.ArgvFor(exe, []string{exe, "--headless"})
+	if len(got) != 2 || got[0] != exe || got[1] != "--headless" {
+		t.Errorf("trusted argv[0] with spaces: %q", got)
 	}
 }

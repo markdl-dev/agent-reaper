@@ -103,13 +103,13 @@ var structuralWords = map[string]bool{
 
 var (
 	optionNameRe = regexp.MustCompile(`^--?[A-Za-z0-9][A-Za-z0-9_.\-]*$`)
-	scopedPkgRe  = regexp.MustCompile(`^@[A-Za-z0-9._\-]+/[A-Za-z0-9._\-]+(@[A-Za-z0-9._\-]+)?$`)
 )
 
 // Argv returns a fail-closed structural display of a command line: the
-// executable, option names, path-like tokens and known subcommands are shown;
-// every other value (option values, positional arguments, inline scripts) is
-// replaced by Mask. Secret detection is therefore not needed for argv values.
+// (verified) executable, option names and a fixed set of non-secret
+// subcommands are shown; every other token (values, positional arguments,
+// paths, package names, URLs, inline scripts) is replaced by Mask, so secret
+// detection is not needed for argv values.
 func (r *Redactor) Argv(argv []string) []string { return r.argv(argv, true) }
 
 // ArgvFor renders an argument vector observed for executable exe. argv[0] is
@@ -126,8 +126,8 @@ func (r *Redactor) argv(argv []string, argv0Trusted bool) []string {
 	out := make([]string, 0, len(argv))
 	maskNext := false
 	for i, a := range argv {
-		if i == 0 && argv0Trusted && !strings.HasPrefix(a, "-") && !strings.ContainsAny(a, " \t\n\r") {
-			out = append(out, r.String(a)) // the verified program path
+		if i == 0 && argv0Trusted && !strings.HasPrefix(a, "-") {
+			out = append(out, r.String(a)) // the verified program path, as one token
 			continue
 		}
 		toks := []string{a}
@@ -172,13 +172,10 @@ func (r *Redactor) structuralToken(a string, valueOfSecret bool) (string, bool) 
 			return name[:2] + Mask, SecretName(name)
 		}
 		return r.String(name), SecretName(name)
-	case strings.Contains(a, "://") || strings.ContainsAny(a, "=:"):
-		return Mask, false // URLs, assignments, host:port/user:pass forms
-	case scopedPkgRe.MatchString(a):
-		return r.String(a), false
-	case strings.Contains(a, "/"):
-		return r.String(a), false // paths: shown with secret-shape redaction
 	}
+	// Every other token — paths, package names, URLs, assignments, positional
+	// values — is process-controlled data and is never displayed. Identity is
+	// conveyed by the verified executable, harness, role and recognition rule.
 	return Mask, false
 }
 
