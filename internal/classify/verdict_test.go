@@ -574,3 +574,15 @@ func TestUnreadableLocalUnknown(t *testing.T) {
 		t.Error("missing evidence not recorded")
 	}
 }
+
+// Pass 27: inherited operator-rule protection names the policy file.
+func TestInheritedRuleSource(t *testing.T) {
+	pol, _ := policy.Parse([]byte("version = 1\n[[protect]]\nname = \"b\"\nexecutable = \"backupd\"\nreason = \"r\"\n"))
+	pol.Source = "/etc/agent-reaper/policy.toml"
+	parent := fp(4400, 8999, "/usr/local/bin/backupd", []string{"backupd"}, "CLAUDECODE")
+	child := fp(4401, 4400, "/bin/sh", []string{"sh"}, "CLAUDECODE")
+	it := want(t, classify(t, pol, parent, child), 4401, taxonomy.VerdictProtected)
+	if it.Protection.Source != pol.Source || it.Protection.Rule != "b" {
+		t.Errorf("protection %+v", it.Protection)
+	}
+}

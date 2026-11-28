@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
-	"strings"
 )
 
 // ProcArgs is the parsed content of a darwin kern.procargs2 buffer.
@@ -55,13 +54,16 @@ func ParseProcArgs2(buf []byte) (*ProcArgs, error) {
 		} else {
 			entry, rest = rest[:j], rest[j+1:]
 		}
-		key, val, ok := strings.Cut(string(entry), "=")
-		if !ok || key == "" {
+		// Convert only the key bytes: no string holding the value is created
+		// unless the key is allowlisted (spec FR-003).
+		eq := bytes.IndexByte(entry, '=')
+		if eq <= 0 {
 			continue
 		}
+		key := string(entry[:eq])
 		out.EnvKeys = append(out.EnvKeys, key)
 		if AllowlistedEnvValues[key] {
-			out.EnvIDs[key] = val
+			out.EnvIDs[key] = string(entry[eq+1:])
 		}
 	}
 	return out, nil

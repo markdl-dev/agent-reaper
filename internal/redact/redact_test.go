@@ -410,3 +410,10 @@ func TestTitlePathsMaskedAndTrustedArgv0WithSpaces(t *testing.T) {
 		t.Errorf("trusted argv[0] with spaces: %q", got)
 	}
 }
+
+// Pass 27: an untrusted argv[0] is masked even when dash-prefixed.
+func TestDashPrefixedUntrustedArgv0(t *testing.T) {
+	if out := strings.Join(New(home).ArgvFor("/usr/bin/x", []string{"--hunter2", "--v"}), " "); strings.Contains(out, "hunter2") {
+		t.Errorf("leak: %q", out)
+	}
+}

@@ -341,3 +341,11 @@ func TestRuleVocabularyAndMarkers(t *testing.T) {
 		t.Errorf("HERMES_HOME must not be a marker: %s", r.Harness)
 	}
 }
+
+// Pass 27: orphaned helpers with automation flags are recognised.
+func TestHelperAutomationFlags(t *testing.T) {
+	h := fp(900, 1, "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Helper (Renderer)", []string{"Google Chrome Helper (Renderer)", "--type=renderer", "--remote-debugging-port=9222"})
+	if r := recognize(h, proc.NewFakeSnapshot(1000, 501, time.Now(), h)); r.Role != taxonomy.RoleBrowser {
+		t.Errorf("got %s/%s", r.Harness, r.Role)
+	}
+}

@@ -197,7 +197,7 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 			default:
 				for _, kv := range splitNUL(env) {
 					if k, v, ok := strings.Cut(kv, "="); ok && k != "" {
-						p.EnvKeys = append(p.EnvKeys, k)
+						p.EnvKeys = append(p.EnvKeys, strings.Clone(k)) // never retain the value's allocation
 						if k == "XPC_SERVICE_NAME" && v != "" && v != "0" {
 							p.LaunchedUnder = r.String(v) // process-controlled value: sanitise + redact
 						}

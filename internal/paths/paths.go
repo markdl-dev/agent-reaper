@@ -20,10 +20,14 @@ func System() Env { return Env{Getenv: os.Getenv, GOOS: runtime.GOOS} }
 
 // Home returns the user's home directory.
 func (e Env) Home() (string, error) {
-	if h := e.Getenv("HOME"); h != "" {
-		return h, nil
+	h := e.Getenv("HOME")
+	switch {
+	case h == "":
+		return "", errors.New("HOME is not set")
+	case !filepath.IsAbs(h):
+		return "", errors.New("HOME is not an absolute path")
 	}
-	return "", errors.New("HOME is not set")
+	return h, nil
 }
 
 // ConfigDir is $XDG_CONFIG_HOME/agent-reaper or ~/.config/agent-reaper.

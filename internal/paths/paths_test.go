@@ -35,3 +35,10 @@ func TestPaths(t *testing.T) {
 		t.Errorf("XDG_STATE_HOME without HOME: %q %v", d, err)
 	}
 }
+
+// Pass 27: a relative HOME is rejected.
+func TestRelativeHomeRejected(t *testing.T) {
+	if _, err := env("darwin", map[string]string{"HOME": "."}).PolicyFile(); err == nil {
+		t.Error("relative HOME accepted")
+	}
+}

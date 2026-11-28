@@ -202,6 +202,8 @@ func dirCapability(pr Probes, add func(string, string, string), name, dir string
 		add(name, Unavailable, dir+": "+err.Error())
 	case !fi.IsDir():
 		add(name, Unavailable, dir+" exists but is not a directory")
+	case fi.Mode().Perm()&0o700 != 0o700:
+		add(name, Unavailable, fmt.Sprintf("%s permissions %#o lack owner read/write/execute; expected 0700", dir, fi.Mode().Perm()))
 	case fi.Mode().Perm()&0o077 != 0:
 		add(name, Partial, fmt.Sprintf("%s permissions %#o are too open; expected 0700", dir, fi.Mode().Perm()))
 	default:

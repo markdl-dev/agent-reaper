@@ -133,8 +133,8 @@ func (r *Redactor) argv(argv []string, argv0Trusted bool) []string {
 		toks := []string{a}
 		if i == 0 && strings.ContainsAny(a, " \t\n\r") {
 			toks = strings.Fields(a) // a rewritten process title: every word is a token
-		} else if i == 0 && !argv0Trusted && !strings.HasPrefix(a, "-") {
-			out = append(out, Mask) // an unverified program name is arbitrary text
+		} else if i == 0 && !argv0Trusted {
+			out = append(out, Mask) // an unverified program name is arbitrary text, whatever its prefix
 			continue
 		}
 		for _, t := range toks {

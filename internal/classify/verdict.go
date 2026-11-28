@@ -360,7 +360,12 @@ func (c *classifier) decide(it *Item) {
 			return
 		}
 		if class, rule, reason := c.ownProtection(ai); class == taxonomy.ClassGateway || class == taxonomy.ClassRuntime || class == taxonomy.ClassOperatorRule || class == taxonomy.ClassMultiplexer {
-			it.protect(class, rule, "ancestry", fmt.Sprintf("descendant of live %d (%s): %s", a.PID, name(a), reason))
+			src := "ancestry"
+			if class == taxonomy.ClassOperatorRule {
+				src = c.pol.Source // the rule is defined in the policy file
+			}
+			it.protect(class, rule, src, fmt.Sprintf("descendant of live %d (%s): %s", a.PID, name(a), reason))
+			it.add("ancestry", fmt.Sprintf("protection inherited from live ancestor %d (%s)", a.PID, name(a)), "ancestry", Blocks)
 			return
 		}
 	}

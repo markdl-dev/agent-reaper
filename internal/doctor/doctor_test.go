@@ -157,3 +157,17 @@ func TestDoctorPrivacyWithoutHome(t *testing.T) {
 		t.Errorf("probed=%v cap=%+v", probed, m["privacy-protected-folders"])
 	}
 }
+
+// Pass 27: owner permissions are validated.
+func TestDoctorOwnerPermissions(t *testing.T) {
+	pr := probes(t, "darwin")
+	pr.Stat = func(p string) (fs.FileInfo, error) {
+		if p == "/bin/ps" || p == "/bin/launchctl" {
+			return fakeInfo{mode: 0o755}, nil
+		}
+		return fakeInfo{mode: 0o600}, nil
+	}
+	if m := byName(Run(context.Background(), pr)); m["state-dir"].Status != Unavailable {
+		t.Errorf("0600 dir: %+v", m["state-dir"])
+	}
+}
