@@ -563,3 +563,14 @@ func TestReplacementChildBlocksTree(t *testing.T) {
 		t.Errorf("root: %s", it.Verdict)
 	}
 }
+
+// Pass 25: an unreadable same-user process is unknown, not not-agent.
+func TestUnreadableLocalUnknown(t *testing.T) {
+	n := fp(4300, 1, "node", nil)
+	n.DetailsReadable = false
+	n.ReadError = "process details unreadable: invalid argument"
+	it := want(t, classify(t, nil, n), 4300, taxonomy.VerdictUnknown)
+	if len(it.Missing) == 0 {
+		t.Error("missing evidence not recorded")
+	}
+}

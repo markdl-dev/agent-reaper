@@ -380,3 +380,16 @@ func TestHomeLeadingBoundary(t *testing.T) {
 		}
 	}
 }
+
+// Pass 25: path-like aliases never count as the executable's basename.
+func TestArgv0PathAlias(t *testing.T) {
+	r := New(home)
+	for _, argv := range [][]string{{"hunter2/node", "/w/app.js"}, {"/tmp/hunter2/node"}, {"hunter2"}} {
+		if out := strings.Join(r.ArgvFor("/usr/bin/node", argv), " "); strings.Contains(out, "hunter2") {
+			t.Errorf("alias leaked: %q -> %q", argv, out)
+		}
+	}
+	if out := strings.Join(r.ArgvFor("/usr/bin/node", []string{"/usr/bin/node", "/w/app.js"}), " "); out != "/usr/bin/node /w/app.js" {
+		t.Errorf("exact path should show: %q", out)
+	}
+}

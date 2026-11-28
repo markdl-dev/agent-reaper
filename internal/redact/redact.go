@@ -117,7 +117,8 @@ func (r *Redactor) Argv(argv []string) []string { return r.argv(argv, true) }
 // it names exe (same path or basename); otherwise it is treated like any other
 // value. Collectors must use ArgvFor.
 func (r *Redactor) ArgvFor(exe string, argv []string) []string {
-	trusted := len(argv) > 0 && exe != "" && (argv[0] == exe || path.Base(argv[0]) == path.Base(exe))
+	trusted := len(argv) > 0 && exe != "" &&
+		(argv[0] == exe || (!strings.Contains(argv[0], "/") && argv[0] == path.Base(exe)))
 	return r.argv(argv, trusted)
 }
 
@@ -132,6 +133,9 @@ func (r *Redactor) argv(argv []string, argv0Trusted bool) []string {
 		toks := []string{a}
 		if i == 0 && strings.ContainsAny(a, " \t\n\r") {
 			toks = strings.Fields(a) // a rewritten process title: every word is a token
+		} else if i == 0 && !argv0Trusted && !strings.HasPrefix(a, "-") {
+			out = append(out, Mask) // an unverified program name is arbitrary text
+			continue
 		}
 		for _, t := range toks {
 			disp, secretFlag := r.structuralToken(t, maskNext)

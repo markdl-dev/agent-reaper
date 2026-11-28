@@ -329,6 +329,12 @@ func (c *classifier) decide(it *Item) {
 			it.protect(taxonomy.ClassOperatorRule, r.Name, c.pol.Source, "operator protection rule "+r.Name+": "+r.Reason)
 			return
 		}
+		if !p.DetailsReadable {
+			// Without argv/environment, agent relatedness cannot be ruled out.
+			it.miss("details", "process details unreadable: "+p.ReadError, "procargs")
+			it.set(taxonomy.VerdictUnknown, "process details unreadable; agent relatedness cannot be established")
+			return
+		}
 		it.set(taxonomy.VerdictNotAgent, "not recognised as agent-related")
 		return
 	}

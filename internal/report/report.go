@@ -40,7 +40,8 @@ func (f Filter) include(it *classify.Item) bool {
 	// Default view: agent-related processes, plus agent-reaper itself. Other
 	// users' unrecognised processes are protected but only shown with --all or
 	// an explicit --verdict filter.
-	return it.AgentRelated || (it.Protection != nil && it.Protection.Class == taxonomy.ClassSelf)
+	return it.AgentRelated || it.Verdict == taxonomy.VerdictUnknown ||
+		(it.Protection != nil && it.Protection.Class == taxonomy.ClassSelf)
 }
 
 // ProcessJSON is one process in the JSON document.
