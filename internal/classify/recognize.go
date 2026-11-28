@@ -163,8 +163,14 @@ func base(p string) string { return path.Base(strings.TrimRight(p, "/")) }
 // normalizedArgv re-splits a process title (e.g. "npm exec pkg") that node
 // wrote into argv[0].
 func normalizedArgv(p *proc.Process) []string {
-	argv := p.Argv
-	if len(argv) > 0 && strings.Contains(argv[0], " ") && interpreterRe.MatchString(base(p.Executable)) {
+	argv := []string(p.IdentityArgv)
+	if len(argv) == 0 {
+		argv = p.Argv
+	}
+	// A real argv[0] can contain spaces when the executable path does; only a
+	// rewritten title (not the executable path or name) is re-split.
+	isExe := len(argv) > 0 && (argv[0] == p.Executable || base(argv[0]) == base(p.Executable))
+	if len(argv) > 0 && !isExe && strings.Contains(argv[0], " ") && interpreterRe.MatchString(base(p.Executable)) {
 		return append(strings.Fields(argv[0]), argv[1:]...)
 	}
 	return argv

@@ -45,7 +45,25 @@ var AllowlistedEnvValues = map[string]bool{
 	"XPC_SERVICE_NAME": true,
 }
 
-// Process is one observation (data-model.md Observation). Argv is always redacted.
+// Sensitive holds raw values (such as an unredacted argument vector) that are
+// used in memory for recognition only. They must never be rendered, logged or
+// stored; every formatting and marshalling path yields a fixed placeholder.
+type Sensitive []string
+
+// String implements fmt.Stringer.
+func (Sensitive) String() string { return "[sensitive]" }
+
+// GoString implements fmt.GoStringer.
+func (Sensitive) GoString() string { return "[sensitive]" }
+
+// MarshalJSON never emits the raw values.
+func (Sensitive) MarshalJSON() ([]byte, error) { return []byte(`"[sensitive]"`), nil }
+
+// MarshalText never emits the raw values.
+func (Sensitive) MarshalText() ([]byte, error) { return []byte("[sensitive]"), nil }
+
+// Process is one observation (data-model.md Observation). Argv is the
+// structural, redacted display form; IdentityArgv is raw and never rendered.
 type Process struct {
 	Identity        // Executable is the raw path; renderers must pass it through redact.Path
 	PPID            int
@@ -56,6 +74,7 @@ type Process struct {
 	RSSKiB          *int64
 	CPUPercent      *float64
 	Argv            []string
+	IdentityArgv    Sensitive
 	EnvKeys         []string
 	LaunchedUnder   string
 	ServiceLabel    string

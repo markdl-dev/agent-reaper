@@ -19,9 +19,9 @@ func TestArgvSecretFlags(t *testing.T) {
 		{[]string{"tool", "--client_secret=xyz"}, []string{"tool", "--client_secret=" + Mask}},
 		{[]string{"tool", "--auth", "--next"}, []string{"tool", "--auth", Mask}},
 		{[]string{"tool", "--password", "-hunter2"}, []string{"tool", "--password", Mask}},
-		{[]string{"tool", "--password", "--token", "s3"}, []string{"tool", "--password", Mask, Mask}},
-		{[]string{"env", "OPENAI_API_KEY=sk-live", "GITHUB_TOKEN=x", "PATH=/bin"}, []string{"env", "OPENAI_API_KEY=" + Mask, "GITHUB_TOKEN=" + Mask, "PATH=/bin"}},
-		{[]string{"tool", "--port", "8080"}, []string{"tool", "--port", "8080"}},
+		{[]string{"tool", "--password", "--token", "s3"}, []string{"tool", "--password", Mask}}, // adjacent masks merge
+		{[]string{"env", "OPENAI_API_KEY=sk-live", "GITHUB_TOKEN=x", "PATH=/bin"}, []string{"env", Mask}},
+		{[]string{"tool", "--port", "8080"}, []string{"tool", "--port", Mask}}, // structural: values are never shown
 	}
 	for _, c := range cases {
 		got := r.Argv(c.in)
@@ -86,20 +86,19 @@ func TestHomePath(t *testing.T) {
 
 func TestSanitizeAndTruncate(t *testing.T) {
 	r := New(home)
-	got := r.Argv([]string{"a\nb\x00c\xff"})
-	if strings.ContainsAny(got[0], "\n\x00") || !strings.Contains(got[0], `\n`) {
-		t.Errorf("not sanitized: %q", got[0])
+	if got := r.String("a\nb\x00c\xff"); strings.ContainsAny(got, "\n\x00") || !strings.Contains(got, `\n`) {
+		t.Errorf("not sanitized: %q", got)
 	}
-	long := make([]string, 0, 100)
+	long := []string{"tool"}
 	for i := 0; i < 100; i++ {
-		long = append(long, strings.Repeat("x", 100))
+		long = append(long, "/x/"+strings.Repeat("y", 100))
 	}
 	out := r.Argv(long)
 	total := 0
 	for _, a := range out {
-		total += len(a)
+		total += len(a) + 1
 	}
-	if total > MaxArgvBytes+len(TruncatedMarker) {
+	if total > MaxArgvBytes+len(TruncatedMarker)+1 {
 		t.Errorf("not truncated: %d bytes", total)
 	}
 	if out[len(out)-1] != TruncatedMarker {
@@ -107,12 +106,17 @@ func TestSanitizeAndTruncate(t *testing.T) {
 	}
 }
 
+// The structural display keeps the program, paths, option names and known
+// subcommands; every value is masked.
 func TestNoFalsePositivesOnOrdinaryArgs(t *testing.T) {
 	r := New(home)
 	in := []string{"node", "/opt/app/server.js", "--port=3000", "--host", "127.0.0.1", "build", "short-hash-abc123"}
-	got := r.Argv(in)
-	if strings.Join(got, " ") != strings.Join(in, " ") {
-		t.Errorf("ordinary args changed: %q", got)
+	want := []string{"node", "/opt/app/server.js", "--port=" + Mask, "--host", Mask, "build", Mask}
+	if got := r.Argv(in); strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("structural display: %q, want %q", got, want)
+	}
+	if got := r.Argv([]string{"npx", "-y", "@modelcontextprotocol/server-memory", "mcp"}); strings.Join(got, " ") != "npx -y @modelcontextprotocol/server-memory mcp" {
+		t.Errorf("scoped package and subcommand should stay visible: %q", got)
 	}
 }
 
@@ -149,23 +153,21 @@ func TestEmbeddedSecretOptions(t *testing.T) {
 			}
 		}
 	}
-	if got := strings.Join(r.Argv([]string{"sh", "-c", "run --verbose --port 80"}), " "); got != "sh -c run --verbose --port 80" {
-		t.Errorf("over-redacted: %q", got)
+	if got := strings.Join(r.Argv([]string{"sh", "-c", "run --verbose --port 80"}), " "); got != "sh -c "+Mask {
+		t.Errorf("inline scripts are masked whole: %q", got)
 	}
 }
 
-// Pass 3: quoted values in embedded commands are redacted, delimiters kept.
+// Pass 3: quoted values in embedded free text are redacted (quotes included).
 func TestQuotedEmbeddedValues(t *testing.T) {
 	r := New(home)
-	for in, want := range map[string]string{
-		`tool --password "hunter2" --x`:  `tool --password "` + Mask + `" --x`,
-		`tool --token='abc' ok`:          `tool --token='` + Mask + `' ok`,
-		`API_SECRET="s3cr3t" make`:       `API_SECRET="` + Mask + `" make`,
-		`tool --label "not a secret" ok`: `tool --label "not a secret" ok`,
-	} {
-		if got := r.String(in); got != want {
-			t.Errorf("String(%q) = %q, want %q", in, got, want)
+	for _, in := range []string{`tool --password "hunter2" --x`, `tool --token='hunter2' ok`, `API_SECRET="hunter2" make`} {
+		if got := r.String(in); strings.Contains(got, "hunter2") {
+			t.Errorf("leak: %q", got)
 		}
+	}
+	if got := r.String(`tool --label "not a secret" ok`); got != `tool --label "not a secret" ok` {
+		t.Errorf("over-redacted: %q", got)
 	}
 	out := strings.Join(r.Argv([]string{"sh", "-c", `tool --password "hunter2"`}), " ")
 	if strings.Contains(out, "hunter2") {
@@ -309,5 +311,29 @@ func TestSecretFlagAfterNonSecretFlag(t *testing.T) {
 	}
 	if got := r.String("tool --verbose --port 80"); got != "tool --verbose --port 80" {
 		t.Errorf("over-redacted: %q", got)
+	}
+}
+
+// Pass 18: quoted option tokens and ANSI-C quoted assignments in free text;
+// argv display is structural, so no argv value can leak.
+func TestQuotedOptionTokenAndANSICAssignment(t *testing.T) {
+	r := New(home)
+	for _, in := range []string{`tool '--password=hunter2'`, `API_TOKEN=$'hunter2' make`, `a "--token" hunter2`, `X_SECRET=ab'hunter2'cd y`} {
+		if got := r.String(in); strings.Contains(got, "hunter2") {
+			t.Errorf("free text leak in %q: %q", in, got)
+		}
+	}
+	tricky := [][]string{
+		{"sh", "-c", `tool '--password=hunter2'`},
+		{"tool", "--pw", "hunter2"},
+		{"mysql", "-p", "hunter2"},
+		{"tool", "hunter2"},
+		{"curl", "https://user:hunter2@host/x"},
+		{"npm exec pkg --password=hunter2"},
+	}
+	for _, argv := range tricky {
+		if out := strings.Join(r.Argv(argv), " "); strings.Contains(out, "hunter2") {
+			t.Errorf("argv leak for %q: %q", argv, out)
+		}
 	}
 }

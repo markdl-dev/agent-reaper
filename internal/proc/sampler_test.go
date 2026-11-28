@@ -1,6 +1,9 @@
 package proc
 
 import (
+	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -110,5 +113,16 @@ func TestParseLaunchctlListStrict(t *testing.T) {
 	}
 	if m, err := parseLaunchctlList([]byte("PID\tStatus\tLabel\n")); err != nil || len(m) != 0 {
 		t.Errorf("header-only must be valid and empty: %v %v", m, err)
+	}
+}
+
+// Pass 18: sensitive values never format or marshal.
+func TestSensitiveNeverRenders(t *testing.T) {
+	s := Sensitive{"tool", "--password", "hunter2"}
+	b, _ := json.Marshal(struct{ A Sensitive }{s})
+	for _, out := range []string{fmt.Sprint(s), fmt.Sprintf("%v %+v %#v %s", s, s, s, s), string(b)} {
+		if strings.Contains(out, "hunter2") {
+			t.Errorf("leak: %q", out)
+		}
 	}
 }

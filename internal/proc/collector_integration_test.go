@@ -2,6 +2,7 @@ package proc_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -37,8 +38,11 @@ func TestCollectorSeesFixture(t *testing.T) {
 	if strings.Contains(joined, "hunter2hunter2") {
 		t.Fatalf("argv not redacted: %q", joined)
 	}
-	if !strings.Contains(joined, "claude mcp") {
-		t.Fatalf("argv decoys missing: %q", joined)
+	if !strings.Contains(joined, "--token=[REDACTED]") || !strings.HasSuffix(joined, " mcp") {
+		t.Fatalf("structural argv unexpected: %q", joined)
+	}
+	if len(p.IdentityArgv) == 0 || fmt.Sprint(p.IdentityArgv) != "[sensitive]" {
+		t.Fatal("raw argv must be held for recognition and never format")
 	}
 	if p.HasTTY {
 		t.Fatal("fixture should have no controlling terminal")

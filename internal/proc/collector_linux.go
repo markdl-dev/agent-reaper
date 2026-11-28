@@ -183,7 +183,9 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 				exeRead[pid] = true
 			}
 			if err1 == nil {
-				p.Argv = r.Argv(splitNUL(cmd))
+				raw := splitNUL(cmd)
+				p.Argv = r.Argv(raw)
+				p.IdentityArgv = Sensitive(raw)
 			}
 			switch {
 			case err3 != nil:

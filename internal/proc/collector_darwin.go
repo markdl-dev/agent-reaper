@@ -105,6 +105,7 @@ func (darwinCollector) Collect(ctx context.Context, opt Options) (*Snapshot, err
 		} else {
 			p.Executable = pa.Executable // raw; redacted only when rendered
 			p.Argv = r.Argv(pa.Argv)
+			p.IdentityArgv = Sensitive(pa.Argv)
 			p.EnvKeys = pa.EnvKeys
 			if v := pa.EnvIDs["XPC_SERVICE_NAME"]; v != "" && v != "0" {
 				p.LaunchedUnder = r.String(v) // process-controlled value: sanitise + redact

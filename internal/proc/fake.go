@@ -29,6 +29,7 @@ func FakeProcess(pid, ppid, uid int, exe string, argv []string, env ...string) *
 		RSSKiB:          &rss,
 		CPUPercent:      &idle,
 		Argv:            argv,
+		IdentityArgv:    Sensitive(argv),
 		EnvKeys:         env,
 		DetailsReadable: true,
 	}

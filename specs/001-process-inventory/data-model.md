@@ -22,7 +22,8 @@ Equality: all four fields equal. Two snapshots disagree ⇒ process treated as g
 | RSSKiB | int? | nil when unavailable |
 | CPUPercent | float? | over sampling window; nil when unavailable |
 | Age | duration | now − StartTime |
-| Argv | []string | **redacted**, truncated (4 KiB total) |
+| Argv | []string | **structural display**: program path, option names, path tokens and known subcommands; every value masked; inline scripts masked whole; bounded (256 args / 4 KiB) |
+| IdentityArgv | sensitive []string | raw argv for recognition only; never rendered, logged or stored (formats as `[sensitive]`) |
 | EnvKeys | []string | key names only |
 | EnvIDs | map | values only for allowlist: `XPC_SERVICE_NAME` |
 | ServiceLabel | string? | from service manager job list (membership) |

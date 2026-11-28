@@ -315,3 +315,11 @@ func TestNodeLongOptionsAndViteOptions(t *testing.T) {
 		}
 	}
 }
+
+// Pass 18: an interpreter whose path contains spaces is not mistaken for a title.
+func TestInterpreterPathWithSpaces(t *testing.T) {
+	p := fp(700, 9, "/Users/me/My Tools/node", []string{"/Users/me/My Tools/node", "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js"})
+	if r := recognize(p, proc.NewFakeSnapshot(1000, 501, time.Now(), p)); r.Harness != taxonomy.HarnessClaude {
+		t.Errorf("got %s/%s", r.Harness, r.Role)
+	}
+}

@@ -61,8 +61,7 @@ func SecretName(name string) bool {
 }
 
 var (
-	envAssign = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)=`)
-	patterns  = []*regexp.Regexp{
+	patterns = []*regexp.Regexp{
 		regexp.MustCompile(`sk-(?:ant-|proj-)?[A-Za-z0-9_\-]{16,}`),
 		regexp.MustCompile(`gh[pousr]_[A-Za-z0-9]{20,}`),
 		regexp.MustCompile(`github_pat_[A-Za-z0-9_]{20,}`),
@@ -81,46 +80,106 @@ var (
 	// Standard-alphabet Base64 may contain '/'; it has no '.', '_' or '-', which
 	// keeps ordinary paths (and absolute/home paths, excluded below) intact.
 	base64Slash = regexp.MustCompile(`(^|[^A-Za-z0-9+/=._~\-])([A-Za-z0-9+][A-Za-z0-9+/]{30,}[A-Za-z0-9+/=]={0,2})`)
-	// Values consume shell escapes ("abc\ def", "a\"b") so no suffix survives.
-	// Names start after whitespace or shell punctuation (|, ;, &, parentheses,
-	// backticks, $( ), so "a|API_TOKEN=x" and "(--password x)" are covered.
-	// optionName finds option names after whitespace or shell punctuation; the
-	// value is read separately (see maskOptions) so names never overlap values.
-	optionName  = regexp.MustCompile(`(^|[\s|;&()<>` + "`" + `])(--?[A-Za-z0-9][A-Za-z0-9_.\-]*)`)
-	envInString = regexp.MustCompile(`(^|[^A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)=("(?:\\.|[^"\\])*"|'[^']*'|(?:\\.|[^\s"'&;|<>()])+)`)
+	// Free-text option and assignment names start after whitespace, quotes or
+	// shell punctuation; values are read with shell-token rules (shellTokenEnd)
+	// so names never overlap values and no quoted/escaped suffix survives.
+	optionName = regexp.MustCompile(`(^|[\s|;&()<>'"` + "`" + `])(--?[A-Za-z0-9][A-Za-z0-9_.\-]*)`)
+	envName    = regexp.MustCompile(`(^|[^A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)=`)
 )
 
-// Argv returns a redacted, sanitised and size-bounded copy of argv.
+// structuralWords are subcommands shown verbatim in argument displays; they
+// are never secrets.
+var structuralWords = map[string]bool{
+	"exec": true, "run": true, "dlx": true, "x": true, "gateway": true, "serve": true, "server": true,
+	"s": true, "dev": true, "start": true, "preview": true, "build": true, "mcp": true, "mcp-server": true,
+	"app-server": true, "stdio": true, "sse": true, "http": true, "daemon": true, "tunnel": true,
+	"agent": true, "resume": true, "chat": true, "watch": true, "test": true, "status": true,
+	"attach": true, "new": true, "help": true, "version": true, "list": true, "--": true,
+}
+
+var (
+	optionNameRe = regexp.MustCompile(`^--?[A-Za-z0-9][A-Za-z0-9_.\-]*$`)
+	scopedPkgRe  = regexp.MustCompile(`^@[A-Za-z0-9._\-]+/[A-Za-z0-9._\-]+(@[A-Za-z0-9._\-]+)?$`)
+)
+
+// Argv returns a fail-closed structural display of a command line: the
+// executable, option names, path-like tokens and known subcommands are shown;
+// every other value (option values, positional arguments, inline scripts) is
+// replaced by Mask. Secret detection is therefore not needed for argv values.
 func (r *Redactor) Argv(argv []string) []string {
 	out := make([]string, 0, len(argv))
 	maskNext := false
-	for _, a := range argv {
-		orig := a // raw: redaction must see real whitespace; String escapes control characters last
-		switch {
-		case maskNext:
-			a = Mask // the value of a secret-named option fails closed, whatever it looks like
-		case strings.HasPrefix(a, "-") && strings.Contains(a, "="):
-			name, _, _ := strings.Cut(a, "=")
-			if SecretName(name) {
-				a = name + "=" + Mask
-			}
-		case strings.HasPrefix(a, "-"):
-			// handled below via maskNext
-		default:
-			if m := envAssign.FindStringSubmatch(a); m != nil && SecretName(m[1]) {
-				a = m[1] + "=" + Mask
-			}
+	for i, a := range argv {
+		var toks []string
+		if i == 0 && !strings.HasPrefix(a, "-") && !strings.ContainsAny(a, " \t\n\r") {
+			out = append(out, r.String(a)) // the program path
+			continue
 		}
-		maskNext = strings.HasPrefix(orig, "-") && !strings.Contains(orig, "=") && SecretName(orig)
-		out = append(out, r.String(a))
+		if i == 0 {
+			toks = strings.Fields(a) // a rewritten process title: treat its words as tokens
+		} else {
+			toks = []string{a}
+		}
+		for k, t := range toks {
+			if i == 0 && k == 0 && !strings.HasPrefix(t, "-") {
+				out = append(out, r.String(t))
+				continue
+			}
+			disp, secretFlag := r.structuralToken(t, maskNext)
+			out = append(out, disp)
+			maskNext = secretFlag
+		}
 	}
-	return truncate(out)
+	return truncate(collapseMasks(out))
+}
+
+// structuralToken returns the display form of one argument and whether it is
+// a secret-named option whose next token is its value.
+func (r *Redactor) structuralToken(a string, valueOfSecret bool) (string, bool) {
+	switch {
+	case valueOfSecret:
+		return Mask, false
+	case a == "":
+		return a, false
+	case structuralWords[a]:
+		return a, false
+	case strings.ContainsAny(a, " \t\n\r"):
+		return Mask, false // inline scripts and titles embedded as values
+	case strings.HasPrefix(a, "-") && a != "-":
+		name, _, hasValue := strings.Cut(a, "=")
+		if !optionNameRe.MatchString(name) {
+			return Mask, false
+		}
+		if hasValue {
+			return name + "=" + Mask, false
+		}
+		return name, SecretName(name)
+	case strings.Contains(a, "://") || strings.ContainsAny(a, "=:"):
+		return Mask, false // URLs, assignments, host:port/user:pass forms
+	case scopedPkgRe.MatchString(a):
+		return r.String(a), false
+	case strings.Contains(a, "/"):
+		return r.String(a), false // paths: shown with secret-shape redaction
+	}
+	return Mask, false
+}
+
+// collapseMasks merges consecutive masked tokens.
+func collapseMasks(in []string) []string {
+	out := in[:0:0]
+	for _, t := range in {
+		if t == Mask && len(out) > 0 && out[len(out)-1] == Mask {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
 }
 
 // String redacts secrets inside free text and shortens home-directory paths.
 func (r *Redactor) String(s string) string {
 	s = maskOptions(s)
-	s = maskNamed(s, envInString, 2, 3)
+	s = maskAssignments(s)
 	s = urlUserinfo.ReplaceAllString(s, "${1}"+Mask+"@")
 	s = maskNamed(s, queryParam, 2, 3)                  // same vocabulary as option names (SecretName)
 	s = authHeader.ReplaceAllString(s, "${1}${2}"+Mask) // the whole header value, any scheme
@@ -139,6 +198,32 @@ func (r *Redactor) String(s string) string {
 	return r.Path(sanitize(s))
 }
 
+// maskAssignments masks NAME=value where NAME is secret-named; the value is the
+// whole shell token (quotes, $'...', escapes and adjacent fragments included).
+func maskAssignments(s string) string {
+	idx := envName.FindAllStringSubmatchIndex(s, -1)
+	if idx == nil {
+		return s
+	}
+	var b strings.Builder
+	last := 0
+	for _, m := range idx {
+		ns, ne, vs := m[4], m[5], m[1]
+		if vs < last || !SecretName(s[ns:ne]) {
+			continue
+		}
+		ve := shellTokenEnd(s, vs)
+		if ve == vs || s[vs:ve] == Mask {
+			continue
+		}
+		b.WriteString(s[last:vs])
+		b.WriteString(Mask)
+		last = ve
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
 // maskOptions masks the value of every secret-named option embedded in free
 // text: "--name=value" masks value; "--name value" masks the next shell token
 // whatever it looks like (fail closed, matching Argv).
@@ -155,6 +240,9 @@ func maskOptions(s string) string {
 			continue
 		}
 		vs := ne
+		if vs < len(s) && (s[vs] == '"' || s[vs] == '\'') {
+			vs++ // a quoted option name: "--token" value
+		}
 		if vs < len(s) && s[vs] == '=' {
 			vs++
 		} else {

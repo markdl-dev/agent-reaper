@@ -9,6 +9,7 @@ LDFLAGS := -X $(PKG).Version=$(VERSION) -X $(PKG).Commit=$(COMMIT) -X $(PKG).Bui
 .PHONY: build test lint cross
 
 build:
+	@mkdir -p $(dir $(BIN))
 	CGO_ENABLED=0 $(GO) build -ldflags "$(LDFLAGS)" -o $(BIN) ./cmd/agent-reaper
 
 test:
