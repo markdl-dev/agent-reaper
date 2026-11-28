@@ -254,7 +254,10 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			}
 			return code
 		}
-		doctor.Write(stdout, caps)
+		if err := doctor.Write(stdout, caps); err != nil {
+			fmt.Fprintf(stderr, "agent-reaper: %v\n", err)
+			return ExitRuntime
+		}
 		return code
 	default:
 		return usageErr(stderr, "unknown command "+strconv.Quote(o.cmd))

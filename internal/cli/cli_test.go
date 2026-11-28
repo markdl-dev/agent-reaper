@@ -125,3 +125,17 @@ func TestUsageErrorsRedacted(t *testing.T) {
 		}
 	}
 }
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("no space left on device") }
+
+// Pass 21: doctor text output write failures exit 1.
+func TestDoctorWriteError(t *testing.T) {
+	withFake(t, proc.NewFakeSnapshot(1, 501, time.Now()), nil)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	var se bytes.Buffer
+	if code := Main([]string{"doctor"}, failingWriter{}, &se); code != ExitRuntime {
+		t.Errorf("code %d, stderr %q", code, se.String())
+	}
+}

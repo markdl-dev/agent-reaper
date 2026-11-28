@@ -203,10 +203,13 @@ func dirCapability(pr Probes, add func(string, string, string), name, dir string
 	}
 }
 
-// Write renders capabilities as a table.
-func Write(w io.Writer, caps []Capability) {
+// Write renders capabilities as a table and returns the first write error.
+func Write(w io.Writer, caps []Capability) error {
 	for _, c := range caps {
-		fmt.Fprintf(w, "%-12s %-28s %s\n", c.Status, c.Name, c.Reason)
+		if _, err := fmt.Fprintf(w, "%-12s %-28s %s\n", c.Status, c.Name, c.Reason); err != nil {
+			return err
+		}
 	}
-	fmt.Fprintln(w, "\nread-only: nothing was created or changed.")
+	_, err := fmt.Fprintln(w, "\nread-only: nothing was created or changed.")
+	return err
 }

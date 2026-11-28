@@ -530,3 +530,10 @@ func TestPaneMarkerProtected(t *testing.T) {
 		t.Errorf("class %s", it.Protection.Class)
 	}
 }
+
+// Pass 21 (design): a pane marker does not shield a recognised agent worker
+// whose session is gone; it only covers otherwise-unrecognised processes.
+func TestPaneMarkerDoesNotShieldAgentWorker(t *testing.T) {
+	w := orphanMCP(4000, "CLAUDECODE", "TMUX")
+	want(t, classify(t, nil, w), 4000, taxonomy.VerdictOrphanCandidate)
+}

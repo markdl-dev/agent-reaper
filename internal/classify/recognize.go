@@ -43,9 +43,11 @@ var envMarkers = []struct {
 	{"HERMES_SUPERVISED_CHILD", taxonomy.HarnessHermes, taxonomy.RoleHelper},
 	{"HERMES_SESSION_ID", taxonomy.HarnessHermes, taxonomy.RoleSubprocess},
 	{"OPENCLAW_LAUNCHD_LABEL", taxonomy.HarnessOpenClaw, taxonomy.RoleHelper},
-	// Pane markers: a process started inside a multiplexer pane is part of that
-	// session (protected). HERMES_HOME is deliberately not a marker: shell
-	// profiles commonly export it, so it does not identify Hermes-spawned work.
+	// Pane markers (fallback only, listed after agent markers): every process
+	// started in a pane inherits them, including agent workers, so they never
+	// override agent recognition; they only cover otherwise-unrecognised
+	// processes. HERMES_HOME is deliberately not a marker: shell profiles
+	// commonly export it, so it does not identify Hermes-spawned work.
 	{"HERDR_ENV", taxonomy.HarnessHerdr, taxonomy.RoleMultiplexer},
 	{"TMUX", taxonomy.HarnessTmux, taxonomy.RoleMultiplexer},
 }

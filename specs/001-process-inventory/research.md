@@ -54,8 +54,12 @@
   never used.
 - **Excluded marker**: `HERMES_HOME` is not used — shell profiles commonly export it, so
   it would label unrelated detached processes as Hermes workers and widen orphan candidacy.
-  `HERDR_ENV`/`TMUX` mark multiplexer-pane sessions (protected). Recognition rule IDs are a
-  fixed vocabulary and never echo raw argv tokens.
+  `HERDR_ENV`/`TMUX` are pane markers inherited by every process started in a pane. They
+  are a *fallback* only: an otherwise-unrecognised process carrying one is treated as part
+  of a multiplexer session (visible, protected). They never override executable or agent-
+  marker recognition, because agent workers started from panes (whose orphaning is the
+  primary target) also carry them. Recognition rule IDs are a fixed vocabulary and never
+  echo raw argv tokens.
 - **Dev-server program identities**: vite, next, nuxt, astro, webpack / webpack-dev-server,
   esbuild (`--serve`, `--service`), parcel, remix, wrangler, http-server, serve,
   `python -m http.server`, uvicorn, gunicorn, flask, rails server.
