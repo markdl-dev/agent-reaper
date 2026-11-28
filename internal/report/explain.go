@@ -59,6 +59,8 @@ func WriteExplainJSON(w io.Writer, r *classify.Result, it *classify.Item) error 
 
 // WriteExplain writes a human-readable explanation.
 func WriteExplain(w io.Writer, r *classify.Result, it *classify.Item) error {
+	ew := &errWriter{w: w}
+	w = ew
 	p := it.Process
 	if b := OverrideBanner(r.Policy); b != "" {
 		fmt.Fprint(w, b+"\n")
@@ -122,7 +124,7 @@ func WriteExplain(w io.Writer, r *classify.Result, it *classify.Item) error {
 		}
 	}
 	fmt.Fprintln(w, "\nread-only: no process was signalled and no file was changed.")
-	return nil
+	return ew.err
 }
 
 func fmtCPU(v *float64) string {
@@ -130,4 +132,22 @@ func fmtCPU(v *float64) string {
 		return "?"
 	}
 	return fmt.Sprintf("%.1f%%", *v)
+}
+
+// errWriter records the first write error so renderers built from many
+// Fprintf calls can report a truncated output instead of succeeding.
+type errWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (e *errWriter) Write(p []byte) (int, error) {
+	if e.err != nil {
+		return 0, e.err
+	}
+	n, err := e.w.Write(p)
+	if err != nil {
+		e.err = err
+	}
+	return n, err
 }

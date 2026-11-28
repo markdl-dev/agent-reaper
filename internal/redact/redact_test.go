@@ -15,7 +15,7 @@ func TestArgvSecretFlags(t *testing.T) {
 	}{
 		{[]string{"tool", "--token=abc123"}, []string{"tool", "--token=" + Mask}},
 		{[]string{"tool", "--api-key", "abc123", "--verbose"}, []string{"tool", "--api-key", Mask, "--verbose"}},
-		{[]string{"tool", "-password", "hunter2"}, []string{"tool", "-password", Mask}},
+		{[]string{"tool", "-password", "hunter2"}, []string{"tool", "-p" + Mask, Mask}}, // single-dash: flag letter only
 		{[]string{"tool", "--client_secret=xyz"}, []string{"tool", "--client_secret=" + Mask}},
 		{[]string{"tool", "--auth", "--next"}, []string{"tool", "--auth", Mask}},
 		{[]string{"tool", "--password", "-hunter2"}, []string{"tool", "--password", Mask}},
@@ -335,5 +335,19 @@ func TestQuotedOptionTokenAndANSICAssignment(t *testing.T) {
 		if out := strings.Join(r.Argv(argv), " "); strings.Contains(out, "hunter2") {
 			t.Errorf("argv leak for %q: %q", argv, out)
 		}
+	}
+}
+
+// Pass 20: attached short-option values are masked.
+func TestAttachedShortOptionValue(t *testing.T) {
+	r := New(home)
+	for _, argv := range [][]string{{"mysql", "-psk-proj-ABCDEFGHIJKLMNOPQRSTUV123"}, {"mysql", "-phunter2"}, {"tool", "-password", "hunter2"}} {
+		out := strings.Join(r.Argv(argv), " ")
+		if strings.Contains(out, "hunter2") || strings.Contains(out, "sk-proj") {
+			t.Errorf("leak for %q: %q", argv, out)
+		}
+	}
+	if got := strings.Join(r.Argv([]string{"ls", "-l", "-a"}), " "); got != "ls -l -a" {
+		t.Errorf("plain short flags changed: %q", got)
 	}
 }

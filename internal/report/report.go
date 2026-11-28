@@ -261,6 +261,8 @@ func fmtAge(d time.Duration) string {
 
 // WriteTable writes the human-readable scan.
 func WriteTable(w io.Writer, r *classify.Result, f Filter) error {
+	ew := &errWriter{w: w}
+	w = ew
 	if b := OverrideBanner(r.Policy); b != "" {
 		fmt.Fprint(w, b+"\n")
 	}
@@ -281,7 +283,7 @@ func WriteTable(w io.Writer, r *classify.Result, f Filter) error {
 		s[taxonomy.VerdictProtected], s[taxonomy.VerdictNotAgent])
 	fmt.Fprintf(w, "policy: %s; sampling: %s", displayPath(r.Policy.Source), samplingNote(r))
 	fmt.Fprintln(w, "\nread-only: no process was signalled and no file was changed.")
-	return nil
+	return ew.err
 }
 
 // sanitized returns output copies of an item's protection and evidence with

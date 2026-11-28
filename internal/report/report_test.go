@@ -3,6 +3,7 @@ package report
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"strconv"
 	"strings"
@@ -167,5 +168,20 @@ func TestUserNameEnvSanitised(t *testing.T) {
 		if got := userName(os.Getuid()); got != "uid:"+strconv.Itoa(os.Getuid()) {
 			t.Errorf("USER=%q rendered as %q", bad, got)
 		}
+	}
+}
+
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+
+// Pass 20: write failures propagate from text renderers.
+func TestRendererWriteErrors(t *testing.T) {
+	r := result(t)
+	if err := WriteExplain(failWriter{}, r, r.Items[100]); err == nil {
+		t.Error("explain must report write errors")
+	}
+	if err := WriteTable(failWriter{}, r, Filter{}); err == nil {
+		t.Error("table must report write errors")
 	}
 }

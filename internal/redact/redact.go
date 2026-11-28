@@ -151,9 +151,14 @@ func (r *Redactor) structuralToken(a string, valueOfSecret bool) (string, bool) 
 			return Mask, false
 		}
 		if hasValue {
-			return name + "=" + Mask, false
+			return r.String(name) + "=" + Mask, false
 		}
-		return name, SecretName(name)
+		if !strings.HasPrefix(name, "--") && len(name) > 2 {
+			// "-pVALUE": a short option may carry its value attached; show only
+			// the flag letter (secret-flag chaining still uses the full token).
+			return name[:2] + Mask, SecretName(name)
+		}
+		return r.String(name), SecretName(name)
 	case strings.Contains(a, "://") || strings.ContainsAny(a, "=:"):
 		return Mask, false // URLs, assignments, host:port/user:pass forms
 	case scopedPkgRe.MatchString(a):
