@@ -139,7 +139,7 @@ func assertNoSignals(t *testing.T, logs map[string]string) {
 
 // T020 — AP-2 preview: only the genuine orphan tree is planned; decoys are
 // excluded with reasons; no fixture receives any signal; the state dir gains
-// only the plan, the ledger and the lock.
+// only the plan, the ledger, its anchor and the lock.
 func TestPlanOnlyOrphansDecoysExcluded(t *testing.T) {
 	if !darwin() {
 		t.Skip("orphan-candidate fixtures are verified on macOS (F01 Linux collector is partial)")
@@ -189,7 +189,7 @@ func TestPlanOnlyOrphansDecoysExcluded(t *testing.T) {
 		t.Errorf("plan wrote outside the state dir:\nbefore:\n%s\nafter:\n%s", homeBefore, after)
 	}
 	snap := stateSnapshot(t, sd)
-	want := map[string]bool{".": true, "plans": true, "plans/" + d.Plan.ID + ".json": true, "audit.jsonl": true, "lock": true}
+	want := map[string]bool{".": true, "plans": true, "plans/" + d.Plan.ID + ".json": true, "audit.jsonl": true, "audit.head": true, "lock": true}
 	for k := range snap {
 		if !want[k] {
 			t.Errorf("unexpected state entry %q", k)

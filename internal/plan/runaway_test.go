@@ -240,3 +240,41 @@ func TestRunawayCandidateNotAlsoExcluded(t *testing.T) {
 		t.Fatalf("runaway candidate also excluded: %+v", c)
 	}
 }
+
+// Pass-6 findings: a protected runaway is reported only for a threshold
+// exceeded in every sample, and open files are measured for protected workers.
+func TestProtectedRunawaySustainedAndOpenFiles(t *testing.T) {
+	sess := func() *proc.Process {
+		return proc.FakeProcess(200, 8999, 501, "/Users/u/.local/bin/claude", []string{"claude"})
+	}
+	mcp := func(rssKiB int64) *proc.Process {
+		return withRSS(proc.FakeProcess(201, 200, 501, "/opt/homebrew/bin/node", []string{"npm exec @modelcontextprotocol/server-memory"}), rssKiB)
+	}
+	p := pol(t, runawayPolicy+modes("apply", "orphans", "runaways"))
+	// Spike only in the final sample: not reported.
+	spike := func(i int) []*proc.Process {
+		if i == 1 {
+			return []*proc.Process{sess(), mcp(900 * 1024)}
+		}
+		return []*proc.Process{sess(), mcp(10 * 1024)}
+	}
+	if c := excluded(build(t, newBuilder(p, spike), Request{}), 201); c != nil {
+		t.Fatalf("single-sample spike reported as protected runaway: %+v", c)
+	}
+	// Open files over the threshold throughout, requested for the protected pid.
+	steady := func(int) []*proc.Process { return []*proc.Process{sess(), mcp(10 * 1024)} }
+	b := newBuilder(p, steady)
+	b.OpenFiles = func(_ context.Context, pids []int) map[int]int {
+		out := map[int]int{}
+		for _, pid := range pids {
+			if pid == 201 {
+				out[pid] = 900
+			}
+		}
+		return out
+	}
+	c := excluded(build(t, b, Request{}), 201)
+	if c == nil || !strings.Contains(c.Reason, "open files") || !strings.Contains(c.Reason, "every sample") {
+		t.Fatalf("protected open-files runaway not reported: %+v", c)
+	}
+}

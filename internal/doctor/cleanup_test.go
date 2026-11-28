@@ -76,3 +76,13 @@ func TestDoctorCleanupStateChecks(t *testing.T) {
 		t.Errorf("open state dir = %+v", c)
 	}
 }
+
+// Pass-6 finding: a missing explicit --state-dir is unavailable (never created).
+func TestDoctorExplicitMissingStateDir(t *testing.T) {
+	pr, _ := stateProbes(t)
+	pr.StateDir = filepath.Join(t.TempDir(), "missing")
+	caps := Run(context.Background(), pr)
+	if c := capByName(caps, "cleanup-state"); c == nil || c.Status != Unavailable || !strings.Contains(c.Reason, "never created") {
+		t.Fatalf("cleanup-state = %+v", c)
+	}
+}

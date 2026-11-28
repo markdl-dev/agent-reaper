@@ -13,9 +13,13 @@ import (
 // cleanupCapabilities reports what plan/apply need from the state directory
 // (spec FR-044): privacy, durable storage, ledger integrity, file system and
 // lock. Every probe is read-only; nothing is created. Run redacts the text.
-func cleanupCapabilities(add func(string, string, string), dir string) {
+func cleanupCapabilities(add func(string, string, string), dir string, explicit bool) {
 	add("durable-storage", Available, state.DurableMethod()+" flush before every plan file and audit record")
 	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		if explicit {
+			add("cleanup-state", Unavailable, dir+" does not exist; an explicit --state-dir is never created, so plan refuses")
+			return
+		}
 		add("cleanup-state", Available, "not created yet; `plan` creates it with mode 0700")
 		add("audit-ledger", Available, "no ledger yet (nothing has been planned)")
 		return

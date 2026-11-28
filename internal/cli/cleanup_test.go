@@ -266,6 +266,10 @@ func TestPlanViewsDuringActiveWriter(t *testing.T) {
 	if err := os.WriteFile(ledger, []byte(`{"v":1,"seq":1`), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// A first-ever creation has no anchor yet.
+	if err := os.Remove(filepath.Join(sdPath, "audit.head")); err != nil {
+		t.Fatal(err)
+	}
 	sd, err := state.Open(sdPath, false)
 	if err != nil {
 		t.Fatal(err)

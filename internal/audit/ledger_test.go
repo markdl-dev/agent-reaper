@@ -326,3 +326,53 @@ func TestRefusalRequiresPlanID(t *testing.T) {
 		t.Fatal("refusal without plan id accepted")
 	}
 }
+
+// Pass-6 finding: removing whole trailing records, deleting the ledger, or
+// editing the last record is detected through the anchor.
+func TestAnchorDetectsTailTruncation(t *testing.T) {
+	headFile := func(l *Ledger) string { return filepath.Join(filepath.Dir(l.Path), HeadName) }
+	cases := map[string]func(l *Ledger, lines []string){
+		"drop last record": func(l *Ledger, ls []string) { writeRaw(t, l, ls[0]+"\n"+ls[1]+"\n") },
+		"drop last two":    func(l *Ledger, ls []string) { writeRaw(t, l, ls[0]+"\n") },
+		"delete ledger":    func(l *Ledger, ls []string) { _ = os.Remove(l.Path) },
+		"edit last record": func(l *Ledger, ls []string) {
+			edited := strings.Replace(ls[2], `"plan":"p1"`, `"plan":"p9"`, 1)
+			if edited == ls[2] {
+				t.Fatal("edit anchor not found")
+			}
+			writeRaw(t, l, ls[0]+"\n"+ls[1]+"\n"+edited+"\n")
+		},
+		"anchor missing": func(l *Ledger, ls []string) { _ = os.Remove(headFile(l)) },
+		"anchor rolled back": func(l *Ledger, ls []string) {
+			_ = os.WriteFile(headFile(l), []byte(`{"v":1,"seq":1,"hash":"`+lineHash([]byte(ls[0]))+`"}`), 0o600)
+		},
+	}
+	for name, mutate := range cases {
+		l, lines := goodLedger(t)
+		mutate(l, lines)
+		lg, err := l.Read()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if lg.Intact() {
+			t.Errorf("%s: not detected", name)
+		}
+	}
+	// Crash window: the ledger may be exactly one record ahead of the anchor.
+	l, lines := goodLedger(t)
+	_ = os.WriteFile(headFile(l), []byte(`{"v":1,"seq":2,"hash":"`+lineHash([]byte(lines[1]))+`"}`), 0o600)
+	if lg, _ := l.Read(); !lg.Intact() {
+		t.Fatalf("one-record lag must be tolerated: %v", lg.Problems)
+	}
+	// First append without an anchor (crash before the anchor write).
+	l2, _ := newLedger(t)
+	lg2 := mustRead(t, l2)
+	_ = l2.Append(lg2, created("p1"))
+	_ = os.Remove(headFile(l2))
+	if lg, _ := l2.Read(); !lg.Intact() {
+		t.Fatalf("single record without anchor must be tolerated: %v", lg.Problems)
+	}
+	if fi, err := os.Lstat(headFile(l)); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("anchor file: %v %v", fi, err)
+	}
+}

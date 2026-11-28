@@ -7,6 +7,7 @@ It is mode 0700, owned by the invoking user, and must not be a symlink.
 <state>/
 ├── lock            0600  flock target (never contains data)
 ├── audit.jsonl     0600  append-only ledger (R6)
+├── audit.head      0600  ledger anchor: last durably appended seq + line hash
 └── plans/          0700
     └── <id>.json   0600  canonical plan body; digest = sha256(file bytes) (R3)
 ```
@@ -108,8 +109,12 @@ the file must be a regular file with mode 0600, owned by the invoking user, and 
 **Outcomes**: `done`, `gone`, `denied`, `raced`, `identity_mismatch`, `survived`, `skipped`,
 `error`, `interrupted`.
 
-Write rule: append while holding the lock and flush durably (R5) before returning. A failed write
-or flush is fatal to the command.
+Write rule: append while holding the lock and flush durably (R5) before returning, then replace
+the anchor `audit.head` (`{"v":1,"seq":N,"hash":"<sha256 of line N>"}`) durably. A failed write,
+flush or anchor update is fatal to the command. On read, the ledger must reach the anchor: an
+anchor ahead of the ledger (truncation or deletion), a mismatching anchored line (edit), a
+rolled-back anchor, or a missing anchor for more than one record is damage; the ledger may be
+exactly one record ahead (crash between append and anchor update).
 
 ## Plan status (derived from the ledger)
 

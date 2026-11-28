@@ -163,7 +163,7 @@ func Run(ctx context.Context, pr Probes) []Capability {
 		add("state-dir", Unavailable, err.Error())
 	} else {
 		dirCapability(pr, add, "state-dir", d)
-		cleanupCapabilities(add, d)
+		cleanupCapabilities(add, d, pr.StateDir != "")
 	}
 
 	for _, h := range Helpers {

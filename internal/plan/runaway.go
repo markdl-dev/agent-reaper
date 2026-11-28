@@ -3,6 +3,7 @@ package plan
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/markdl-dev/agent-reaper/internal/classify"
@@ -48,6 +49,18 @@ func ignoreRoots(s sample) []int {
 	return out
 }
 
+// protectedWorkers are protected worker-role processes; they are measured so
+// that a protected runaway can be reported (FR-015), never targeted.
+func protectedWorkers(s sample) []int {
+	var out []int
+	for pid, it := range s.normal.Items {
+		if it.Verdict == taxonomy.VerdictProtected && taxonomy.WorkerRole(it.Role) {
+			out = append(out, pid)
+		}
+	}
+	return out
+}
+
 // countRunawayFiles counts open files for every root that could be a runaway
 // in this sample — including samples where it happens to be idle, so a root
 // over the open-file threshold throughout is measured in every sample
@@ -56,7 +69,7 @@ func (b *Builder) countRunawayFiles(ctx context.Context, s sample) map[int]int {
 	if b.Policy.CategoryPolicy(policy.CategoryRunaways).Mode == policy.ModeOff {
 		return map[int]int{} // FR-016: an off category is not evaluated
 	}
-	pids := ignoreRoots(s)
+	pids := append(ignoreRoots(s), protectedWorkers(s)...)
 	if len(pids) == 0 || b.OpenFiles == nil {
 		return map[int]int{}
 	}
@@ -96,6 +109,37 @@ func (e *evaluation) measure(s sample, pid int) Measurement {
 	return m
 }
 
+// sustained returns the threshold descriptions exceeded in every sample in
+// which ok(sample) holds for pid; empty when any sample fails ok or shares no
+// exceeded criterion.
+func (e *evaluation) sustained(pid int, ok func(sample) bool) []string {
+	var common map[string]string
+	for i, s := range e.samples {
+		if !ok(s) {
+			return nil
+		}
+		here := map[string]string{}
+		for _, x := range e.measure(s, pid).Exceeded {
+			here[criterion(x)] = x
+		}
+		if i == 0 {
+			common = here
+			continue
+		}
+		for c := range common {
+			if _, found := here[c]; !found {
+				delete(common, c)
+			}
+		}
+	}
+	var out []string
+	for _, x := range common {
+		out = append(out, x)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // criterion names the resource of an Exceeded entry ("rss", "cpu", "open").
 func criterion(exceeded string) string {
 	if f := strings.Fields(exceeded); len(f) > 0 {
@@ -127,12 +171,15 @@ func (e *evaluation) considerRunaways() {
 		if len(e.only) > 0 && !e.only[pid] && !e.runawaySel[pid] {
 			continue
 		}
-		m := e.measure(last, pid)
-		if len(m.Exceeded) == 0 {
-			continue
+		common := e.sustained(pid, func(s sample) bool {
+			si := s.normal.Items[pid]
+			return si != nil && si.Verdict == taxonomy.VerdictProtected && sameProc(si.Process, it.Process, s.snap.Platform == "darwin")
+		})
+		if len(common) == 0 {
+			continue // FR-013/FR-015: only a threshold exceeded throughout the window counts
 		}
 		cat, _ := policy.CategoryOf(it.Role, "")
-		e.exclude(it, cat, fmt.Sprintf("exceeds runaway threshold (%s) but %s", strings.Join(m.Exceeded, ", "), candidateReason(it)))
+		e.exclude(it, cat, fmt.Sprintf("exceeds runaway threshold (%s) in every sample but %s", strings.Join(common, ", "), candidateReason(it)))
 	}
 }
 

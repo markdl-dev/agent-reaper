@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/audit"
+	"github.com/markdl-dev/agent-reaper/internal/classify"
 	"github.com/markdl-dev/agent-reaper/internal/display"
 	"github.com/markdl-dev/agent-reaper/internal/plan"
 	"github.com/markdl-dev/agent-reaper/internal/policy"
@@ -118,11 +119,25 @@ func writeTrees(w io.Writer, trees []plan.Tree) {
 		fmt.Fprintf(w, "\n  tree %d — %s%s, %d member(s)\n", t.Root, t.Category, kind, len(t.Members))
 		for _, m := range t.Members {
 			fmt.Fprintf(w, "    %7d  %-24s %-12s %s\n", m.Identity.PID, trunc(display.Name(m.Identity.Exe), 24), m.Category, m.Reason)
+			if facts := evidenceFacts(m.Evidence); facts != "" {
+				fmt.Fprintf(w, "             evidence: %s\n", facts)
+			}
 		}
 		for i, ms := range t.Measurements {
 			fmt.Fprintf(w, "    sample %d: %s\n", i+1, measurementText(ms))
 		}
 	}
+}
+
+// evidenceFacts joins a member's supporting evidence for the preview.
+func evidenceFacts(ev []classify.Evidence) string {
+	var facts []string
+	for _, e := range ev {
+		if e.Effect == classify.Supports {
+			facts = append(facts, displayPath(e.Fact))
+		}
+	}
+	return strings.Join(facts, "; ")
 }
 
 func measurementText(m plan.Measurement) string {

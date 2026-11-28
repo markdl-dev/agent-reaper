@@ -261,3 +261,48 @@ func TestCreateFlushesParent(t *testing.T) {
 		t.Fatal("parent flush failure must be returned")
 	}
 }
+
+func TestReplaceFileAtomic(t *testing.T) {
+	d := privateDir(t)
+	if err := ReplaceFileAtomic(d, "head", []byte("1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReplaceFileAtomic(d, "head", []byte("2")); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(d, "head"))
+	fi, _ := os.Lstat(filepath.Join(d, "head"))
+	if string(b) != "2" || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("content %q mode %v", b, fi.Mode())
+	}
+	if entries, _ := os.ReadDir(d); len(entries) != 1 {
+		t.Fatalf("leftover temp files: %v", entries)
+	}
+	orig := syncFile
+	t.Cleanup(func() { syncFile = orig })
+	syncFile = func(*os.File) error { return errors.New("injected") }
+	if err := ReplaceFileAtomic(d, "head", []byte("3")); err == nil {
+		t.Fatal("flush failure must be returned")
+	}
+	if b, _ := os.ReadFile(filepath.Join(d, "head")); string(b) != "2" {
+		t.Fatalf("failed replace changed the file: %q", b)
+	}
+}
+
+// Pass-6 finding: the lock probe applies the same privacy rule as Lock.
+func TestLockHeldRejectsNonPrivateLockFile(t *testing.T) {
+	sd, err := Open(privateDir(t), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sd.Path, "lock"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chmod(filepath.Join(sd.Path, "lock"), 0o644)
+	if _, err := sd.LockHeld(); err == nil {
+		t.Fatal("non-private lock file probed without error")
+	}
+	if _, err := sd.Lock(); err == nil {
+		t.Fatal("Lock accepted a non-private lock file")
+	}
+}

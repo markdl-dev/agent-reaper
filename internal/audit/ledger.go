@@ -21,6 +21,17 @@ import (
 // FileName is the ledger's name inside the state directory.
 const FileName = "audit.jsonl"
 
+// HeadName is the ledger anchor: the last durably appended sequence number
+// and line hash, kept outside the truncatable chain so that removing whole
+// trailing records (or the whole ledger) is detected.
+const HeadName = "audit.head"
+
+type head struct {
+	V    int    `json:"v"`
+	Seq  int64  `json:"seq"`
+	Hash string `json:"hash"`
+}
+
 // Ledger reads and appends the audit ledger. Appends must happen while the
 // caller holds the state lock.
 type Ledger struct {
@@ -75,6 +86,9 @@ func (l *Ledger) Read() (*Log, error) {
 	lg := &Log{nextSeq: 1}
 	f, err := os.OpenFile(l.Path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if errors.Is(err, fs.ErrNotExist) {
+		if err := l.checkAnchor(lg, nil); err != nil {
+			return nil, err
+		}
 		return lg, nil
 	}
 	if err != nil {
@@ -96,8 +110,10 @@ func (l *Ledger) Read() (*Log, error) {
 	}
 	lines = lines[:len(lines)-1] // the element after the final newline (or the partial tail)
 	prev := ""
+	hashes := make([]string, len(lines)) // line hash by 1-based line number - 1
 	for i, line := range lines {
 		n := i + 1
+		hashes[i] = lineHash(line)
 		r, perr := parseLine(line)
 		switch {
 		case perr != nil:
@@ -118,7 +134,63 @@ func (l *Ledger) Read() (*Log, error) {
 		prev = lineHash(line)
 	}
 	lg.lastHash = prev
+	if err := l.checkAnchor(lg, hashes); err != nil {
+		return nil, err
+	}
 	return lg, nil
+}
+
+func (l *Ledger) headPath() string { return filepath.Join(filepath.Dir(l.Path), HeadName) }
+
+// checkAnchor compares the complete lines with the anchor. The ledger may be
+// at most one record ahead of the anchor (crash between append and anchor
+// update); an anchor ahead of the ledger, a mismatching anchored line, or a
+// missing anchor for a ledger of more than one record is damage.
+func (l *Ledger) checkAnchor(lg *Log, hashes []string) error {
+	n := int64(len(hashes))
+	f, err := os.OpenFile(l.headPath(), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		if n > 1 {
+			lg.Problems = append(lg.Problems, Problem{int(n), "ledger anchor missing (audit.head); trailing records may have been removed"})
+		}
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("audit ledger anchor: %w", err)
+	}
+	defer f.Close()
+	if err := state.CheckPrivateOpen(f); err != nil {
+		return fmt.Errorf("audit ledger anchor: %w", err)
+	}
+	b, err := io.ReadAll(io.LimitReader(f, 4096))
+	if err != nil {
+		return fmt.Errorf("audit ledger anchor: %w", err)
+	}
+	var h head
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&h); err != nil || h.V != 1 || h.Seq < 1 || !hex64.MatchString(h.Hash) {
+		lg.Problems = append(lg.Problems, Problem{int(n), "ledger anchor (audit.head) is malformed"})
+		return nil
+	}
+	switch {
+	case h.Seq > n:
+		lg.Problems = append(lg.Problems, Problem{int(n), fmt.Sprintf("ledger truncated: anchor records %d record(s), ledger has %d", h.Seq, n)})
+	case h.Seq < n-1:
+		lg.Problems = append(lg.Problems, Problem{int(n), fmt.Sprintf("ledger anchor is stale (%d of %d records); the anchor was rolled back", h.Seq, n)})
+	case hashes[h.Seq-1] != h.Hash:
+		lg.Problems = append(lg.Problems, Problem{int(h.Seq), "ledger record differs from its anchor (record edited)"})
+	}
+	return nil
+}
+
+// writeAnchor durably records the last appended record.
+func (l *Ledger) writeAnchor(seq int64, hash string) error {
+	b, err := json.Marshal(head{V: 1, Seq: seq, Hash: hash})
+	if err != nil {
+		return err
+	}
+	return state.ReplaceFileAtomic(filepath.Dir(l.Path), HeadName, b)
 }
 
 func parseLine(line []byte) (*Record, error) {
@@ -185,6 +257,9 @@ func (l *Ledger) Append(lg *Log, r Record) error {
 		if err := state.SyncDir(filepath.Dir(l.Path)); err != nil {
 			return fmt.Errorf("audit ledger directory flush: %w", err)
 		}
+	}
+	if err := l.writeAnchor(r.Seq, lineHash(line)); err != nil {
+		return fmt.Errorf("audit ledger anchor: %w", err)
 	}
 	lg.Records = append(lg.Records, r)
 	lg.Lines = append(lg.Lines, len(lg.Lines)+len(lg.Problems)+1)

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/markdl-dev/agent-reaper/internal/classify"
 	"github.com/markdl-dev/agent-reaper/internal/plan"
 	"github.com/markdl-dev/agent-reaper/internal/policy"
 )
@@ -79,5 +80,24 @@ func TestPlanResultJSON(t *testing.T) {
 	_ = WritePlanJSON(&b, empty, pol, ApplyAvailability{})
 	if !strings.Contains(b.String(), `"plan": null`) {
 		t.Fatalf("no plan must encode as null: %s", b.String())
+	}
+}
+
+// Pass-6 finding: the human preview shows each member's key evidence.
+func TestPlanPreviewShowsEvidence(t *testing.T) {
+	c, pol := samplePlanCreated(t, "apply")
+	c.Plan.Trees[0].Members[0].Evidence = []classify.Evidence{
+		{Code: "detached", Fact: "launching parent exited; reparented to init", Effect: classify.Supports},
+		{Code: "idle", Fact: "CPU 0.0% over 1s", Effect: classify.Supports},
+	}
+	var b bytes.Buffer
+	_ = WritePlanPreview(&b, c, pol, ApplyAvailability{Reason: "x"})
+	if !strings.Contains(b.String(), "evidence: launching parent exited; reparented to init; CPU 0.0% over 1s") {
+		t.Fatalf("evidence missing:\n%s", b.String())
+	}
+	b.Reset()
+	_ = WritePlanShow(&b, c.Plan, c.Digest, "pending", false)
+	if !strings.Contains(b.String(), "evidence: launching parent exited") {
+		t.Fatalf("plan show evidence missing:\n%s", b.String())
 	}
 }

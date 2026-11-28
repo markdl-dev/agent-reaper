@@ -68,9 +68,8 @@ func (d *Dir) LockHeld() (bool, error) {
 		return false, errf("cannot open state lock %s: %v", p, err)
 	}
 	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() {
-		return false, errf("state lock %s is not a regular file", p)
+	if err := CheckPrivateOpen(f); err != nil {
+		return false, err // same rule as Lock: a non-private lock file is unusable
 	}
 	if err := unix.Flock(int(f.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != nil {
 		if errors.Is(err, unix.EWOULDBLOCK) {
