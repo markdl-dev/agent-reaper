@@ -38,7 +38,7 @@ func FakeProcess(pid, ppid, uid int, exe string, argv []string, env ...string) *
 func NewFakeSnapshot(self, uid int, now time.Time, ps ...*Process) *Snapshot {
 	s := &Snapshot{
 		Taken: now, Platform: "darwin", SelfPID: self, CurrentUID: uid,
-		Processes: map[int]*Process{}, Changed: map[int]bool{},
+		Processes: map[int]*Process{}, Changed: map[int]bool{}, ChangedPPID: map[int]int{},
 		SamplingWindow: time.Second, SamplingAvailable: true, ServiceMapAvailable: true,
 		SubreaperPIDs: map[int]bool{},
 	}

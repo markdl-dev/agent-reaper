@@ -81,6 +81,7 @@ type Snapshot struct {
 	CurrentUID          int
 	Processes           map[int]*Process
 	Changed             map[int]bool // PIDs whose identity changed during collection
+	ChangedPPID         map[int]int  // original parent of each changed PID
 	SamplingWindow      time.Duration
 	SamplingAvailable   bool
 	SamplingError       string

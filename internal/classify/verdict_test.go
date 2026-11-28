@@ -467,3 +467,21 @@ func TestServiceLabelledGatewayProtectsChildren(t *testing.T) {
 		t.Errorf("class %s", it.Protection.Class)
 	}
 }
+
+// Pass 10: a stopped (not exited) supervisor still protects; a changed child blocks its tree.
+func TestStoppedSupervisorAndChangedChild(t *testing.T) {
+	sup := fp(3300, 1, "/usr/bin/python3", []string{"python3", "~/.local/bin/hermes", "gateway"})
+	sup.State = proc.StateStopped
+	helper := fp(3301, 1, "/usr/bin/python3", []string{"python3", "-m", "browser_harness.daemon"}, "HERMES_SPAWN")
+	want(t, classify(t, nil, sup, helper), 3301, taxonomy.VerdictProtected)
+
+	me := fp(self, 8999, "/usr/local/bin/agent-reaper", []string{"agent-reaper"})
+	sh := fp(8999, 1, "/bin/zsh", []string{"zsh"})
+	root := orphanMCP(3400, "CLAUDECODE")
+	s := proc.NewFakeSnapshot(self, 501, time.Now(), me, sh, root)
+	s.Changed[3401] = true
+	s.ChangedPPID[3401] = 3400
+	if it := Classify(s, nil).Items[3400]; it.Verdict != taxonomy.VerdictUnknown {
+		t.Errorf("root with changed child: %s (%s)", it.Verdict, it.Reason)
+	}
+}

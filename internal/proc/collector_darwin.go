@@ -85,6 +85,7 @@ func (darwinCollector) Collect(ctx context.Context, opt Options) (*Snapshot, err
 		CurrentUID:     os.Getuid(),
 		Processes:      map[int]*Process{},
 		Changed:        map[int]bool{},
+		ChangedPPID:    map[int]int{},
 		SamplingWindow: opt.SampleWindow,
 		SubreaperPIDs:  map[int]bool{},
 	}
@@ -198,6 +199,7 @@ func (darwinCollector) Collect(ctx context.Context, opt Options) (*Snapshot, err
 		if !revalidated || e.uid != p.UID || !e.start.Equal(p.StartTime) || !SameImage(p.Comm, e.comm, exeBefore, exeAfter, true) {
 			delete(snap.Processes, pid)
 			snap.Changed[pid] = true
+			snap.ChangedPPID[pid] = p.PPID
 			continue
 		}
 		// Parent and state may legitimately change; keep the later view.

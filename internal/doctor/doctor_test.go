@@ -130,3 +130,18 @@ func TestDoctorTrustedHelpersAndOverrides(t *testing.T) {
 		t.Errorf("override not named: %+v", o)
 	}
 }
+
+// Pass 10: override names are redacted in capability identifiers.
+func TestDoctorOverrideNameRedacted(t *testing.T) {
+	pr := probes(t, "darwin")
+	pol := filepath.Join(t.TempDir(), "p.toml")
+	if err := os.WriteFile(pol, []byte("version = 1\n[[override]]\nname = \"ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123\"\nunprotect_class = \"gateway\"\nreason = \"r\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pr.PolicyPath = pol
+	for _, c := range Run(context.Background(), pr) {
+		if strings.Contains(c.Name, "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123") {
+			t.Errorf("override name leaked: %s", c.Name)
+		}
+	}
+}

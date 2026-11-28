@@ -105,8 +105,8 @@ func Classify(s *proc.Snapshot, pol *policy.Policy) *Result {
 		}
 		// Any live gateway or session (attached, detached or service-managed) is a
 		// supervisor whose marked children must not be treated as orphans.
-		if p := it.Process; p.State == proc.StateZombie || p.State == proc.StateStopped {
-			continue // an exited (zombie) or stopped harness supervises nothing
+		if it.Process.State == proc.StateZombie {
+			continue // an exited (zombie) harness supervises nothing; stopped ones may resume
 		}
 		if it.Role == taxonomy.RoleGateway || it.Role == taxonomy.RoleSession {
 			c.supervisors[supervisorKey{it.Harness, it.Process.UID}] = it.Process.PID
@@ -454,6 +454,19 @@ func (c *classifier) memberBlock(d *Item) string {
 
 func (c *classifier) checkTree(root *Item) {
 	desc := c.s.Descendants(root.Process.PID)
+	inTree := map[int]bool{root.Process.PID: true}
+	for _, d := range desc {
+		inTree[d.PID] = true
+	}
+	for pid, ppid := range c.s.ChangedPPID {
+		if inTree[ppid] {
+			// A member that changed identity during collection was dropped from
+			// the snapshot, so the tree's eligibility cannot be established.
+			root.add("tree-blocked", fmt.Sprintf("descendant %d changed identity during collection", pid), "process-table", Blocks)
+			root.set(taxonomy.VerdictUnknown, fmt.Sprintf("descendant %d changed identity during collection", pid))
+			return
+		}
+	}
 	for _, d := range desc {
 		di := c.items[d.PID]
 		if di == nil {

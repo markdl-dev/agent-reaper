@@ -149,6 +149,7 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 		CurrentUID:      os.Getuid(),
 		Processes:       map[int]*Process{},
 		Changed:         map[int]bool{},
+		ChangedPPID:     map[int]int{},
 		SamplingWindow:  opt.SampleWindow,
 		ServiceMapError: "service-manager membership is not available on linux",
 		SubreaperPIDs:   map[int]bool{},
@@ -255,6 +256,7 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 		if !revalidated || uidAfter != p.UID || !startOf(e).Equal(p.StartTime) || !SameImage(p.Comm, e.comm, exeBefore, exeAfter, false) {
 			delete(snap.Processes, pid)
 			snap.Changed[pid] = true
+			snap.ChangedPPID[pid] = p.PPID
 			continue
 		}
 		if b, ok := cpu0[pid]; ok && opt.SampleWindow > 0 {

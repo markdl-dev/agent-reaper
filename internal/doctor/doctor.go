@@ -181,6 +181,7 @@ func Run(ctx context.Context, pr Probes) []Capability {
 	}
 	r := redact.New(home)
 	for i := range out {
+		out[i].Name = r.String(out[i].Name)
 		out[i].Reason = r.String(out[i].Reason)
 	}
 	return out
