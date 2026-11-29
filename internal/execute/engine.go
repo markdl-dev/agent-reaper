@@ -79,6 +79,41 @@ type run struct {
 	signalled map[int]plan.Member // awaiting the shared wait
 	exited    map[int]bool        // exit seen for a signalled member
 	replaced  map[int]bool        // exec seen for a signalled member
+	// Events retained for every watched process for the whole apply, so no
+	// safety-relevant event is lost between per-member drains.
+	exitSeen map[int]bool // exit of a not-yet-signalled process
+	execSeen map[int]bool // exec of a not-yet-signalled process
+	forkSeen map[int]bool // fork by any watched process (signalled or not)
+}
+
+// drain retains watcher events: exits and execs of signalled members feed
+// the wait; every other exit, exec and fork is remembered per pid.
+func (r *run) drain(evs []Event) {
+	for _, ev := range evs {
+		_, signalled := r.signalled[ev.PID]
+		switch {
+		case ev.Kind == EventFork:
+			r.forkSeen[ev.PID] = true
+		case signalled && ev.Kind == EventExit:
+			r.exited[ev.PID] = true
+		case signalled && ev.Kind == EventExec:
+			r.replaced[ev.PID] = true
+		case ev.Kind == EventExit:
+			r.exitSeen[ev.PID] = true
+		case ev.Kind == EventExec:
+			r.execSeen[ev.PID] = true
+		}
+	}
+}
+
+// treeForked reports a fork by any member of t (FR-028).
+func (r *run) treeForked(t plan.Tree) (int, bool) {
+	for _, m := range t.Members {
+		if r.forkSeen[m.Identity.PID] {
+			return m.Identity.PID, true
+		}
+	}
+	return 0, false
 }
 
 func auditMember(m plan.Member) *audit.Member {
@@ -107,7 +142,8 @@ func (r *run) outcome(m plan.Member, o, reason string) error {
 func (e *Engine) Apply(ctx context.Context, a *Authorized) (*Result, error) {
 	p := a.Plan
 	r := &run{e: e, p: p, res: &Result{Plan: p.ID, Counts: map[string]int{}}, recorded: map[int]bool{},
-		signalled: map[int]plan.Member{}, exited: map[int]bool{}, replaced: map[int]bool{}}
+		signalled: map[int]plan.Member{}, exited: map[int]bool{}, replaced: map[int]bool{},
+		exitSeen: map[int]bool{}, execSeen: map[int]bool{}, forkSeen: map[int]bool{}}
 	// Consume the plan before any revalidation (FR-006, FR-038).
 	if err := e.Ledger.Append(e.Log, audit.Record{Type: audit.TypeApplyStarted, Plan: p.ID}); err != nil {
 		return nil, &plan.LedgerError{Err: err}
@@ -162,8 +198,9 @@ func (e *Engine) observe(ctx context.Context, runawayRoots []int) ([]sample, err
 }
 
 // abandon records the failing member (index fail, if any) with its outcome
-// and every other unrecorded member of the tree as skipped (or gone), so no
-// member of an abandoned tree is signalled (FR-024, FR-028).
+// and every other unrecorded, unsignalled member of the tree as skipped (or
+// raced), so no further member of an abandoned tree is signalled (FR-024,
+// FR-028). Members already signalled keep their pending wait outcome.
 func (r *run) abandon(t plan.Tree, fail int, failOutcome, failReason, why string) error {
 	if fail >= 0 {
 		if err := r.outcome(t.Members[fail], failOutcome, failReason); err != nil {
@@ -171,7 +208,7 @@ func (r *run) abandon(t plan.Tree, fail int, failOutcome, failReason, why string
 		}
 	}
 	for i, m := range t.Members {
-		if i == fail || r.recorded[m.Identity.PID] {
+		if _, signalled := r.signalled[m.Identity.PID]; i == fail || signalled || r.recorded[m.Identity.PID] {
 			continue
 		}
 		o := audit.OutcomeSkipped
@@ -238,7 +275,7 @@ func (r *run) finalAncestryOK(m plan.Member, ppid int, members, gone map[int]boo
 	if ppid != 1 || !members[parent] {
 		return false
 	}
-	if gone[parent] || r.exited[parent] {
+	if gone[parent] || r.exited[parent] || r.exitSeen[parent] {
 		return true
 	}
 	if _, signalled := r.signalled[parent]; signalled {
@@ -314,13 +351,22 @@ func (r *run) applyTree(t plan.Tree, samples []sample) error {
 		e.trace("intent %d", pid)
 		live, err := e.Prober.Identity(pid)
 		e.trace("final-identity %d", pid)
+		evs, perr := e.Watcher.Pending()
+		e.trace("events %d", pid)
+		if perr != nil {
+			return r.abandon(t, i, audit.OutcomeError, "watch failed: "+perr.Error(), "watch failed")
+		}
+		r.drain(evs)
 		switch {
-		case errors.Is(err, proc.ErrGone) || (err == nil && live.State == proc.StateZombie):
+		case r.exitSeen[pid] || errors.Is(err, proc.ErrGone) || (err == nil && live.State == proc.StateZombie):
+			// Exit wins over a read error caused by the exit itself.
 			gone[pid] = true
 			if err := r.outcome(m, audit.OutcomeGone, "exited before its signal"); err != nil {
 				return err
 			}
 			continue
+		case r.execSeen[pid]:
+			return r.abandon(t, i, audit.OutcomeIdentityMismatch, "program replaced before its signal", fmt.Sprintf("member %d replaced its program", pid))
 		case err != nil:
 			return r.abandon(t, i, audit.OutcomeIdentityMismatch, "identity could not be re-read: "+err.Error(), "identity unverifiable")
 		}
@@ -330,38 +376,8 @@ func (r *run) applyTree(t plan.Tree, samples []sample) error {
 		if !r.finalAncestryOK(m, live.PPID, members, gone) {
 			return r.abandon(t, i, audit.OutcomeRaced, fmt.Sprintf("parent changed from %d to %d", m.Identity.PPID, live.PPID), "ancestry changed")
 		}
-		evs, err := e.Watcher.Pending()
-		e.trace("events %d", pid)
-		if err != nil {
-			return r.abandon(t, i, audit.OutcomeError, "watch failed: "+err.Error(), "watch failed")
-		}
-		stop := ""
-		for _, ev := range evs {
-			switch {
-			case r.signalled[ev.PID].Identity.PID != 0 && ev.Kind == EventExit:
-				r.exited[ev.PID] = true
-			case r.signalled[ev.PID].Identity.PID != 0 && ev.Kind == EventExec:
-				r.replaced[ev.PID] = true
-			case ev.PID == pid && ev.Kind == EventExit:
-				gone[pid] = true
-			case ev.PID == pid && ev.Kind == EventExec:
-				stop = audit.OutcomeIdentityMismatch
-			case members[ev.PID] && ev.Kind == EventFork && r.signalled[ev.PID].Identity.PID == 0:
-				stop = audit.OutcomeRaced
-			case members[ev.PID] && ev.Kind == EventExit:
-				gone[ev.PID] = true
-			}
-		}
-		switch {
-		case stop == audit.OutcomeIdentityMismatch:
-			return r.abandon(t, i, stop, "program replaced before its signal", fmt.Sprintf("member %d replaced its program", pid))
-		case stop == audit.OutcomeRaced:
-			return r.abandon(t, i, stop, "a tree member started a new process", "new process in the tree")
-		case gone[pid]:
-			if err := r.outcome(m, audit.OutcomeGone, "exited before its signal"); err != nil {
-				return err
-			}
-			continue
+		if forker, forked := r.treeForked(t); forked {
+			return r.abandon(t, i, audit.OutcomeRaced, fmt.Sprintf("tree member %d started a new process", forker), "new process in the tree")
 		}
 		err = e.Signaller.Signal(pid, syscall.SIGTERM)
 		e.trace("signal %d", pid)
@@ -373,6 +389,7 @@ func (r *run) applyTree(t plan.Tree, samples []sample) error {
 				return err
 			}
 		case errors.Is(err, unix.ESRCH):
+			gone[pid] = true // lets reparented children pass the ancestry check
 			if err := r.outcome(m, audit.OutcomeGone, "exited before its signal"); err != nil {
 				return err
 			}
@@ -398,6 +415,7 @@ func (r *run) wait(bound time.Duration) error {
 		}
 		return n
 	}
+	watchLost := ""
 	for pending() > 0 {
 		left := deadline.Sub(e.Now())
 		if left <= 0 {
@@ -405,19 +423,10 @@ func (r *run) wait(bound time.Duration) error {
 		}
 		evs, err := e.Watcher.Wait(left)
 		if err != nil {
-			break // fall back to the identity probe below
+			watchLost = err.Error() // probes cannot exclude a same-image exec: fail closed below
+			break
 		}
-		for _, ev := range evs {
-			if _, ok := r.signalled[ev.PID]; !ok {
-				continue
-			}
-			switch ev.Kind {
-			case EventExec:
-				r.replaced[ev.PID] = true
-			case EventExit:
-				r.exited[ev.PID] = true
-			}
-		}
+		r.drain(evs)
 	}
 	for _, t := range r.p.Trees {
 		for _, m := range t.Members {
@@ -436,6 +445,8 @@ func (r *run) wait(bound time.Duration) error {
 				case errors.Is(err, proc.ErrGone) || (err == nil && live.State == proc.StateZombie):
 				case err != nil:
 					o, why = audit.OutcomeRaced, "identity could not be re-read after the wait: "+err.Error()
+				case watchLost != "":
+					o, why = audit.OutcomeRaced, "still running, but exit/exec watching was lost during the wait ("+watchLost+"); program replacement cannot be excluded"
 				default:
 					if ok, _ := sameIdentity(m.Identity, live.PID, live.UID, live.PGID, live.StartTime.Equal(m.Identity.Start), live.Exe, live.Comm); ok {
 						o, why = audit.OutcomeSurvived, fmt.Sprintf("still running after %s; no forced termination", bound)

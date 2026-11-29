@@ -613,3 +613,102 @@ func TestUnixSignallerRefusals(t *testing.T) {
 		t.Fatal("SIGKILL accepted in this build")
 	}
 }
+
+// ---- review pass 1 (increment B) regressions ------------------------------
+
+// P1: an exec seen for a later, not yet signalled member is never lost.
+func TestExecOfLaterMemberIsRetained(t *testing.T) {
+	r, c := root(100), childOf(101, 100)
+	h := newHarness(t, ePolicy(t, ""), stable(r, c), treeOf(r, c))
+	h.exitOnSignal()
+	h.w.pending = func(call int) []Event {
+		if call == 1 { // drained while handling 100; concerns 101
+			return []Event{{PID: 101, Kind: EventExec}}
+		}
+		return nil
+	}
+	if _, err := h.apply(); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(h.signalled()) != "[100]" || h.outcomes()[101] != audit.OutcomeIdentityMismatch {
+		t.Fatalf("sent=%v outcomes=%v", h.signalled(), h.outcomes())
+	}
+}
+
+// P1 + P2: a fork by an already-signalled member races the remaining
+// members, and the signalled member keeps its wait outcome.
+func TestForkFromSignalledMemberRacesRest(t *testing.T) {
+	r, c := root(100), childOf(101, 100)
+	h := newHarness(t, ePolicy(t, ""), stable(r, c), treeOf(r, c))
+	h.w.pending = func(call int) []Event {
+		if call == 2 { // after 100 was signalled, it forks
+			return []Event{{PID: 100, Kind: EventFork}}
+		}
+		return nil
+	}
+	h.sig.onSend = func(pid int) {
+		h.w.waitEvs = append(h.w.waitEvs, Event{PID: pid, Kind: EventExit})
+		delete(h.prb.ids, pid)
+	}
+	if _, err := h.apply(); err != nil {
+		t.Fatal(err)
+	}
+	got := h.outcomes()
+	if fmt.Sprint(h.signalled()) != "[100]" || got[101] != audit.OutcomeRaced || got[100] != audit.OutcomeDone {
+		t.Fatalf("sent=%v outcomes=%v", h.signalled(), got)
+	}
+}
+
+// P2: ESRCH marks the member gone so reparented children may proceed.
+func TestESRCHParentAllowsReparentedChild(t *testing.T) {
+	r, c := root(100), childOf(101, 100)
+	h := newHarness(t, ePolicy(t, ""), stable(r, c), treeOf(r, c))
+	h.sig.errs[100] = unix.ESRCH
+	h.sig.onSend = func(pid int) {
+		if pid == 100 {
+			delete(h.prb.ids, 100)
+			h.prb.ids[101].PPID = 1
+		}
+		h.w.waitEvs = append(h.w.waitEvs, Event{PID: pid, Kind: EventExit})
+	}
+	if _, err := h.apply(); err != nil {
+		t.Fatal(err)
+	}
+	got := h.outcomes()
+	if got[100] != audit.OutcomeGone || got[101] != audit.OutcomeDone {
+		t.Fatalf("outcomes = %v (sent %v)", got, h.signalled())
+	}
+}
+
+type failingWaitWatcher struct{ *fakeWatcher }
+
+func (failingWaitWatcher) Wait(time.Duration) ([]Event, error) {
+	return nil, errors.New("kqueue closed")
+}
+
+// P2: losing the watcher during the wait never yields "survived".
+func TestWatchLossDuringWaitFailsClosed(t *testing.T) {
+	r := root(100)
+	h := newHarness(t, ePolicy(t, ""), stable(r), treeOf(r))
+	h.e.Watcher = failingWaitWatcher{h.w}
+	if _, err := h.apply(); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.outcomes()[100]; got != audit.OutcomeRaced {
+		t.Fatalf("outcome %s, want raced after watch loss", got)
+	}
+}
+
+// P2: an identity read error caused by an exit is classified gone.
+func TestIdentityReadErrorWithQueuedExitIsGone(t *testing.T) {
+	r := root(100)
+	h := newHarness(t, ePolicy(t, ""), stable(r), treeOf(r))
+	h.prb.errs[100] = errors.New("process 100 executable unreadable: no such process")
+	h.w.pending = func(int) []Event { return []Event{{PID: 100, Kind: EventExit}} }
+	if _, err := h.apply(); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.outcomes()[100]; got != audit.OutcomeGone || len(h.sig.sent) != 0 {
+		t.Fatalf("outcome %s sent %v", got, h.sig.sent)
+	}
+}
