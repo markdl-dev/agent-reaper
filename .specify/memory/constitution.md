@@ -5,14 +5,16 @@
 ### I. Observe First
 
 Every command, page and scheduled job MUST be read-only unless it is explicitly executing an
-authorized plan. `scan`, `explain`, `status`, `report`, `doctor`, and the dashboard without
+authorized plan. There are two exceptions: the plan workflow's own bookkeeping, as defined in
+Principle II, and the monitoring-history exception below. `scan`, `explain`, `status`, `report`, `doctor`, and the dashboard without
 actions enabled MUST NOT send signals, delete or move files, run Git commands that change
 state, fetch from remotes, or push. Read-only behaviour MUST be proven by tests, not by naming.
 
-**Monitoring-history exception.** `watch` is an explicit, foreground monitoring command. Apart from
-creating the private state directory and its existing state-lock file when they are absent (as
-the plan workflow already does), it may mutate the host filesystem only in the dedicated
-monitoring-history directory inside the private state directory. There it may:
+**Monitoring-history exception.** `watch` is an explicit, foreground monitoring command. Outside
+the dedicated monitoring-history directory inside the private state directory, it may only
+create the default private state directory (including missing parent directories of that
+default location, owner-only) and its existing state-lock file when they are absent, as the plan
+workflow already does. Inside the history directory it may:
 
 - create that directory;
 - create history segment files and append complete records to them;

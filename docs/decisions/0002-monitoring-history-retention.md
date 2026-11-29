@@ -28,8 +28,9 @@ writing the tool's own plan and ledger files.
 1. `watch` may mutate the host filesystem only in the dedicated monitoring-history directory
    inside the private state directory. There it may create the directory, create and append to
    its own segment files, and delete only its own segments that have expired under retention or
-   exceed the size cap. Beyond that, it may create the private state directory and its existing
-   lock file when they are absent, exactly as the plan workflow does. Recording needs the state
+   exceed the size cap. Beyond that, it may create the default private state directory (with
+   missing owner-only parent directories) and its existing lock file when they are absent,
+   exactly as the plan workflow does. Recording needs the state
    lock.
 2. This is treated as a host filesystem mutation, not explained away as "private state":
    - names and paths are allow-listed and bounded;
@@ -51,7 +52,8 @@ writing the tool's own plan and ledger files.
 
    Neither may touch workloads, user data or files the tool does not own. Outside plan
    execution, plans and audit records are never deleted, and history segments are the only
-   recorded data that may be deleted. The product plan's §2 value loop, its safety contracts
+   recorded data that may be deleted. Principle I's opening rule names the same two exceptions.
+   The product plan's §2 value loop, its safety contracts
    SC-1 and SC-2, and the roadmap's CC-1 and CC-2 are updated in the same change.
 6. Whether a scheduled job may run `watch` is decided by the scheduler feature (F08), under this
    principle.

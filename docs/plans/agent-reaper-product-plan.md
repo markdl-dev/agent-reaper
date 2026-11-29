@@ -135,8 +135,8 @@ slice, redesign or limitation is part of `docs/spec-kit-feature-roadmap.md`.
   `--allow-actions`, scheduler `report` jobs never signal, delete, fetch or push.
   The single exception is `watch` (constitution v1.2.0, Principle I; ADR 0002). It is an
   explicit, foreground monitoring command. It may:
-  - create the private state directory and its lock file when they are absent, as the plan
-    workflow does;
+  - create the default private state directory (with missing parent directories) and its lock
+    file when they are absent, as the plan workflow does;
   - append its own monitoring history;
   - prune only its own expired or over-cap history segments, inside the dedicated history
     directory of the private state directory.
