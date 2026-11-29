@@ -35,7 +35,9 @@ go build -o /tmp/agent-reaper-f03 ./cmd/agent-reaper   # tests build their own c
 | `watch --count 3` records 3; interrupt leaves no partial record or child | e2e `TestWatchRecordsAndInterrupt` | A | SC-010 |
 | Lock held ⇒ "not recorded", exit 0 | e2e `TestWatchLockBusy` | A | US2-8 |
 | No network with default policy | e2e `TestNoNetworkByDefault` + lint guard | A | SC-003 |
-| Planted secrets absent from output and history | e2e `TestMonitorRedaction` | A, B, C | SC-008 |
+| Planted secrets absent from output and history | e2e `TestMonitorRedaction` (A); redaction in `TestAgentViewFlags` (B); `TestGrowthRedaction` and the `TestProbeFixture` body check (C) | A, B, C | SC-008 |
+| No desktop or OS notification (H25) | lint notification guard + e2e `TestNoDesktopNotification` | A | FR-003 |
+| History refuses hard-linked segments; neighbours (audit, plans, lock, outside sentinel) survive pruning | `internal/history` tests | A | FR-026, FR-028 |
 | Real host render within 5 s | e2e `TestStatusLiveRender` (read-only), plus aggregate live run | A | SC-001 |
 | Agent view and runaway flags; suggestions only for F02 candidates; protected get harness-controls text | e2e `TestAgentViewFlags` with fixture processes | B | SC-009 |
 | Persistent high CPU from recorded history; gap breaks the streak | `internal/monitor` tests | B | FR-015 |

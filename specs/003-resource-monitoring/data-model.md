@@ -27,7 +27,7 @@ One observation. `status` and `watch` both produce it. Only `watch` records it.
 | `cpu_use` | Value (ratio) | FR-005, R2 |
 | `memory` | {`physical`,`available`,`available_share`,`pressure` (normal\|warning\|critical),`compressed`,`wired`,`wired_share`} Value each | FR-006 |
 | `swap` | {`total`,`used`,`swapouts` (cumulative count)} Value each | FR-006 |
-| `filesystems[]` | {`key`, `path` (redacted), `total`,`free`,`available`,`free_share`} | FR-007 |
+| `filesystems[]` | {`key`, `path` (redacted), `total`,`free`,`available`,`free_share`}, each a Value. An unavailable filesystem has every Value unavailable with the same reason. | FR-007 |
 | `open_files` | {`used`,`limit`,`share`} Value each | FR-008 |
 | `kernel_zone` | {`count` Value, `label`: fixed hypothesis text} | FR-009 (increment B) |
 | `agents` | AgentView | FR-012…FR-016 (increment B) |
@@ -67,8 +67,10 @@ Derived values are computed at display and record time and are not stored in the
 - `name`: display-sanitized.
 - `harness`, `role`.
 - `protected` (class or empty).
-- `rss`, `cpu_use` (ratio of one core), `open_files` (Value: `ok`, `not_measured` →
-  `unavailable` with reason "not measured", or `unavailable`).
+- `rss` (bytes).
+- `cpu_cores`: CPU use in cores, where 1.0 = one full core; may exceed 1 (FR-040).
+- `open_files` (Value: `ok`, `not_measured` → `unavailable` with reason "not measured", or
+  `unavailable`).
 - `flags[]`: one or more of `rss`, `open_files`, `high_cpu`, `persistent_high_cpu`.
 - `candidate`: `runaway_candidate` | `protected` | `not_candidate`.
 - `candidate_reason`.
@@ -77,16 +79,29 @@ Derived values are computed at display and record time and are not stored in the
 
 No argv, no environment, no working directory.
 
+**Recorded agent entry** (the history projection, FR-024): `identity`, `harness`, `protected`,
+`rss`, `cpu_cores` and `open_files` only. Display-only fields are never recorded: name, role,
+flags, candidate, reason, suggestion and `mode_permits`.
+
 ## ProbeResult (increment C)
 
-`address` (validated, credential-free), `outcome` (`ok`/`critical`), `http_status` (int or 0),
-`latency` (seconds), `reason`. Never a body.
+Fields:
+
+- `address`: validated and credential-free. Displayed only, never recorded.
+- `outcome`: `ok` or `critical`.
+- `http_status`: int, or 0.
+- `latency`: seconds.
+- `reason`: a fixed category, one of `ok`, `http_status`, `timeout`, `refused`, `redirect` or
+  `error`.
+
+There is never a body. History records `outcome`, `http_status`, `latency` and `reason` only
+(FR-036).
 
 ## AlertRule
 
 Built from policy and defaults (`contracts/policy.md`). Fields:
 
-- `subject_kind`;
+- `subject_kind` (the subject-key prefix below);
 - `direction` (`higher`, `lower`, `categorical`, `compound`);
 - `warning` and `critical` conditions;
 - `margin` (default 0.10 of the threshold);
@@ -99,7 +114,8 @@ A stable string:
 
 - `load`, `memory.available`, `memory.pressure`, `swap`, `memory.wired`, `open_files`,
   `kernel_zone`;
-- `fs.free:<fs-key>`, `fs.ttf:<fs-key>`;
+- `fs.free:<fs-key>` (share threshold, raised by absolute free-bytes thresholds when configured),
+  `fs.ttf:<fs-key>`, `fs.rate:<fs-key>` (only when `fill_rate_warning` is configured);
 - `agent:<pid>:<start µs>`;
 - `growth:<label>[/<subdir>]`;
 - `probe`.
@@ -115,7 +131,8 @@ Per subject key:
 | `since` | time | when `tier` was entered |
 | `recovery` | int | consecutive samples meeting the recovery condition |
 | `reported_tier`, `reported_at` | tier, time | last unsuppressed tier event |
-| `avail_reported_at`, `avail_reported_kind` | time, `unreadable`\|`readable` | last unsuppressed availability event |
+| `entry_suppressed` | bool | whether the event that entered `tier` was suppressed; the paired recovery event inherits it |
+| `unreadable_at`, `readable_at` | time | last unsuppressed availability event of each kind |
 
 The whole state carries `boot` and `interval` (seconds). It is stale when another boot recorded
 it, or when its age is greater than max(`max_gap`, 2 × `interval`) (FR-023).
@@ -134,12 +151,14 @@ it, or when its age is greater than max(`max_gap`, 2 × `interval`) (FR-023).
 ### Transition rules (summary of FR-020…FR-022)
 
 ```text
-worse condition met in one sample ─────────────────▶ enter worse tier, recovery=0, event
+worse condition met in one sample ─────────────────▶ enter worse tier, recovery=0, event; entry_suppressed=suppressed
 in tier T, sample meets T's recovery condition ────▶ recovery++ ; when recovery ≥ clear_samples:
-                                                      move to warning if warning still holds else ok; event
+                                                      critical→warning unless warning recovery also met (then ok);
+                                                      event, suppressed = entry_suppressed
 sample does not meet recovery condition ───────────▶ recovery=0
 unreadable ────────────────────────────────────────▶ readable=false (tier kept), availability event
-suppression: tier event suppressed ⇔ an unsuppressed tier event within cooldown already reported ≥ `to`
+suppression (worse): suppressed ⇔ an unsuppressed worse-tier event within the cooldown already reported ≥ `to`
+suppression (availability): suppressed ⇔ an unsuppressed event of the same kind within the cooldown
 ```
 
 ## History record (sample series, `s-*.jsonl`)
@@ -160,8 +179,8 @@ A line holds at most 1 MiB; longer lines are skipped as damaged.
 
 One JSON object per line:
 
-- `v`: 1;
-- `type`: `growth`;
+- `v`: 1 (Growth record.v);
+- `type`: `growth` (Growth record.type);
 - `time`;
 - `label`;
 - `subdir`: present for a pattern match; absent for the target itself or its total;
@@ -175,8 +194,8 @@ One JSON object per line:
 | --- | --- |
 | `label` | unique, matches `[A-Za-z0-9._-]{1,64}` |
 | `path` | absolute or `~/…`; cleaned; no `..` components |
-| `pattern` | optional; one path component; `path.Match` syntax |
-| `alert_size` | bytes; default 5 GiB; 1 MiB to 100 TiB |
+| `pattern` | optional; one path component; `*` is the only wildcard |
+| `alert_size` | bytes, from policy key `alert_gib` × 2^30; default 5 GiB; 0.001 GiB to 102,400 GiB |
 
 ## Files (state directory, D-16)
 

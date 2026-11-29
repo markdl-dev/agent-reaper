@@ -56,14 +56,17 @@ increment, phases are grouped by user story:
 
 ## Phase 1: Setup
 
-- [ ] T001 Add static guards in `test/lint/monitor_test.go`:
-  - outside `internal/monitor/probe.go`, no non-test file in `internal/` imports `net` or
-    `net/http`;
+- [ ] T001 Add static guards in `test/lint/monitor_test.go`. The existing
+  `TestNoNetworkImports` in `test/lint/nosignal_test.go` keeps banning every `net` import in
+  increment A. Increment C (T052) amends it for `probe.go` and the policy URL parser.
   - inside `internal/monitor/`, `internal/alert/` and `internal/history/`, only
     `internal/history/prune.go` may call `os.Remove`, `os.RemoveAll`, `unix.Unlink`,
     `unix.Unlinkat` or `syscall.Unlink`;
   - those packages call no rename (`os.Rename`, `unix.Rename*`) or truncate (`os.Truncate`,
     `(*os.File).Truncate`, `unix.Ftruncate`).
+
+  - no product file contains a desktop or OS notification invocation (`osascript`,
+    `terminal-notifier`, `display notification`) (H25, FR-003).
 
   Reuse the parser helpers in `test/lint/nosignal_test.go`. The guards pass on the empty
   packages and fail on a planted violation in a self-test.
@@ -85,11 +88,14 @@ increment, phases are grouped by user story:
     this increment;
   - `[[monitor.filesystem]]` path rules: `~/` expansion, a `..` path rejected, relative paths
     rejected;
-  - `max_gap ≤ persistence`;
+  - `max_gap ≤ persistence` (both keys are in increment A);
+  - per-filesystem `free_bytes_warning`, `free_bytes_critical` and `fill_rate_warning` bounds
+    (1 MiB to 2^53) and ordering;
   - a regression: changing any `[monitor]` key leaves `Policy.Fingerprint()` unchanged.
 - [ ] T004 Implement `internal/policy/monitor.go`: the strict `[monitor]` loader, defaults and
-  bounds. Build alert rules (`data-model.md` AlertRule.direction, AlertRule.margin,
-  AlertRule.clear_samples, AlertRule.cooldown) from the thresholds. Wire them into `Parse` in
+  bounds. Build alert rules from the thresholds, per `data-model.md` AlertRule.subject_kind,
+  AlertRule.direction, AlertRule.warning, AlertRule.critical, AlertRule.margin,
+  AlertRule.clear_samples and AlertRule.cooldown. Wire them into `Parse` in
   `internal/policy/policy.go` without adding `Monitor` to the fingerprint document in
   `internal/policy/cleanup.go`.
 - [ ] T005 [P] Write failing tests in `internal/proc/helper_darwin_test.go` for
@@ -111,12 +117,14 @@ increment, phases are grouped by user story:
     - categorical recovers when the category improves;
     - compound recovers with margins on each component;
     - recovery needs `clear_samples` consecutive samples, and resets otherwise;
-    - critical steps down to warning when the warning condition still holds, else to ok;
+    - critical steps down to warning unless the value also meets the warning recovery
+      condition, in which case it goes to ok;
   - unreadable keeps the tier and shows `unknown`, with one availability event per kind per
     cooldown;
   - cooldown suppression:
-    - a repeat of the same or a lower tier is suppressed;
+    - a repeat move to the same or a lower worse tier is suppressed;
     - a rise above the highest tier reported within the cooldown is never suppressed;
+    - a recovery event inherits the suppression of the entry it pairs with (`entry_suppressed`);
   - stale state (another boot, or age > max(max_gap, 2 × interval)) evaluates afresh, with the
     stale flag set;
   - vanished subjects are dropped;
@@ -125,8 +133,9 @@ increment, phases are grouped by user story:
   - the pure `Evaluate(rules, prev, observations, now, recorded)`, as in research R7;
   - fields per `data-model.md` AlertState.tier, AlertState.readable, AlertState.since,
     AlertState.recovery, AlertState.reported_tier, AlertState.reported_at,
-    AlertState.avail_reported_at and AlertState.avail_reported_kind;
-  - AlertEvent.kind, AlertEvent.from, AlertEvent.to and AlertEvent.suppressed;
+    AlertState.entry_suppressed, AlertState.unreadable_at and AlertState.readable_at;
+  - AlertEvent.time, AlertEvent.subject, AlertEvent.kind, AlertEvent.from, AlertEvent.to,
+    AlertEvent.value, AlertEvent.threshold and AlertEvent.suppressed;
   - the overall state per FR-017. A retained tier counts towards the overall state while its
     subject is unreadable.
 - [ ] T009 [P] Write failing tests in `internal/history/history_test.go`:
@@ -137,13 +146,19 @@ increment, phases are grouped by user story:
       line is "damaged";
     - lines over 1 MiB, unparsable lines and future-dated records are skipped and counted;
     - the latest-state read scans back from the tail and across segments.
-  - **Open checks**: refuse a symlinked `samples/`, a symlinked segment, wrong owner or mode, and
-    a non-regular file. The result is an error and nothing is written.
+  - **Open checks**: refuse a symlinked `samples/`, a symlinked segment, wrong owner or mode, a
+    non-regular file, and a segment with more than one hard link. Hard-link a segment name to an
+    outside sentinel file; the sentinel is neither modified nor deleted. The result is an error
+    and nothing is written.
+  - **Boot consistency**: records whose boot identity is inconsistent with their neighbours are
+    skipped and counted.
   - **Prune**:
     - retention is decided by the date in the segment name;
     - the size cap deletes sample segments oldest first;
-    - pruning never deletes the newest segment, segments under 48 h old, `g-` segments (by size
-      cap), or names outside `^[sg]-\d{8}-\d{4}\.jsonl$`;
+    - pruning never deletes the newest segment, segments whose UTC day ended less than 48 h
+      ago, `g-` segments (by size cap), or names outside `^[sg]-\d{8}-\d{4}\.jsonl$`;
+    - neighbouring files survive: a planted `audit.jsonl`, a `plans/` file, a `lock` and a
+      sentinel outside the state directory;
     - a matching name that is a symlink or a directory is never deleted;
     - at most 64 unlinks happen per call;
     - an unmet cap is reported.
@@ -210,7 +225,10 @@ increment, phases are grouped by user story:
     the FR-018 default table, including the swap compound and the swap edge case (≤ 50% used is
     `ok` even with neither signal readable; above that with neither readable is `unknown`);
   - `not applicable` and `insufficient history` values are excluded from the overall state.
-- [ ] T018 [US1] Implement `internal/monitor/observe.go`.
+- [ ] T018 [US1] Implement `internal/monitor/observe.go`, using the subject keys from
+  data-model.md "Subject key": `load`, `memory.available`, `memory.pressure`, `swap`,
+  `memory.wired`, `open_files`, `fs.free:<key>` (including absolute free-bytes thresholds),
+  `fs.ttf:<key>` and `fs.rate:<key>`.
 - [ ] T019 [P] [US1] Write failing e2e tests in `test/e2e/status_test.go`, against the built
   binary:
   - `TestStatusReadOnly`:
@@ -223,6 +241,8 @@ increment, phases are grouped by user story:
   - `TestStatusLiveRender`: within 5 s, every metric `doctor` reports as available has a value,
     and the state directory stays empty.
   - `TestStatusJSON`: schema `v: 1`, base units, availability and reasons, `recorded: false`.
+    With a policy that sets non-default monitoring values, they are listed under
+    `settings.non_default` (FR-043).
 - [ ] T020 [US1] Implement the text and JSON status renderer in `internal/report/status.go`
   (`contracts/cli.md` layout). Values are redacted and display-sanitized. The history line
   states that `status` never records.
@@ -249,8 +269,11 @@ increment, phases are grouped by user story:
   - `TestWatchRecordsAndInterrupt`:
     - `--interval 10s --count 3` records exactly 3 `s-` records in about 20 s and exits 0. No
       hidden test-only interval override exists;
-    - SIGINT during the wait gives exit 0 within 1 s, no partial line accepted by a reader, and
-      no surviving child.
+    - SIGINT during the wait, and separately during sampling (while `iostat` is running), gives
+      exit 0 within 1 s, no partial line accepted by a reader, and no surviving child;
+    - samples start on interval boundaries: the record timestamps are spaced by the interval
+      (±1 s);
+    - a `log-signals` fixture process stays alive with an empty log.
   - `TestWatchLockBusy`: the lock is held by a test helper process; output shows
     `not recorded`; no new record; exit 0.
   - `TestWatchWriteScope`: the only changes are `samples/` created or appended, and a planted
@@ -268,6 +291,8 @@ increment, phases are grouped by user story:
   `internal/report/watch.go`:
   - `--interval` (10s to 1h) and `--count` (1 to 1,000,000) bounds; usage errors on other
     commands;
+  - update the `state.ErrBusy` message in `internal/state/lock.go` to name any agent-reaper
+    command, not only plan or apply;
   - `signal.NotifyContext` for interrupt;
   - the next sample starts at the next interval boundary after the previous one finished;
   - `state.Open` creates only the default location;
@@ -281,6 +306,9 @@ increment, phases are grouped by user story:
   - `TestMonitorRedaction` (host part): planted secret-shaped strings appear in no output or
     history file. Plant them in a filesystem path under a temporary home, and in `--state-dir`
     path components.
+  - `TestNoDesktopNotification` (H25): with every metric forced into `critical` by a policy with
+    extreme thresholds, `watch --count 1` starts no process other than trusted helpers. Check
+    the darwin process listing of the `watch` children during the run.
 
 ---
 
@@ -321,7 +349,7 @@ increment, phases are grouped by user story:
   with helpers in `internal/testfixture/testfixture.go`.
 - [ ] T033 [P] [US4] Write failing tests in `internal/monitor/agents_test.go`, with fake
   snapshots and classification:
-  - per-harness process, session and RSS totals;
+  - per-harness process, session and RSS totals (`data-model.md` AgentView.harnesses);
   - top lists ordered by RSS, CPU and open files, sized by `monitor.top`;
   - open-file counting capped at `fd_cap`, largest RSS first; the rest are `not measured`;
     unreadable counts are `unavailable`, never 0;
@@ -333,12 +361,15 @@ increment, phases are grouped by user story:
     - any other process gets the not-candidate reason and no command;
   - no plan file and no ledger record are written: the state-directory snapshot is unchanged.
 - [ ] T034 [US4] Implement `internal/monitor/agents.go`:
-  - reuse `proc` collection, `classify.Classify` (normal and IgnoreActivity passes) and
-    `proc.OpenFiles`;
+  - reuse `proc` collection, `classify.Classify` (normal pass), `classify.ClassifyWith(s, pol,
+    classify.Options{IgnoreActivity: true})` (candidate pass) and `proc.OpenFiles`;
   - fields per `data-model.md` AgentView.harnesses, AgentView.top_rss, AgentView.top_cpu,
     AgentView.top_files, AgentView.entries and AgentView.files_measured;
-  - AgentEntry.identity, AgentEntry.flags, AgentEntry.candidate, AgentEntry.suggestion and
-    AgentEntry.mode_permits;
+  - AgentEntry.identity, AgentEntry.name, AgentEntry.harness, AgentEntry.role,
+    AgentEntry.protected, AgentEntry.rss, AgentEntry.cpu_cores, AgentEntry.open_files,
+    AgentEntry.flags, AgentEntry.candidate, AgentEntry.candidate_reason, AgentEntry.suggestion
+    and AgentEntry.mode_permits;
+  - Sample.agents;
   - no argv and no environment.
 - [ ] T035 [P] [US4] Write failing tests in `internal/monitor/persist_test.go`:
   - `persistent_high_cpu` only when recorded samples of the same identity span `persistence`,
@@ -348,8 +379,8 @@ increment, phases are grouped by user story:
   - absence from a recorded sample whose agent view was available counts as below the threshold;
   - otherwise the flag is `high_cpu`.
 - [ ] T036 [US4] Implement persistence in `internal/monitor/derived.go`. Add agent subjects
-  (`agent:<pid>:<start>`) to `internal/monitor/observe.go`, and record agent entries in
-  `internal/monitor/recorder.go` (FR-024).
+  (`agent:<pid>:<start>`) to `internal/monitor/observe.go`. In `internal/monitor/recorder.go`,
+  record only the data-model.md "Recorded agent entry" projection (FR-024).
 - [ ] T037 [US4] Render the agent section in text and JSON, in `internal/report/status.go` and
   `internal/report/watch.go`.
 - [ ] T038 [P] [US4] Write e2e test `TestAgentViewFlags` in `test/e2e/agents_test.go`:
@@ -358,7 +389,12 @@ increment, phases are grouped by user story:
   - a policy lowering `cleanup.runaway` thresholds;
   - check correct flags, suggestion only for candidates, mode text for the default `report`;
   - after `status`, no `plans/` directory and no `audit.jsonl` exist;
-  - every signal log is empty.
+  - every signal log is empty;
+  - redaction (SC-008, agents): a fixture whose argv and executable path carry planted
+    secret-shaped strings never shows them in `status`, `status --json`, `watch` output or
+    history.
+
+  Write this test before T037.
 
 ## Phase 7: User Story 6 — Kernel memory counters with honest labelling (P3)
 
@@ -372,11 +408,16 @@ increment, phases are grouped by user story:
   - neither row present ⇒ `unavailable` "zone not present", never 0;
   - a rate across the same boot only; a falling count ⇒ `insufficient_history`;
   - with default policy, the alert state is `not_applicable`; with configured
-    `kernel_zone_count_warning` or `kernel_zone_rate_warning`, the alert is evaluated.
+    `kernel_zone_count_warning` or `kernel_zone_rate_warning` (bounds 1 to 2^53), the alert is
+    evaluated;
+  - the rendered text and JSON carry the "unverified upstream hypothesis — not a diagnosis"
+    label, and contain no "restart" or "reboot" advice (H26; written before T040 and T041).
 - [ ] T040 [US6] Implement the kernel-zone counter:
   - `internal/monitor/kzone_darwin.go`, with a stub in `internal/monitor/kzone_other.go`
     returning `not_applicable`;
   - add `zprint` (`/usr/bin/zprint`) to the allowlist in `internal/proc/helper_darwin.go`;
+  - add the `monitor-helper:zprint` doctor check in `internal/doctor/monitor.go`, with its test
+    in `internal/doctor/monitor_test.go` (FR-042);
   - add the optional threshold keys to `internal/policy/monitor.go`, with tests in
     `internal/policy/monitor_test.go`;
   - the kernel-zone rate in `internal/monitor/derived.go`;
@@ -402,7 +443,8 @@ increment, phases are grouped by user story:
   `[[monitor.growth]]` and the growth keys:
   - label uniqueness and pattern `[A-Za-z0-9._-]{1,64}`;
   - path rules;
-  - single-component pattern syntax;
+  - single-component pattern syntax: `*` is the only wildcard, and `?`, `[` and `\` are
+    rejected;
   - `alert_gib` bounds;
   - `growth_interval`, `growth_timeout` and `growers` bounds;
   - no default targets.
@@ -439,7 +481,8 @@ increment, phases are grouped by user story:
 - [ ] T048 [US3] Implement growth scheduling, recording and display:
   - the scheduler and baselines in `internal/monitor/growth_sched.go`;
   - the growth series in `internal/history/segment.go`, with records per `data-model.md` Growth
-    record fields label, subdir, def, size, status and duration;
+    record.v, Growth record.type, Growth record.time, Growth record.label, Growth record.subdir,
+    Growth record.def, Growth record.size, Growth record.status and Growth record.duration;
   - growth observations in `internal/monitor/observe.go`;
   - draining results in `internal/monitor/recorder.go`;
   - display of the last values and ages in `internal/report/status.go` and
@@ -451,6 +494,9 @@ increment, phases are grouped by user story:
     size; run `watch --count 1`; then `status` shows `warning` with a correct delta.
   - `TestWatchGrowthConcurrent`: a slow target (deep fixture tree, short `growth_timeout`) does
     not delay samples beyond the interval.
+  - `TestGrowthRedaction`: a target label and subdirectory name carrying planted secret-shaped
+    strings and terminal escape sequences are redacted and sanitized in output and history
+    (SC-008, FR-044).
 
 ## Phase 9: User Story 5 — Optional OpenClaw gateway health (P3)
 
@@ -481,18 +527,25 @@ increment, phases are grouped by user story:
   - `HTTP_PROXY`/`http_proxy` in the environment are ignored;
   - the dial guard refuses non-loopback addresses.
 - [ ] T052 [US5] Implement the probe:
-  - address validation in `internal/policy/monitor.go`;
-  - the client in `internal/monitor/probe.go`, the only file allowed to import `net`
-    (research R11);
+  - address validation in `internal/policy/monitor.go`, using `net/url` and `net/netip` (parsing
+    only);
+  - the client in `internal/monitor/probe.go` (research R11);
+  - amend `TestNoNetworkImports` in `test/lint/nosignal_test.go` to allow `net` and `net/http`
+    only in `internal/monitor/probe.go`, and `net/url` and `net/netip` only in
+    `internal/policy/monitor.go`. A self-test proves any other file is still rejected;
   - wiring into `status` and `watch` sampling;
   - fields per `data-model.md` ProbeResult.address, ProbeResult.outcome,
-    ProbeResult.http_status, ProbeResult.latency and ProbeResult.reason;
+    ProbeResult.http_status, ProbeResult.latency and ProbeResult.reason, plus Sample.probe;
+  - history records only outcome, status, latency and the reason category;
   - the output line naming the address and timeout, in `internal/report/status.go`;
   - history stores no body.
 - [ ] T053 [P] [US5] Write e2e test `TestProbeFixture` in `test/e2e/probe_test.go`:
   - a local fixture server covers each outcome;
   - an invalid address in the policy gives exit 4 and the server receives 0 requests;
-  - with the probe removed, `TestNoNetworkByDefault` still holds.
+  - with the probe removed, `TestNoNetworkByDefault` still holds;
+  - the output line names the address and timeout;
+  - history contains no body, no address and no free-form error text;
+  - planted secret-shaped text in a response body never appears in output or history (SC-008).
 
 ## Phase 10: Increment C polish
 
@@ -539,12 +592,14 @@ independent full review loop before merge.
     T011→T012). The pairs are independent of each other, apart from T012, which T014 needs.
   - US1 (T013–T021) comes before US2 (T022–T026). US2 reuses the collectors, observations and
     renderer.
+  - Inside US1 and US2, each [P] test task (T013, T015, T017, T019, T022, T023, T026) is written
+    and failing before its implementation.
   - Polish (T027–T030) comes last.
 - **Increment B** needs PR 1 merged:
   - T031→T032;
   - T033→T034 (needs T032 for the e2e);
   - T035→T036;
-  - then T037 and T038;
+  - T038 is written before T037;
   - US6: T039→T040→T041;
   - then T042.
 - **Increment C** needs PR 2 merged:

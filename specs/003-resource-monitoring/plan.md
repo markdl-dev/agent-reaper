@@ -70,7 +70,7 @@ the partial set (FR-010).
 
 **Constraints**:
 
-- Constitution I, V, VI and IX.
+- Constitution v1.2.0, Principles I, V, VI and IX.
 - CC-1…CC-12.
 - No network unless `[monitor.openclaw]` is configured.
 - Helpers run from fixed absolute paths with timeouts and output caps.
@@ -89,7 +89,7 @@ the partial set (FR-010).
 
 | Principle | Check | Status |
 | --- | --- | --- |
-| I Observe First | See "Principle I" below the table. | PASS (justified in writing; see below) |
+| I Observe First | See "Principle I" below the table. | PASS (v1.2.0 exception) |
 | II Preview = Execution | No mutation of host state; nothing executes. | N/A |
 | III Revalidate / Fail closed | Unreadable ⇒ `unavailable`/`unknown`, never `ok` (FR-011, FR-017). Runaway suggestions are re-checked by F02 `plan`. Damaged history is skipped, never trusted. | PASS |
 | IV Protect live services | No actions. Protected processes are shown with protection and harness-controls advice only (FR-016). No host-specific defaults (FR-018). | PASS |
@@ -102,14 +102,18 @@ the partial set (FR-010).
 
 **Principle I.**
 
-- `status` and `doctor` write nothing at all (not even in the state directory), take no lock, and
-  signal only their own timed-out helpers. This is proven by before/after tree snapshots.
-- `watch` is read-only towards the host. Its only writes are appending its own history and
-  deleting its own expired segments in the private state directory. It never renames, rewrites
-  or truncates.
-- This applies the precedent that F02's `plan` set when it passed this gate: tool-owned private
-  state is not host mutation. The spec's Assumptions record the reading.
-- Fallback if reviewers judge otherwise: a separately authorized PATCH clarification.
+- Constitution v1.2.0 (PR #21, ADR 0002) adds the monitoring-history exception. `watch` may
+  append its own history and delete only its own expired or over-cap segments in the dedicated
+  history directory. It opens, and when absent creates, the state directory and lock under the
+  unchanged state-directory rules.
+- The exception's controls are implemented and tested in increment A:
+  - allow-listed names;
+  - symlink, path-escape, owner, file-type and hard-link refusal;
+  - damaged state stops recording;
+  - the state lock;
+  - proof that neighbouring files, plans, audit records and outside targets can be neither
+    deleted nor modified.
+- `status` and `doctor` write nothing and take no exclusive lock.
 
 **Principle V.**
 
@@ -184,7 +188,7 @@ the pruner are isolated in single files so the static guards can pin them.
 
 ## Delivery Breakdown
 
-Constitution v1.1.0 permits one feature → parent issue #3 → several independently safe PRs.
+Constitution v1.2.0 (since v1.1.0) permits one feature → parent issue #3 → several independently safe PRs.
 Every PR references #3 without a closing keyword, and needs required CI on its exact head plus an
 independent full review loop. Issue #3 closes only after aggregate acceptance.
 
@@ -312,5 +316,5 @@ Issue #3 closes only after this passes.
 
 ## Complexity Tracking
 
-No constitution violations. Principle I's application is recorded under the Constitution Check
-and in the spec's Assumptions.
+No constitution violations. History pruning relies on the explicit Principle I exception in
+v1.2.0.

@@ -19,7 +19,7 @@ recovery_margin = 0.10    # 0.0..0.5 (fraction of the threshold)
 cooldown        = "1h"    # 0s..24h
 top             = 5       # 1..50              (increment B)
 fd_cap          = 100     # 0..1000            (increment B)
-persistence     = "15m"   # 1m..24h            (increment B)
+persistence     = "15m"   # 1m..24h
 max_gap         = "5m"    # 10s..1h, <= persistence
 growth_interval = "6h"    # 1h..168h           (increment C)
 growth_timeout  = "60s"   # 1s..15m            (increment C)
@@ -40,19 +40,19 @@ time_to_full_critical     = "6h"
 open_files_warning        = 0.80   # 0..1; warning < critical
 open_files_critical       = 0.95
 # kernel_zone_count_warning      = 4000000   # optional, 1..2^53   (increment B)
-# kernel_zone_rate_warning       = 20000     # optional, per hour  (increment B)
+# kernel_zone_rate_warning       = 20000     # optional, 1..2^53 per hour (increment B)
 
 [[monitor.filesystem]]                 # extra monitored filesystems; home is always included
 path = "/Volumes/Work"                 # absolute or "~/..."; must exist when sampled, else unavailable
-# free_bytes_warning  = 64424509440    # optional absolute thresholds for this filesystem
-# free_bytes_critical = 21474836480
-# fill_rate_warning   = 10737418240    # bytes per hour, optional
+# free_bytes_warning  = 64424509440    # optional absolute thresholds, 1 MiB..2^53 bytes; critical < warning
+# free_bytes_critical = 21474836480    # raise subject fs.free:<key> when free bytes fall below them
+# fill_rate_warning   = 10737418240    # optional, bytes per hour, 1 MiB..2^53; adds subject fs.rate:<key>
 
 [[monitor.growth]]                     # no default targets (increment C)
 label = "caches"                       # unique, [A-Za-z0-9._-]{1,64}
 path = "~/Library/Caches"              # absolute or "~/..."; no ".." components
-# pattern = "*"                        # optional single-component subdirectory pattern
-# alert_gib = 5                        # 0.001..102400
+# pattern = "*"                        # optional single-component pattern; "*" is the only wildcard
+# alert_gib = 5                        # 0.001..102400 (alert size = alert_gib × 2^30 bytes)
 
 [monitor.openclaw]                     # absent by default ⇒ no network (increment C)
 health_url = "http://127.0.0.1:9000/healthz"   # http, loopback literal or localhost, explicit port, /healthz or /readyz only

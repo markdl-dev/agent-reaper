@@ -40,11 +40,10 @@
   - owner-only file modes (PP D-16);
   - loopback HTTP GET of `/healthz`/`/readyz` (PP D-19, INV §4);
   - JSON output (existing CLI contract).
-- Constitution Principle I is applied as stated in the Assumptions:
-  - `status` and `doctor` write nothing;
-  - `watch` only appends its own history and deletes its own expired segments.
-
-  The plan's Constitution Check must re-evaluate this reading. If it is challenged, the remedy is
-  a separately authorized PATCH clarification.
+- Constitution Principle I: `watch`'s history pruning relies on the v1.2.0 monitoring-history
+  exception (PR #21, ADR 0002, decision register DR-005). `status` and `doctor` write nothing.
+- A cross-artifact analysis on 2026-11-29 reported 27 findings: 1 critical, 7 high, 10 medium and
+  9 low. The critical one was resolved by v1.2.0. The others were resolved in spec, plan,
+  research, data-model, contracts, quickstart and tasks.
 - Clarify phase judged unnecessary: no material ambiguity remains that would change scope; all
   defaults are labelled and operator-configurable.

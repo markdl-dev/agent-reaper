@@ -123,8 +123,14 @@ permits os/exec only in `helper_darwin.go`. Nothing new needs to be allowed.
 - Each Observation carries a subject key, a kind (numeric, categorical or compound), a value or
   unavailability, and the rule.
 - Hysteresis follows the rule direction (FR-020).
-- Suppression compares against the highest tier reported without suppression within the cooldown
-  (FR-022). Availability events have their own suppression (FR-021).
+- A move to a worse tier is suppressed when an unsuppressed event within the cooldown already
+  reported the same or a higher tier.
+- A move to a better tier inherits the suppression of the event that entered the tier being left
+  (`entry_suppressed`), so entries and recoveries stay paired (FR-022).
+- Availability events are suppressed per kind (unreadable or readable) within the cooldown
+  (FR-021).
+- A critical subject that recovers moves to warning unless it also meets the warning recovery
+  condition (FR-020).
 - Stale state is detected before evaluation (FR-023): another boot, or an age greater than
   max(max_gap, 2 × the recorded interval). Stale state becomes empty.
 - Subjects absent from `obs` are dropped from the new state.
@@ -151,7 +157,7 @@ Opening and writing:
 - The history directory is opened with `O_DIRECTORY|O_NOFOLLOW` relative to the validated state
   directory. It must be owned by the user and mode 0700.
 - Segment files are opened with `openat(dirfd, name, O_WRONLY|O_APPEND|O_CREAT|O_NOFOLLOW|O_CLOEXEC, 0600)`
-  and checked with `fstat`: regular file, owner, mode 0600.
+  and checked with `fstat`: regular file, owner, mode 0600, link count 1.
 - Each record is one `write(2)` of a complete line no larger than 1 MiB, followed by `fsync`.
   Full flush is not required: losing the last record in a crash is harmless.
 - Readers accept only newline-terminated lines that parse.
@@ -165,9 +171,9 @@ Pruning, which only `watch` does, under the lock:
 - A sample segment expires when the end of its UTC day plus retention is in the past. Growth
   segments follow the same rule.
 - The size cap applies to sample segments only. It deletes the oldest first and never touches
-  the newest segment or any segment within 48 h.
+  the newest segment or any segment whose UTC day ended less than 48 h ago.
 - Deletion is `unlinkat(dirfd, name, 0)` after `fstatat(dirfd, name, AT_SYMLINK_NOFOLLOW)`
-  confirms a regular file.
+  confirms a regular file with link count 1.
 
 **Rationale**:
 
@@ -217,8 +223,8 @@ even with concurrent `watch` runs. The short hold keeps collisions with F02 `pla
   measurement `denied`, so a partial count is never reported as a size. Entries that vanish
   mid-walk are skipped.
 - The walk checks a context deadline per directory; exceeding it gives `timeout`.
-- A pattern matches a single path component with `path.Match` semantics, restricted to `*`, `?`
-  and character classes.
+- A pattern matches a single path component in which `*` matches any run of characters. No other
+  wildcard is supported, and `?`, `[` and `\` are rejected at policy load.
 - One goroutine in `watch` measures due targets one at a time, oldest first. Results go to a
   channel that the recording step drains.
 
@@ -246,7 +252,12 @@ symlinks) and stays race-safe under concurrent changes.
   - the timeout comes from policy.
 - Read the body through a 4 KiB `io.LimitReader` and discard it.
 - The result is `ok` for 2xx and `critical` otherwise. Latency is measured.
-- The only network-capable file is `internal/monitor/probe.go`, enforced by `test/lint`.
+- The only network-capable file is `internal/monitor/probe.go`. Increment C amends the existing
+  `test/lint` `TestNoNetworkImports` guard to allow `net` and `net/http` there only.
+- Address validation in `internal/policy/monitor.go` uses `net/url` and `net/netip`, which only
+  parse. The guard allows exactly those two imports in exactly that file.
+- History records the outcome, status, latency and a fixed reason category. It never records the
+  address or free-form error text (FR-036).
 
 **Rationale**: This follows D-19 and §4 (OpenClaw's unauthenticated loopback health endpoints)
 with defence in depth against configuration mistakes.

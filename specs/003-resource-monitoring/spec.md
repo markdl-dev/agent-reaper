@@ -39,9 +39,9 @@
   author-machine absolute thresholds are not defaults (CC-9). Its detached reclaim, child
   killing and notifications are excluded.
 - Cross-cutting constraints: roadmap CC-1…CC-12.
-- Constitution: v1.1.0 (Principles I–X binding). How Principle I is applied here is stated in
-  FR-001…FR-004 and in the Assumptions.
-- **Delivery note (advisory planning input, not a requirement):** constitution v1.1.0 permits
+- Constitution: v1.2.0 (Principles I–X binding). This feature relies on the Principle I
+  monitoring-history exception (PR #21, ADR 0002); see FR-001…FR-004 and the Assumptions.
+- **Delivery note (advisory planning input, not a requirement):** constitution v1.1.0 and later permit
   this feature to ship through one or more independently safe PRs under parent issue #3. For
   example, host metrics, `status`, `watch` recording and alert state could come first, followed
   by growth targets, the agent-process view, the OpenClaw probe and kernel-zone counters. The
@@ -342,7 +342,8 @@ rate. Text and JSON carry the unverified-hypothesis label. No output recommends 
     started (FR-011) when the helper's time limit expires or on interrupt;
   - create, change, move or delete any file or directory, including inside the state
     directory;
-  - take the state lock;
+  - take the state lock exclusively (the existing momentary shared probe that `doctor` uses to
+    report lock status is unchanged);
   - start any process except bounded read-only helpers (FR-011).
 - **FR-002**: `watch` MUST NOT:
   - signal any process other than helper child processes it started itself, which it may stop
@@ -358,9 +359,10 @@ rate. Text and JSON carry the unverified-hypothesis label. No output recommends 
     exceed the size cap (FR-026).
 
   It MUST NOT rename, rewrite or truncate any file.
-- **FR-003**: Neither command may trigger, schedule or suggest running any reclaim, cleanup,
-  restart or harness command automatically. Alerts are observations only. No desktop or OS
-  notification is ever sent, and nothing is posted anywhere.
+- **FR-003**: Neither command may run, trigger or schedule any reclaim, cleanup, restart or
+  harness command. Alerts are observations only. The suggestions of FR-016 are display-only text.
+  No output recommends a restart. No desktop or OS notification is ever sent, and nothing is
+  posted anywhere (H25).
 - **FR-004**: Neither command may make any network connection other than the configured loopback
   probe (FR-033…FR-036). Helpers MUST be invoked so that they perform no name resolution or
   network access.
@@ -467,9 +469,14 @@ rate. Text and JSON carry the unverified-hypothesis label. No output recommends 
   | Gateway health (when configured) | categorical | — | not healthy |
   | Kernel-zone count or rate | higher is worse | only when configured | — |
 
-- **FR-019**: The operator MAY override every threshold in the policy file. They MAY add
-  absolute free-space and fill-rate thresholds per filesystem, and absolute kernel-zone count and
-  rate thresholds. Invalid values MUST be rejected when the policy loads.
+- **FR-019**: The operator MAY override every threshold in the policy file. Per filesystem, they
+  MAY add:
+  - absolute free-space thresholds, which raise that filesystem's free-space subject when free
+    bytes fall below them;
+  - an absolute fill-rate warning (a `fs.rate` subject).
+
+  They MAY also add kernel-zone count and rate thresholds. Bounds are in
+  `contracts/policy.md`. Invalid values MUST be rejected when the policy loads.
 - **FR-020**: A subject MUST enter a worse tier as soon as one sample meets that tier's
   condition. It MUST move to a better tier only after a configured number of consecutive
   recorded samples (default 2) meet the current tier's recovery condition. The recovery
@@ -540,7 +547,7 @@ rate. Text and JSON carry the unverified-hypothesis label. No output recommends 
   64 MiB; bounds 1 MiB to 1 GiB). When `watch` records, whole segments past retention are
   deleted, then the oldest segments while over the cap. Pruning MUST NOT delete:
   - the segment being appended;
-  - any segment younger than 48 hours;
+  - any segment whose UTC day ended less than 48 hours ago;
   - growth-series segments. They are pruned by retention only, so baselines (FR-032) are kept for
     the whole retention period.
 
@@ -555,6 +562,7 @@ rate. Text and JSON carry the unverified-hypothesis label. No output recommends 
   - the monitoring-history directory, as an owner-only (0700) directory;
   - history files, as regular files with mode 0600.
 
+  Segment files with more than one hard link MUST be refused, for both appending and deletion.
   Pruning MUST delete only names that match the tool's segment naming pattern. Each MUST be
   verified as a regular file, and the deletion MUST be relative to the already-opened history
   directory. On any failed check, `watch` prints the sample, marks it "not recorded" with the
@@ -573,7 +581,7 @@ rate. Text and JSON carry the unverified-hypothesis label. No output recommends 
   - a unique label;
   - a path (absolute or home-relative);
   - an optional subdirectory pattern, a single path component where `*` matches any run of
-    characters;
+    characters (no other wildcard is supported);
   - an alert size (default 5 GiB).
 
   There are no default targets.
@@ -622,7 +630,9 @@ rate. Text and JSON carry the unverified-hypothesis label. No output recommends 
   A 2xx status is `ok`. Any other status, a timeout, a refused connection or a redirect is
   `critical`, with the reason.
 - **FR-036**: Output MUST state that a loopback request was made, its address and its timeout.
-  History stores only the outcome, status code and latency, never the body. The tool MUST NOT
+  History stores only the outcome, status code, latency and a fixed reason category (`ok`,
+  `http_status`, `timeout`, `refused`, `redirect` or `error`), never the body, the address or
+  free-form error text. The tool MUST NOT
   invoke any OpenClaw command, read or change OpenClaw configuration, or use any authenticated
   OpenClaw interface.
 
@@ -650,7 +660,8 @@ rate. Text and JSON carry the unverified-hypothesis label. No output recommends 
   measurement runs separately (FR-032). Metrics still pending at the budget are `unavailable` (reason: time budget), and the
   overrun is reported.
 - **FR-040**: JSON output MUST carry a schema version. Values are in base units: bytes, counts,
-  ratios between 0 and 1, and durations in seconds. Text output uses human units.
+  ratios between 0 and 1, and durations in seconds. Per-process CPU use is in cores (1.0 = one
+  full core) and may exceed 1. Text output uses human units.
 - **FR-041**: Alert tiers and suggestions MUST NOT affect exit status. `status` exits 0 when it
   rendered. `watch` exits 0 when it completed its count or was interrupted. A busy lock is not an
   error for either command. The existing exit codes apply to usage, policy and runtime errors.
@@ -734,25 +745,16 @@ rate. Text and JSON carry the unverified-hypothesis label. No output recommends 
 
 ## Assumptions
 
-- **How Principle I is applied.** Principle I says: "Every command, page and scheduled job MUST
-  be read-only unless it is explicitly executing an authorized plan." It also says that `scan`,
-  `explain`, `status`, `report`, `doctor`, and the dashboard without actions enabled "MUST NOT send
-  signals, delete or move files, …".
+- **Principle I (constitution v1.2.0).** The monitoring-history exception, approved by the
+  project owner and merged in PR #21 (ADR 0002), permits exactly what this feature needs from
+  `watch`:
+  - appending its own history;
+  - deleting only its own expired or over-cap history segments, in the dedicated history
+    directory;
+  - opening, and when absent creating, the state directory and lock under the existing rules.
 
-  The project already applies "read-only" to host state, not to the tool's own private state: F02's
-  `plan` writes plan files and ledger records in the state directory without executing a plan, and
-  passed its Constitution Check and reviews on that basis. This feature follows the same reading,
-  and is stricter for the named commands:
-  - `status` and `doctor` write nothing at all, not even inside the state directory, and delete or
-    move nothing.
-  - `watch` is read-only towards the host. It only appends its own history, and deletes only its own
-    expired history segments, inside the private state directory. It never renames, rewrites or
-    truncates.
-
-  This is the written justification the constitution's governance section asks for, recorded for
-  the plan's Constitution Check and for reviewers. If reviewers judge that deleting expired history
-  segments needs explicit constitutional wording, the remedy is a separately authorized PATCH
-  clarification, not a silent change.
+  `status` and `doctor` stay non-writing, and that is stricter than required. Nothing else is
+  deleted.
 - **Consequence for `status` alone.** Without `watch`, derived values show `insufficient
   history`, and alert states are evaluated without hysteresis context. The output says that
   history comes from `watch`. How scheduled jobs (F08) obtain history is decided in F08, under its
