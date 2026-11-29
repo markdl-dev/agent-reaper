@@ -227,6 +227,13 @@ func (r *run) abandon(t plan.Tree, fail int, failOutcome, failReason, why string
 func (r *run) precheck(t plan.Tree, m plan.Member, samples []sample, members map[int]bool, gone map[int]bool) (string, string) {
 	pid := m.Identity.PID
 	last := samples[len(samples)-1]
+	for i, s := range samples {
+		if s.snap.Changed[pid] {
+			// The collector dropped it because its identity changed during
+			// the sample (for example an exec): a replacement, not an exit.
+			return audit.OutcomeIdentityMismatch, fmt.Sprintf("identity changed during apply sample %d of %d", i+1, len(samples))
+		}
+	}
 	lp := last.snap.Processes[pid]
 	if lp == nil || lp.State == proc.StateZombie {
 		return audit.OutcomeGone, "exited before apply"
@@ -440,6 +447,10 @@ func (r *run) wait(bound time.Duration) error {
 			switch {
 			case r.replaced[pid]:
 				o, why = audit.OutcomeRaced, "program replaced after the stop request"
+			case r.forkSeen[pid]:
+				// A new process joined the tree after the stop request; it was
+				// not signalled (FR-028), so the tree is not cleanly stopped.
+				o, why = audit.OutcomeRaced, "started a new process after the stop request; the new process was not signalled"
 			case r.exited[pid]:
 			default:
 				live, err := e.Prober.Identity(pid)

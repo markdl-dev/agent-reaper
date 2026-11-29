@@ -60,6 +60,26 @@ func requalify(pol *policy.Policy, t plan.Tree, m plan.Member, s sample) string 
 	if it.Verdict != taxonomy.VerdictOrphanCandidate {
 		return fmt.Sprintf("no longer eligible (%s: %s)", it.Verdict, it.Reason)
 	}
+	// The member's current category must still be the planned one and in
+	// apply mode: recognition can change between planning and applying.
+	role := it.Role
+	if it.Inherited {
+		role = taxonomy.RoleNone
+	}
+	treeCat := t.Category
+	if t.Runaway {
+		treeCat = policy.CategoryRunaways
+	}
+	cur, ok := policy.CategoryOf(role, treeCat)
+	if !ok {
+		return fmt.Sprintf("no longer has a cleanup category (role %s)", it.Role)
+	}
+	if cur != m.Category {
+		return fmt.Sprintf("category changed from %s to %s", m.Category, cur)
+	}
+	if mode := pol.CategoryPolicy(cur).Mode; mode != policy.ModeApply {
+		return fmt.Sprintf("category %s is now in %s mode", cur, mode)
+	}
 	return ""
 }
 

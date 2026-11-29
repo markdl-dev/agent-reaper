@@ -654,8 +654,16 @@ func TestForkFromSignalledMemberRacesRest(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := h.outcomes()
-	if fmt.Sprint(h.signalled()) != "[100]" || got[101] != audit.OutcomeRaced || got[100] != audit.OutcomeDone {
+	if fmt.Sprint(h.signalled()) != "[100]" || got[101] != audit.OutcomeRaced || got[100] != audit.OutcomeRaced {
 		t.Fatalf("sent=%v outcomes=%v", h.signalled(), got)
+	}
+	// The signalled root is finalized by the wait (not by abandon): raced
+	// because it started a process after its stop request.
+	lg, _ := h.l.Read()
+	for _, r := range lg.Records {
+		if r.Type == audit.TypeOutcome && r.Member.PID == 100 && !strings.Contains(r.Reason, "after the stop request") {
+			t.Fatalf("root outcome reason %q must come from the wait", r.Reason)
+		}
 	}
 }
 
@@ -729,5 +737,67 @@ func TestMemberAbsentFromSampleAbandonsTree(t *testing.T) {
 	}
 	if len(h.sig.sent) != 0 || h.outcomes()[101] != audit.OutcomeSkipped {
 		t.Fatalf("sent=%v outcomes=%v", h.sig.sent, h.outcomes())
+	}
+}
+
+// ---- review pass 4 (increment B) regressions ------------------------------
+
+// P1: a member whose current category differs from the planned one (or is
+// not in apply mode) is never signalled.
+func TestCategoryRecomputedAtApply(t *testing.T) {
+	r := root(100)
+	// Planned as orphans; at apply the same process is recognised as a dev
+	// server (dev-servers is report-only).
+	gen := func(int) []*proc.Process {
+		p := proc.FakeProcess(100, 1, 501, "/opt/homebrew/bin/node", []string{"node", "/w/node_modules/vite/bin/vite.js"}, "CLAUDECODE")
+		return []*proc.Process{p}
+	}
+	h := newHarness(t, ePolicy(t, ""), gen, treeOf(r))
+	if _, err := h.apply(); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.sig.sent) != 0 || h.outcomes()[100] != audit.OutcomeSkipped {
+		t.Fatalf("sent=%v outcomes=%v", h.sig.sent, h.outcomes())
+	}
+}
+
+type changedCollector struct{ *fakeCollector }
+
+func (c changedCollector) Collect(ctx context.Context, o proc.Options) (*proc.Snapshot, error) {
+	s, err := c.fakeCollector.Collect(ctx, o)
+	if c.n == 2 { // final sample: 100 dropped because its identity changed
+		delete(s.Processes, 100)
+		s.Changed[100] = true
+	}
+	return s, err
+}
+
+// P2: a member dropped as identity-changed is identity_mismatch, not gone.
+func TestChangedMemberIsIdentityMismatch(t *testing.T) {
+	r, c := root(100), childOf(101, 100)
+	h := newHarness(t, ePolicy(t, ""), stable(r, c), treeOf(r, c))
+	h.e.Collector = changedCollector{h.col}
+	if _, err := h.apply(); err != nil {
+		t.Fatal(err)
+	}
+	got := h.outcomes()
+	if got[100] != audit.OutcomeIdentityMismatch || got[101] != audit.OutcomeSkipped || len(h.sig.sent) != 0 {
+		t.Fatalf("outcomes=%v sent=%v", got, h.sig.sent)
+	}
+}
+
+// P2: a fork during the shared wait makes the member raced.
+func TestForkDuringWaitIsRaced(t *testing.T) {
+	r := root(100)
+	h := newHarness(t, ePolicy(t, ""), stable(r), treeOf(r))
+	h.sig.onSend = func(pid int) {
+		delete(h.prb.ids, pid)
+		h.w.waitEvs = append(h.w.waitEvs, Event{PID: pid, Kind: EventFork}, Event{PID: pid, Kind: EventExit})
+	}
+	if _, err := h.apply(); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.outcomes()[100]; got != audit.OutcomeRaced {
+		t.Fatalf("outcome %s, want raced", got)
 	}
 }
