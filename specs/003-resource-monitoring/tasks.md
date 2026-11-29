@@ -56,7 +56,7 @@ increment, phases are grouped by user story:
 
 ## Phase 1: Setup
 
-- [ ] T001 Add static guards in `test/lint/monitor_test.go`. The existing
+- [x] T001 Add static guards in `test/lint/monitor_test.go`. The existing
   `TestNoNetworkImports` in `test/lint/nosignal_test.go` keeps banning every `net` import in
   increment A. Increment C (T052) amends it for `probe.go` and the policy URL parser.
   - inside `internal/monitor/`, `internal/alert/` and `internal/history/`, only
@@ -70,7 +70,7 @@ increment, phases are grouped by user story:
 
   Reuse the parser helpers in `test/lint/nosignal_test.go`. The guards pass on the empty
   packages and fail on a planted violation in a self-test.
-- [ ] T002 [P] Create package docs:
+- [x] T002 [P] Create package docs:
   - `internal/monitor/doc.go`;
   - `internal/alert/doc.go`;
   - `internal/history/doc.go` (state the write and delete scope of each).
@@ -81,7 +81,7 @@ increment, phases are grouped by user story:
 
 ## Phase 2: Foundational (blocks every story)
 
-- [ ] T003 [P] Write failing tests in `internal/policy/monitor_test.go`. Cover:
+- [x] T003 [P] Write failing tests in `internal/policy/monitor_test.go`. Cover:
   - `[monitor]` defaults, every bound in `contracts/policy.md`, and `warning`/`critical`
     ordering;
   - unknown keys rejected, including growth, openclaw and kernel-zone keys, which are unknown in
@@ -92,24 +92,24 @@ increment, phases are grouped by user story:
   - per-filesystem `free_bytes_warning`, `free_bytes_critical` and `fill_rate_warning` bounds
     (1 MiB to 2^53) and ordering;
   - a regression: changing any `[monitor]` key leaves `Policy.Fingerprint()` unchanged.
-- [ ] T004 Implement `internal/policy/monitor.go`: the strict `[monitor]` loader, defaults and
+- [x] T004 Implement `internal/policy/monitor.go`: the strict `[monitor]` loader, defaults and
   bounds. Build alert rules from the thresholds, per `data-model.md` AlertRule.subject_kind,
   AlertRule.direction, AlertRule.warning, AlertRule.critical, AlertRule.margin,
   AlertRule.clear_samples and AlertRule.cooldown. Wire them into `Parse` in
   `internal/policy/policy.go` without adding `Monitor` to the fingerprint document in
   `internal/policy/cleanup.go`.
-- [ ] T005 [P] Write failing tests in `internal/proc/helper_darwin_test.go` for
+- [x] T005 [P] Write failing tests in `internal/proc/helper_darwin_test.go` for
   `RunTrustedHelper`:
   - the allowlist gains `vm_stat` (`/usr/bin/vm_stat`) and `iostat` (`/usr/sbin/iostat`) only;
   - a name outside the allowlist is refused;
   - an output cap overflow gives `output too large`;
   - on timeout, only the helper child is stopped, and the error says time limit;
   - `LC_ALL=C` is set.
-- [ ] T006 Implement `RunTrustedHelper(ctx, name, timeout, maxOutput, args...)` and the allowlist
+- [x] T006 Implement `RunTrustedHelper(ctx, name, timeout, maxOutput, args...)` and the allowlist
   entries in `internal/proc/helper_darwin.go`, plus the non-darwin stub in
   `internal/proc/helper_other.go`, which returns unavailable. The existing `test/lint` exec
   allowlist must stay unchanged.
-- [ ] T007 [P] Write failing table tests in `internal/alert/alert_test.go`. Cover:
+- [x] T007 [P] Write failing table tests in `internal/alert/alert_test.go`. Cover:
   - enter a worse tier on one sample;
   - recovery:
     - higher-is-worse below threshold − margin;
@@ -129,7 +129,7 @@ increment, phases are grouped by user story:
     stale flag set;
   - vanished subjects are dropped;
   - the oscillating series from SC-005 yields exactly one warning transition.
-- [ ] T008 Implement `internal/alert/rules.go` and `internal/alert/alert.go`:
+- [x] T008 Implement `internal/alert/rules.go` and `internal/alert/alert.go`:
   - the pure `Evaluate(rules, prev, observations, now, recorded)`, as in research R7;
   - fields per `data-model.md` AlertState.tier, AlertState.readable, AlertState.since,
     AlertState.recovery, AlertState.reported_tier, AlertState.reported_at,
@@ -138,7 +138,7 @@ increment, phases are grouped by user story:
     AlertEvent.value, AlertEvent.threshold and AlertEvent.suppressed;
   - the overall state per FR-017. A retained tier counts towards the overall state while its
     subject is unreadable.
-- [ ] T009 [P] Write failing tests in `internal/history/history_test.go`:
+- [x] T009 [P] Write failing tests in `internal/history/history_test.go`:
   - **Append**: appends complete lines. A new segment starts on a UTC day change, past 4 MiB, or
     when the tail is unterminated (crash guard).
   - **Reading**:
@@ -163,7 +163,7 @@ increment, phases are grouped by user story:
     - at most 64 unlinks happen per call;
     - an unmet cap is reported.
   - **Static**: no rename, truncate or rewrite calls (the T001 guard).
-- [ ] T010 Implement the history package:
+- [x] T010 Implement the history package:
   - `internal/history/store.go`: open `samples/` relative to the validated state directory with
     `O_DIRECTORY|O_NOFOLLOW`, plus the owner and mode checks;
   - `internal/history/segment.go`: `openat` with `O_APPEND|O_CREAT|O_NOFOLLOW` and mode 0600, an
@@ -174,7 +174,7 @@ increment, phases are grouped by user story:
 
   Records follow `data-model.md` History record (sample series) fields v, type, interval,
   sample, events, state and boot, and the "Files" layout.
-- [ ] T011 [P] Write failing golden-input tests in `internal/monitor/parse_test.go`. Inputs:
+- [x] T011 [P] Write failing golden-input tests in `internal/monitor/parse_test.go`. Inputs:
   - `vm_stat` output (16 KiB and 4 KiB page headers);
   - `iostat -n 0 -c 2 -w 1` output;
   - `struct xsw_usage`, `struct loadavg` and `struct timeval` byte layouts;
@@ -182,7 +182,7 @@ increment, phases are grouped by user story:
     `/proc/sys/fs/file-nr`.
 
   Truncated or garbled input gives a parse error, never zero.
-- [ ] T012 Implement `internal/monitor/model.go` and `internal/monitor/parse.go`:
+- [x] T012 Implement `internal/monitor/model.go` and `internal/monitor/parse.go`:
   - `data-model.md` Value.value, Value.availability and Value.reason;
   - Sample.time, Sample.boot, Sample.platform, Sample.cpus, Sample.load, Sample.cpu_use,
     Sample.memory, Sample.swap, Sample.filesystems, Sample.open_files, Sample.overrun and
@@ -197,7 +197,7 @@ increment, phases are grouped by user story:
 
 **Independent test**: e2e T019 (read-only snapshot and live render).
 
-- [ ] T013 [P] [US1] Write failing tests in `internal/monitor/collector_test.go`, with injected
+- [x] T013 [P] [US1] Write failing tests in `internal/monitor/collector_test.go`, with injected
   sources:
   - each source missing, denied or garbled ⇒ `unavailable` with a specific reason and alert
     state `unknown`, never `ok` (SC-004);
@@ -206,30 +206,30 @@ increment, phases are grouped by user story:
     overrun is reported (FR-039);
   - the default filesystem is home; extra filesystems are added; an absent extra path is
     `unavailable`.
-- [ ] T014 [US1] Implement the `HostCollector` interface and the platform collectors:
+- [x] T014 [US1] Implement the `HostCollector` interface and the platform collectors:
   - interface and budget in `internal/monitor/collector.go`;
   - `internal/monitor/host_darwin.go`: sysctls per research R1, plus `vm_stat` and `iostat`
     through `RunTrustedHelper`;
   - `internal/monitor/host_linux.go`: per research R5;
   - statfs and open files per research R4, with the boot identity.
-- [ ] T015 [P] [US1] Write failing tests in `internal/monitor/derived_test.go`:
+- [x] T015 [P] [US1] Write failing tests in `internal/monitor/derived_test.go`:
   - fill rate within ±5% for a known series (SC-007);
   - "not filling" when available grows;
   - `insufficient_history` without a sample at least `rate_window/3` old;
   - swap-outs grew only within the same boot;
   - samples with backwards clocks or future dates are ignored, so rates are never negative or
     infinite.
-- [ ] T016 [US1] Implement `internal/monitor/derived.go` per data-model.md "Derived".
-- [ ] T017 [P] [US1] Write failing tests in `internal/monitor/observe_test.go`:
+- [x] T016 [US1] Implement `internal/monitor/derived.go` per data-model.md "Derived".
+- [x] T017 [P] [US1] Write failing tests in `internal/monitor/observe_test.go`:
   - mapping a Sample and its Derived values to alert observations reproduces every host row of
     the FR-018 default table, including the swap compound and the swap edge case (≤ 50% used is
     `ok` even with neither signal readable; above that with neither readable is `unknown`);
   - `not applicable` and `insufficient history` values are excluded from the overall state.
-- [ ] T018 [US1] Implement `internal/monitor/observe.go`, using the subject keys from
+- [x] T018 [US1] Implement `internal/monitor/observe.go`, using the subject keys from
   data-model.md "Subject key": `load`, `memory.available`, `memory.pressure`, `swap`,
   `memory.wired`, `open_files`, `fs.free:<key>` (including absolute free-bytes thresholds),
   `fs.ttf:<key>` and `fs.rate:<key>`.
-- [ ] T019 [P] [US1] Write failing e2e tests in `test/e2e/status_test.go`, against the built
+- [x] T019 [P] [US1] Write failing e2e tests in `test/e2e/status_test.go`, against the built
   binary:
   - `TestStatusReadOnly`:
     - set up a state directory pre-populated with history, plus a sentinel tree;
@@ -243,10 +243,10 @@ increment, phases are grouped by user story:
   - `TestStatusJSON`: schema `v: 1`, base units, availability and reasons, `recorded: false`.
     With a policy that sets non-default monitoring values, they are listed under
     `settings.non_default` (FR-043).
-- [ ] T020 [US1] Implement the text and JSON status renderer in `internal/report/status.go`
+- [x] T020 [US1] Implement the text and JSON status renderer in `internal/report/status.go`
   (`contracts/cli.md` layout). Values are redacted and display-sanitized. The history line
   states that `status` never records.
-- [ ] T021 [US1] Implement the `status` command in `internal/cli/monitor.go`, with dispatch and
+- [x] T021 [US1] Implement the `status` command in `internal/cli/monitor.go`, with dispatch and
   usage in `internal/cli/cli.go`:
   - collect;
   - read history through `history.Reader` without the lock (absent or failing history is shown
@@ -265,7 +265,7 @@ increment, phases are grouped by user story:
 
 **Independent test**: e2e T022 and T026.
 
-- [ ] T022 [P] [US2] Write failing e2e tests in `test/e2e/watch_test.go`:
+- [x] T022 [P] [US2] Write failing e2e tests in `test/e2e/watch_test.go`:
   - `TestWatchRecordsAndInterrupt`:
     - `--interval 10s --count 3` records exactly 3 `s-` records in about 20 s and exits 0. No
       hidden test-only interval override exists;
@@ -279,15 +279,15 @@ increment, phases are grouped by user story:
   - `TestWatchWriteScope`: the only changes are `samples/` created or appended, and a planted
     expired segment deleted. A planted non-matching file and a symlink named like a segment
     survive.
-- [ ] T023 [P] [US2] Write failing tests in `internal/monitor/recorder_test.go`:
+- [x] T023 [P] [US2] Write failing tests in `internal/monitor/recorder_test.go`:
   - the recording step takes the lock without waiting, re-reads the latest state under it,
     evaluates, appends, prunes and releases;
   - two concurrent recorders on one state directory with a real flock produce no duplicated
     events and no lost recovery counts;
   - lock busy ⇒ not recorded, with no state change;
   - history check failure ⇒ not recorded, with the reason and no write.
-- [ ] T024 [US2] Implement `internal/monitor/recorder.go` (research R9).
-- [ ] T025 [US2] Implement the `watch` command in `internal/cli/monitor.go`, with a renderer in
+- [x] T024 [US2] Implement `internal/monitor/recorder.go` (research R9).
+- [x] T025 [US2] Implement the `watch` command in `internal/cli/monitor.go`, with a renderer in
   `internal/report/watch.go`:
   - `--interval` (10s to 1h) and `--count` (1 to 1,000,000) bounds; usage errors on other
     commands;
@@ -297,7 +297,7 @@ increment, phases are grouped by user story:
   - the next sample starts at the next interval boundary after the previous one finished;
   - `state.Open` creates only the default location;
   - text lines and JSON lines per `contracts/cli.md`, with events marked `(suppressed)`.
-- [ ] T026 [P] [US2] Write e2e tests in `test/e2e/monitor_safety_test.go`, before T025 is
+- [x] T026 [P] [US2] Write e2e tests in `test/e2e/monitor_safety_test.go`, before T025 is
   complete:
   - `TestNoNetworkByDefault`:
     - a `127.0.0.1` listener fixture receives 0 connections during `status` and
@@ -314,15 +314,15 @@ increment, phases are grouped by user story:
 
 ## Phase 5: Increment A polish
 
-- [ ] T027 [P] Write failing tests in `internal/doctor/monitor_test.go`:
+- [x] T027 [P] Write failing tests in `internal/doctor/monitor_test.go`:
   - checks `monitor-metrics`, `monitor-helper:vm_stat` and `monitor-helper:iostat` (darwin), and
     `monitor-history`, each reporting availability with a reason;
   - `doctor` writes nothing, so the state-directory snapshot is unchanged.
-- [ ] T028 Implement the monitoring checks in `internal/doctor/monitor.go`, with wiring in
+- [x] T028 Implement the monitoring checks in `internal/doctor/monitor.go`, with wiring in
   `internal/doctor/doctor.go`.
-- [ ] T029 [P] Document `status` and `watch` in `README.md`: read-only, history location,
+- [x] T029 [P] Document `status` and `watch` in `README.md`: read-only, history location,
   retention, no network by default, and the Principle I note.
-- [ ] T030 Increment A verification:
+- [x] T030 Increment A verification:
   - run `gofmt -l .`, `go vet ./...`, `staticcheck ./...` (darwin and `GOOS=linux`),
     `go test -race -count=1 ./...`, and the cross builds for darwin/arm64, darwin/amd64 and
     linux/amd64;

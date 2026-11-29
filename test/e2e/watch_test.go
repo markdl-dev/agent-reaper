@@ -126,7 +126,6 @@ func TestWatchRecordsAndInterrupt(t *testing.T) {
 	assertNoSignals(t, map[string]string{"f": filepath.Join(logs, "f.log")})
 }
 
-
 // T022 — a busy lock: the sample is printed, not recorded, exit 0.
 func TestWatchLockBusy(t *testing.T) {
 	e := newEnv(t)

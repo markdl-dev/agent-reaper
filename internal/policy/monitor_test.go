@@ -57,7 +57,7 @@ func TestMonitorBoundsAndOrdering(t *testing.T) {
 		"[monitor]\nmax_gap = \"5s\"",
 		"[monitor]\npersistence = \"2m\"\nmax_gap = \"3m\"", // max_gap > persistence
 		"[monitor]\ninterval = \"forever\"",
-		"[monitor.thresholds]\nload_per_cpu_warning = 5.0", // warning >= critical (4.0)
+		"[monitor.thresholds]\nload_per_cpu_warning = 5.0",      // warning >= critical (4.0)
 		"[monitor.thresholds]\nmemory_available_critical = 0.2", // critical >= warning (0.10)
 		"[monitor.thresholds]\nfs_free_warning = 1.5",
 		"[monitor.thresholds]\ntime_to_full_critical = \"48h\"", // critical >= warning (24h)

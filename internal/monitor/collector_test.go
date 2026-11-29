@@ -125,9 +125,9 @@ func TestCollectDarwinAllMetrics(t *testing.T) {
 // unavailable with a reason; nothing becomes zero or ok.
 func TestCollectFaultsAreUnavailableNeverZero(t *testing.T) {
 	cases := []struct {
-		name  string
+		name   string
 		break_ func(*Sources)
-		check func(Sample) []Value
+		check  func(Sample) []Value
 	}{
 		{"vm_stat missing", func(s *Sources) {
 			h := s.Helper
@@ -196,7 +196,9 @@ func TestCollectFaultsAreUnavailableNeverZero(t *testing.T) {
 		}, func(s Sample) []Value { return []Value{s.OpenFiles.Used, s.OpenFiles.Limit, s.OpenFiles.Share} }},
 		{"memsize fails", func(s *Sources) {
 			s.SysctlUint64 = func(string) (uint64, error) { return 0, errors.New("operation not permitted") }
-		}, func(s Sample) []Value { return []Value{s.Memory.Physical, s.Memory.AvailableShare, s.Memory.WiredShare} }},
+		}, func(s Sample) []Value {
+			return []Value{s.Memory.Physical, s.Memory.AvailableShare, s.Memory.WiredShare}
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

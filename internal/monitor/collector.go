@@ -28,7 +28,7 @@ type Sources struct {
 // FSTarget is a monitored filesystem: Key is its stable, redacted identity
 // ("~" for the home filesystem).
 type FSTarget struct {
-	Key, Path                                          string
+	Key, Path                                            string
 	FreeBytesWarning, FreeBytesCritical, FillRateWarning *int64
 }
 
