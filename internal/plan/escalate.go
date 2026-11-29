@@ -177,6 +177,7 @@ func Escalate(sd *state.Dir, l *audit.Ledger, req EscalateRequest) (*Created, er
 			mm.Reason = "survived the graceful stop request of plan " + src.ID
 			esc.Members = append(esc.Members, mm)
 		}
+		esc.Members, excluded = withoutLiveOmittedDescendants(esc.Members, t, byPID, gone, pi.Outcomes, excluded)
 		trees = append(trees, reroot(esc)...)
 	}
 	if len(trees) == 0 {
@@ -206,6 +207,61 @@ func Escalate(sd *state.Dir, l *audit.Ledger, req EscalateRequest) (*Created, er
 		return nil, &LedgerError{Err: err}
 	}
 	return &Created{Result: &Result{Plan: p, Excluded: excluded, Overrides: p.Overrides}, Plan: p, Digest: digest, Reconciled: reconciled}, nil
+}
+
+// withoutLiveOmittedDescendants drops every kept survivor that has a source
+// tree descendant which is not part of the escalation and may still be alive
+// (for example recorded denied or error). Apply would see that process as a
+// new tree member and abandon the tree, so such survivors are excluded up
+// front with a precise reason; exclusion repeats until stable.
+func withoutLiveOmittedDescendants(kept []Member, t Tree, byPID map[int]Member, gone func(Member) bool, outcomes map[int]audit.Record, excluded []Candidate) ([]Member, []Candidate) {
+	outcomeOrNone := func(pid int) string {
+		if o := outcomes[pid].Outcome; o != "" {
+			return o
+		}
+		return "no outcome"
+	}
+	in := map[int]bool{}
+	for _, m := range kept {
+		in[m.Identity.PID] = true
+	}
+	live := map[int]bool{} // omitted source members that may still be alive
+	for _, m := range t.Members {
+		if !in[m.Identity.PID] && !gone(m) {
+			live[m.Identity.PID] = true
+		}
+	}
+	ancestors := func(pid int) map[int]bool {
+		out := map[int]bool{}
+		for cur, ok := byPID[pid]; ok; cur, ok = byPID[cur.Identity.PPID] {
+			if out[cur.Identity.PPID] {
+				break // cycle guard
+			}
+			out[cur.Identity.PPID] = true
+		}
+		return out
+	}
+	for changed := true; changed; {
+		changed = false
+		for o := range live {
+			for a := range ancestors(o) {
+				if !in[a] {
+					continue
+				}
+				in[a], live[a], changed = false, true, true
+				m := byPID[a]
+				excluded = append(excluded, Candidate{PID: a, Name: display.Name(m.Identity.Exe), Category: m.Category, Verdict: audit.OutcomeSurvived,
+					Reason: fmt.Sprintf("its descendant %d (recorded %q) is not part of the escalation and may still be running", o, outcomeOrNone(o))})
+			}
+		}
+	}
+	var out []Member
+	for _, m := range kept {
+		if in[m.Identity.PID] {
+			out = append(out, m)
+		}
+	}
+	return out, excluded
 }
 
 // reroot splits a survivor-only tree into trees rooted at their first member:

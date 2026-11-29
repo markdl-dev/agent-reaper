@@ -79,6 +79,12 @@ func newEscFixture(t *testing.T, outcomes map[int]string, ended bool) *escFixtur
 		100: {PID: 100, PPID: 1, PGID: 100, UID: 501, StartTime: start, Exe: "/x/node", Comm: "/x/node", State: proc.StateSleeping},
 		101: {PID: 101, PPID: 100, PGID: 100, UID: 501, StartTime: start, Exe: "/bin/sleep", Comm: "/bin/sleep", State: proc.StateSleeping},
 	}
+	// Realistic: members recorded done or gone no longer exist.
+	for pid, o := range outcomes {
+		if o == audit.OutcomeDone || o == audit.OutcomeGone {
+			delete(live, pid)
+		}
+	}
 	return &escFixture{sd: sd, l: l, src: src, live: live}
 }
 
@@ -172,6 +178,7 @@ func TestEscalateReparentAndCapability(t *testing.T) {
 	}
 	// Parent recorded done but still the same live process: not a verified exit.
 	g := newEscFixture(t, map[int]string{100: audit.OutcomeDone, 101: audit.OutcomeSurvived}, true)
+	g.live[100] = &proc.LiveIdentity{PID: 100, PPID: 1, PGID: 100, UID: 501, StartTime: time.Unix(1_700_000_000, 0), Exe: "/x/node", Comm: "/x/node", State: proc.StateSleeping}
 	g.live[101].PPID = 1
 	if c, err := g.escalate(escPolicy(t, true), g.src.ID); c != nil || err == nil || !strings.Contains(err.Error(), "parent changed") {
 		t.Fatalf("unverified reparent: c=%v err=%v", c != nil, err)
@@ -236,5 +243,22 @@ func TestEscalateRerootsAndReportsReconciled(t *testing.T) {
 	}
 	if c.Reconciled != 1 {
 		t.Fatalf("Reconciled = %d, want 1", c.Reconciled)
+	}
+}
+
+// Pass-3 finding (increment C): a survivor with a live descendant that is not
+// part of the escalation (e.g. recorded denied) is excluded with a reason.
+func TestEscalateExcludesSurvivorWithLiveOmittedDescendant(t *testing.T) {
+	f := newEscFixture(t, map[int]string{100: audit.OutcomeSurvived, 101: audit.OutcomeDenied}, true)
+	c, err := f.escalate(escPolicy(t, true), f.src.ID)
+	var er *EscalateRefused
+	if c != nil || !errors.As(err, &er) || !strings.Contains(er.Reason, "descendant 101") {
+		t.Fatalf("c=%v err=%v", c != nil, err)
+	}
+	// Control: the descendant really exited (done and gone) → parent escalated.
+	g := newEscFixture(t, map[int]string{100: audit.OutcomeSurvived, 101: audit.OutcomeDone}, true)
+	c, err = g.escalate(escPolicy(t, true), g.src.ID)
+	if err != nil || len(c.Plan.MemberPIDs()) != 1 || c.Plan.MemberPIDs()[0] != 100 {
+		t.Fatalf("control: c=%v err=%v", c, err)
 	}
 }
