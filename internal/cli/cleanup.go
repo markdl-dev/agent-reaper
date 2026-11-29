@@ -301,7 +301,8 @@ func runPlanShow(o *options, id string, stdout, stderr io.Writer) int {
 func auditView(read func() (*audit.Log, error), held func() bool) (*audit.Log, []audit.Problem, bool, error) {
 	const attempts = 3
 	var lg *audit.Log
-	for i := 0; i < attempts; i++ {
+	afterFree := false // the current read was taken after the lock was seen free
+	for i := 0; i <= attempts; i++ {
 		var err error
 		if lg, err = read(); err != nil {
 			return nil, nil, false, err
@@ -309,14 +310,14 @@ func auditView(read func() (*audit.Log, error), held func() bool) (*audit.Log, [
 		if lg.Intact() {
 			return lg, nil, false, nil
 		}
-		if !lg.OnlyTransient() {
-			break // permanent damage is never explained by a concurrent append
+		if !lg.OnlyTransient() || afterFree {
+			// Permanent damage is never explained by a concurrent append, and a
+			// transient state that persists after the writer left is damage.
+			break
 		}
 		if !held() {
-			if i == 0 {
-				continue
-			}
-			break
+			afterFree = true // read once more, now that no writer is active
+			continue
 		}
 		if i < attempts-1 {
 			time.Sleep(viewRetryDelay)

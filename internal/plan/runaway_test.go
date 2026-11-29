@@ -298,3 +298,20 @@ func TestRunawayUnobservableAndSelectedState(t *testing.T) {
 		t.Fatalf("policy-blocked selected runaway: rc=%+v plan=%v", rc, r.Plan != nil)
 	}
 }
+
+// Pass-10 finding: --runaway can never widen --only.
+func TestRunawaySelectionRespectsOnly(t *testing.T) {
+	gen := func(int) []*proc.Process { return []*proc.Process{orphanMCP(100), hog(200)} }
+	r := build(t, newBuilder(pol(t, runawayPolicy+modes("plan", "orphans", "runaways")), gen), Request{Only: []int{100}, Runaway: []int{200}})
+	for _, tr := range treePlanTrees(r) {
+		if tr == 200 {
+			t.Fatal("--runaway tree outside --only planned")
+		}
+	}
+	if c := excluded(r, 200); c == nil || !strings.Contains(c.Reason, "not listed in --only") {
+		t.Fatalf("exclusion = %+v", c)
+	}
+	if got := treePlanTrees(r); len(got) != 1 || got[0] != 100 {
+		t.Fatalf("trees = %v, want [100]", got)
+	}
+}

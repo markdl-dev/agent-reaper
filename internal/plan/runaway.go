@@ -202,7 +202,12 @@ func (e *evaluation) considerRunaway(pid int) {
 	last := e.last()
 	it := last.ignore.Items[pid]
 	selected := e.runawaySel[pid]
-	if it == nil || (len(e.only) > 0 && !e.only[pid] && !selected) {
+	if it == nil {
+		return
+	}
+	if len(e.only) > 0 && !e.only[pid] {
+		// --only is the operator's allowlist: --runaway can never widen it
+		// (FR-008). A selected pid outside it is explained by reportListed.
 		return
 	}
 	members := treeMembers(last.snap, pid)

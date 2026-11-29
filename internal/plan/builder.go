@@ -365,6 +365,13 @@ func (e *evaluation) reportListed() {
 	runawaysOff := e.pol.CategoryPolicy(policy.CategoryRunaways).Mode == policy.ModeOff
 	for _, pid := range append(append([]int{}, e.req.Only...), e.req.Runaway...) {
 		it := last.normal.Items[pid]
+		if e.runawaySel[pid] && len(e.only) > 0 && !e.only[pid] && it != nil {
+			e.dropExcludedPID(pid)
+			delete(e.listed, pid)
+			cat, _ := policy.CategoryOf(it.Role, "")
+			e.exclude(it, cat, "named with --runaway but not listed in --only; --only restricts every planned tree")
+			continue
+		}
 		if e.runawaySel[pid] && runawaysOff && it != nil {
 			// The explicit runaway request is explained by the off mode, which
 			// replaces any generic exclusion of the same pid.

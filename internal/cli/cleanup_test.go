@@ -364,3 +364,27 @@ func TestAuditViewKeepsPermanentProblemsUnderLock(t *testing.T) {
 		t.Fatalf("permanent damage must not be retried: %d reads", reads)
 	}
 }
+
+// Pass-10 finding: damage is concluded only from a read taken after the lock
+// was observed free.
+func TestAuditViewRereadsAfterLockFree(t *testing.T) {
+	viewRetryDelay = 0
+	partial := &audit.Log{PartialTail: true, TailLine: 2}
+	complete := &audit.Log{Records: []audit.Record{{Seq: 1}}}
+	reads := []*audit.Log{partial, partial, complete}
+	i := 0
+	read := func() (*audit.Log, error) { l := reads[i]; i++; return l, nil }
+	heldSeq := []bool{true, false}
+	h := 0
+	held := func() bool {
+		v := heldSeq[h]
+		if h < len(heldSeq)-1 {
+			h++
+		}
+		return v
+	}
+	lg, probs, inProg, err := auditView(read, held)
+	if err != nil || lg != complete || len(probs) != 0 || inProg {
+		t.Fatalf("writer finished after a held probe: probs=%v inProg=%v err=%v", probs, inProg, err)
+	}
+}
