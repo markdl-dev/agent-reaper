@@ -157,6 +157,13 @@ func OpenHistory(stateDir string, since, now time.Time) HistoryView {
 		return HistoryView{Reason: err.Error()}
 	}
 	defer st.Close()
+	// Every series (samples and growth) passes its checks, or history is
+	// unavailable for display too (FR-028).
+	if bad, err := st.Verify(); err != nil {
+		return HistoryView{Reason: err.Error()}
+	} else if len(bad) > 0 {
+		return HistoryView{Reason: "history segment failed its checks: " + bad[0], Refused: bad}
+	}
 	return LoadHistory(st, since, now)
 }
 

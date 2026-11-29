@@ -163,16 +163,19 @@ func TestRecorderPreflightsGrowthSegments(t *testing.T) {
 	if res.Recorded || !strings.Contains(res.Reason, "g-20261101-0001.jsonl") {
 		t.Fatalf("unsafe growth segment = %+v", res)
 	}
-	if v := OpenHistory(d.Path, fixedNow.Add(-time.Hour), fixedNow.Add(time.Hour)); v.Records != 1 {
-		t.Fatalf("records = %d", v.Records)
+	// status shows history unavailable too (every series is verified).
+	if v := OpenHistory(d.Path, fixedNow.Add(-time.Hour), fixedNow.Add(time.Hour)); v.Available || !strings.Contains(v.Reason, "g-20261101-0001.jsonl") {
+		t.Fatalf("history view = %+v", v)
 	}
 }
 
-// Review pass 2: boot identities cannot reappear after being left (A, B, A).
+// Review pass 2/18: boot identities cannot reappear after being left (A, B,
+// A); the reversed record is skipped, and that damaged state then stops
+// recording (constitution v1.2.0 Principle I).
 func TestLoadHistoryBootReversalSkipped(t *testing.T) {
 	d := privateState(t)
 	r := recorder(d)
-	for i, boot := range []string{"A", "B", "A", "B"} {
+	for i, boot := range []string{"A", "B", "A"} {
 		s := at(i)
 		s.Boot = boot
 		if res := r.Record(s, fixed(loadObs(1))); !res.Recorded {
@@ -180,8 +183,13 @@ func TestLoadHistoryBootReversalSkipped(t *testing.T) {
 		}
 	}
 	v := OpenHistory(d.Path, fixedNow.Add(-time.Hour), fixedNow.Add(time.Hour))
-	if v.Records != 3 || v.Skipped != 1 {
-		t.Fatalf("records %d skipped %d, want 3 and 1", v.Records, v.Skipped)
+	if v.Records != 2 || v.Skipped != 1 {
+		t.Fatalf("records %d skipped %d, want 2 and 1", v.Records, v.Skipped)
+	}
+	s := at(3)
+	s.Boot = "B"
+	if res := r.Record(s, fixed(loadObs(1))); res.Recorded || !strings.Contains(res.Reason, "damaged or invalid") {
+		t.Fatalf("record over damaged history = %+v", res)
 	}
 }
 
@@ -426,4 +434,49 @@ func TestRecordableGuard(t *testing.T) {
 	if _, ok := recordable(HistoryView{Available: true}); !ok {
 		t.Fatal("empty readable history refused")
 	}
+}
+
+// Review pass 18 (P1): damaged or invalid records stop recording and nothing
+// is appended or pruned.
+func TestDamagedHistoryStopsRecording(t *testing.T) {
+	d := privateState(t)
+	r := recorder(d)
+	r.Record(at(0), fixed(loadObs(1)))
+	seg := filepath.Join(d.Path, history.DirName, "s-"+fixedNow.Format("20060102")+"-0001.jsonl")
+	f, _ := os.OpenFile(seg, os.O_WRONLY|os.O_APPEND, 0)
+	f.WriteString("{not json}\n")
+	f.Close()
+	before, _ := os.ReadFile(seg)
+	res := r.Record(at(1), fixed(loadObs(1)))
+	if res.Recorded || !strings.Contains(res.Reason, "damaged or invalid") {
+		t.Fatalf("record over damaged history = %+v", res)
+	}
+	after, _ := os.ReadFile(seg)
+	if string(before) != string(after) {
+		t.Fatal("damaged segment was modified")
+	}
+	if got := recordedSegments(t, d.Path); got != 1 {
+		t.Fatalf("segments = %d, want no new segment", got)
+	}
+}
+
+// A crash remnant (unterminated final line) does not stop recording: the
+// append path starts a new segment.
+func TestCrashTailDoesNotStopRecording(t *testing.T) {
+	d := privateState(t)
+	r := recorder(d)
+	r.Record(at(0), fixed(loadObs(1)))
+	seg := filepath.Join(d.Path, history.DirName, "s-"+fixedNow.Format("20060102")+"-0001.jsonl")
+	f, _ := os.OpenFile(seg, os.O_WRONLY|os.O_APPEND, 0)
+	f.WriteString(`{"v":1,"partial`)
+	f.Close()
+	if res := r.Record(at(1), fixed(loadObs(1))); !res.Recorded {
+		t.Fatalf("crash tail stopped recording: %+v", res)
+	}
+}
+
+func recordedSegments(t *testing.T, state string) int {
+	t.Helper()
+	ents, _ := os.ReadDir(filepath.Join(state, history.DirName))
+	return len(ents)
 }

@@ -167,7 +167,7 @@ func TestWatchWriteScope(t *testing.T) {
 		write(filepath.Join(sd, "audit.jsonl"), "ledger\n")
 		os.Mkdir(filepath.Join(sd, "plans"), 0o700)
 		write(filepath.Join(sd, "plans", "p.json"), "{}\n")
-		write(filepath.Join(samples, "s-20200101-0001.jsonl"), "{}\n") // expired
+		write(filepath.Join(samples, "s-20200101-0001.jsonl"), "") // expired (empty: no damaged records)
 		write(filepath.Join(samples, "notes.txt"), "keep\n")           // not a segment
 		outside = filepath.Join(t.TempDir(), "outside")
 		write(outside, "outside\n")

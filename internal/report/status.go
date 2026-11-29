@@ -217,6 +217,9 @@ func WriteStatusText(w io.Writer, v monitor.View, home string) error {
 		if n := v.Derived.Skipped + v.History.Damaged; n > 0 {
 			hist += fmt.Sprintf(", %d skipped", n)
 		}
+		if n := v.History.Skipped + v.History.Damaged; n > 0 {
+			hist += fmt.Sprintf("; %d damaged or invalid record(s): watch will not record until the damaged segment is inspected or removed", n)
+		}
 		if v.Stale {
 			hist += "; recorded alert state is stale and was ignored"
 		}

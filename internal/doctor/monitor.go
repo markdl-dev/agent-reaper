@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/history"
 	"github.com/markdl-dev/agent-reaper/internal/monitor"
@@ -74,6 +75,11 @@ func monitorCapabilities(ctx context.Context, pr Probes, add func(string, string
 		case len(bad) > 0:
 			add("monitor-history", Unavailable, "history segments failed their checks (watch will not record): "+strings.Join(bad, ", "))
 		default:
+			now := time.Now()
+			if v := monitor.LoadHistory(st, now.Add(-2*time.Hour), now.Add(24*time.Hour)); v.Damaged+v.Skipped > 0 {
+				add("monitor-history", Unavailable, fmt.Sprintf("%d damaged or invalid record(s) in recent history (watch will not record until the damaged segment is inspected or removed)", v.Damaged+v.Skipped))
+				return
+			}
 			add("monitor-history", Available, "history directory and segments present and private: "+st.Path())
 		}
 	}

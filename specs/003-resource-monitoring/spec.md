@@ -553,8 +553,12 @@ rate. Text and JSON carry the unverified-hypothesis label. No output recommends 
 
   If the cap cannot be met under those limits, the output says so.
 - **FR-027**: Damaged, truncated, future-dated or other-boot-inconsistent records MUST be skipped
-  and counted in the output. They MUST never stop `status` or `watch`, and never produce
-  negative or infinite rates.
+  and counted in the output. They MUST never stop `status` or `watch` from running, and never
+  produce negative or infinite rates. While damaged or invalid records remain in the history
+  `watch` reads, it keeps sampling and showing samples but records nothing (and so prunes
+  nothing), as constitution v1.2.0 Principle I requires; `status` and `doctor` say so. An
+  unterminated final line of the newest segment is the crash remnant handled by starting a new
+  segment (FR-024), not damage.
 - **FR-028**: `watch` MUST open the state directory with the existing validation: private,
   owned by the invoking user, not a symbolic link. It creates the default location only, as F02
   does; an explicit `--state-dir` must exist. Both of the following MUST be opened without

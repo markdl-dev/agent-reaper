@@ -3,6 +3,7 @@ package monitor
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/alert"
@@ -113,6 +114,14 @@ func recordable(view HistoryView) (string, bool) {
 	}
 	if !view.Available {
 		return "history unavailable: " + view.Reason, false
+	}
+	// Damaged or invalid records are ambiguous state: recording stops rather
+	// than appending over (and later pruning) them (constitution v1.2.0
+	// Principle I). An unterminated final line of the newest segment is the
+	// crash remnant the append path handles by starting a new segment, so it is
+	// not treated as damage.
+	if n := view.Damaged + view.Skipped; n > 0 {
+		return fmt.Sprintf("history contains %d damaged or invalid record(s); recording stopped until the damaged segment is inspected or removed", n), false
 	}
 	return "", true
 }

@@ -74,7 +74,8 @@ read is `unavailable` with a reason, and never shows as `ok`. On Linux, macOS-on
 - `watch` deletes only its own expired history segments: 14-day retention and a 64 MiB cap by
   default. This is the narrow exception in constitution v1.2.0
   (`docs/decisions/0002-monitoring-history-retention.md`). The audit ledger and plans are never
-  touched.
+  touched. Damaged or invalid history records stop recording, and so pruning, until the damaged
+  segment is inspected or removed. `doctor` reports this.
 - Nothing is reclaimed or restarted, no notification is sent and no network connection is made.
 
 Settings live in the `[monitor]` section of the policy file

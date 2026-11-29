@@ -104,3 +104,14 @@ func TestWatchLineShowsPruneFailure(t *testing.T) {
 		t.Fatalf("watch line = %q", b.String())
 	}
 }
+
+// Review pass 18: status says watch will not record over damaged history.
+func TestStatusSaysDamagedStopsRecording(t *testing.T) {
+	v := view(false)
+	v.History.Skipped = 2
+	var b bytes.Buffer
+	WriteStatusText(&b, v, "")
+	if !strings.Contains(b.String(), "watch will not record") {
+		t.Fatalf("status text = %q", b.String())
+	}
+}
