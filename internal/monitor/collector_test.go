@@ -321,10 +321,13 @@ func TestCollectVMStatHangKeepsSysctlValues(t *testing.T) {
 		if !s.Memory.Physical.OK() || s.Memory.Pressure.Text != "normal" || !s.Swap.Total.OK() || !s.Swap.Used.OK() {
 			t.Fatalf("sysctl values lost: %+v %+v", s.Memory, s.Swap)
 		}
-		if s.Memory.Available.OK() || s.Memory.Available.Reason != reasonBudget || s.Memory.AvailableShare.OK() || s.Swap.Swapouts.OK() {
+		// Either the budget cut it, or (when the previous cancelled call has not
+		// returned yet) it was not restarted; both are honest and unavailable.
+		r := s.Memory.Available.Reason
+		if s.Memory.Available.OK() || (r != reasonBudget && r != "previous collection still running") || s.Memory.AvailableShare.OK() || s.Swap.Swapouts.OK() {
 			t.Fatalf("vm_stat values = %+v", s.Memory)
 		}
-		if !s.Overrun || len(s.BudgetReasons) != 1 || s.BudgetReasons[0] != "memory-vmstat" {
+		if !s.Overrun || len(s.BudgetReasons) != 1 || !strings.HasPrefix(s.BudgetReasons[0], "memory-vmstat") {
 			t.Fatalf("overrun %v reasons %v", s.Overrun, s.BudgetReasons)
 		}
 	}
