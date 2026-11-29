@@ -189,3 +189,13 @@ func TestProcStatExcludesGuest(t *testing.T) {
 		t.Fatalf("ticks = %+v %v", a, err)
 	}
 }
+
+// Review pass 3: file-nr in-use = allocated - unused.
+func TestFileNrSubtractsUnused(t *testing.T) {
+	if used, limit, err := parseFileNr([]byte("1000\t200\t10000\n")); err != nil || used != 800 || limit != 10000 {
+		t.Fatalf("file-nr = %d %d %v", used, limit, err)
+	}
+	if _, _, err := parseFileNr([]byte("100\t200\t10000\n")); err == nil {
+		t.Fatal("unused > allocated accepted")
+	}
+}

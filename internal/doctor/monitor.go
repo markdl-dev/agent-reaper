@@ -63,6 +63,14 @@ func monitorCapabilities(ctx context.Context, pr Probes, add func(string, string
 		add("monitor-history", Unavailable, err.Error())
 	default:
 		defer st.Close()
-		add("monitor-history", Available, "history directory present and private: "+st.Path())
+		bad, err := st.Verify()
+		switch {
+		case err != nil:
+			add("monitor-history", Unavailable, err.Error())
+		case len(bad) > 0:
+			add("monitor-history", Unavailable, "history segments failed their checks (watch will not record): "+strings.Join(bad, ", "))
+		default:
+			add("monitor-history", Available, "history directory and segments present and private: "+st.Path())
+		}
 	}
 }

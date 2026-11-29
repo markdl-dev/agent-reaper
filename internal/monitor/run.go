@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -14,15 +15,13 @@ import (
 // FSTargets returns the monitored filesystems: the home directory's ("~")
 // first, then the configured extras keyed by their redacted path (FR-007).
 func FSTargets(p *policy.Policy, home string) []FSTarget {
+	home = strings.TrimRight(home, "/")
 	out := []FSTarget{{Key: "~", Path: home}}
 	r := redact.New(home)
-	seen := map[string]int{"~": 0}
+	seen := map[string]int{home: 0} // cleaned raw path -> target index
+	keys := map[string]bool{"~": true}
 	for _, f := range p.Monitor.Filesystems {
-		key := r.String(f.Path)
-		if f.Path == strings.TrimRight(home, "/") {
-			key = "~"
-		}
-		if i, dup := seen[key]; dup {
+		if i, dup := seen[f.Path]; dup {
 			// The same filesystem path configured again (for example the home
 			// directory): merge its absolute thresholds into the one target so a
 			// subject is observed once per sample.
@@ -38,7 +37,14 @@ func FSTargets(p *policy.Policy, home string) []FSTarget {
 			}
 			continue
 		}
-		seen[key] = len(out)
+		// Display keys are redacted; distinct paths that redact alike get a
+		// numeric suffix so each keeps its own subject.
+		key := r.String(f.Path)
+		for n := 2; keys[key]; n++ {
+			key = fmt.Sprintf("%s#%d", r.String(f.Path), n)
+		}
+		keys[key] = true
+		seen[f.Path] = len(out)
 		out = append(out, FSTarget{Key: key, Path: f.Path, FreeBytesWarning: f.FreeBytesWarning,
 			FreeBytesCritical: f.FreeBytesCritical, FillRateWarning: f.FillRateWarning})
 	}

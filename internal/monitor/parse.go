@@ -272,10 +272,11 @@ func parseFileNr(b []byte) (used, limit int64, err error) {
 	if len(f) < 3 {
 		return 0, 0, errors.New("/proc/sys/fs/file-nr: too few fields")
 	}
-	u, err1 := strconv.ParseInt(f[0], 10, 64)
+	alloc, err1 := strconv.ParseInt(f[0], 10, 64)
+	unused, err3 := strconv.ParseInt(f[1], 10, 64)
 	l, err2 := strconv.ParseInt(f[2], 10, 64)
-	if err1 != nil || err2 != nil || u < 0 || l <= 0 {
+	if err1 != nil || err2 != nil || err3 != nil || alloc < 0 || unused < 0 || unused > alloc || l <= 0 {
 		return 0, 0, errors.New("/proc/sys/fs/file-nr: bad values")
 	}
-	return u, l, nil
+	return alloc - unused, l, nil // allocated minus allocated-but-unused handles
 }

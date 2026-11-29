@@ -110,3 +110,17 @@ func TestDoctorMonitorAllAvailable(t *testing.T) {
 		t.Fatal("darwin helper reported on linux")
 	}
 }
+
+// Review pass 3: doctor verifies segments, not only the directory.
+func TestDoctorMonitorHistoryVerifiesSegments(t *testing.T) {
+	pr := probes(t, "darwin")
+	sd := filepath.Join(t.TempDir(), "state")
+	os.Mkdir(sd, 0o700)
+	os.Mkdir(filepath.Join(sd, "samples"), 0o700)
+	os.Symlink(filepath.Join(t.TempDir(), "x"), filepath.Join(sd, "samples", "s-20261129-0001.jsonl"))
+	pr.StateDir = sd
+	m := byName(Run(context.Background(), pr))
+	if c := m["monitor-history"]; c.Status != Unavailable || !strings.Contains(c.Reason, "s-20261129-0001.jsonl") {
+		t.Fatalf("monitor-history = %+v", c)
+	}
+}

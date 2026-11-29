@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -159,6 +160,79 @@ func TestFSTargetsHomeMerged(t *testing.T) {
 	pol.ExpandHome("/Users/u")
 	ts := FSTargets(pol, "/Users/u")
 	if len(ts) != 2 || ts[0].Key != "~" || ts[0].FreeBytesWarning == nil || *ts[0].FreeBytesWarning != 2097152 || ts[1].Key != "/Volumes/X" {
+		t.Fatalf("targets = %+v", ts)
+	}
+}
+
+// Review pass 3 (P1): an unreadable host metric without an alert rule still
+// makes the overall state unknown.
+func TestObserveNonAlertMetricUnknown(t *testing.T) {
+	s := healthy()
+	s.CPUUse = Missing("iostat: permission denied")
+	obs := Observe(s, Derived{SwapoutsGrew: Cat("no")}, defaults(), 0.1)
+	if o := byS(obs)[SubjHostMetrics]; o.Readable || !strings.Contains(o.Reason, "cpu_use") {
+		t.Fatalf("host.metrics = %+v", o)
+	}
+	st, _ := alert.Evaluate(alert.Params{ClearSamples: 2, Cooldown: time.Hour, MaxGap: 5 * time.Minute}, alert.State{}, obs, alert.Clock{Now: fixedNow, Boot: "b"})
+	if got := alert.Overall(st); got != "unknown" {
+		t.Fatalf("overall = %s, want unknown", got)
+	}
+	s.CPUUse = Num(0.1)
+	if o := byS(Observe(s, Derived{SwapoutsGrew: Cat("no")}, defaults(), 0.1))[SubjHostMetrics]; !o.Readable {
+		t.Fatalf("host.metrics with all readable = %+v", o)
+	}
+}
+
+// Review pass 3: an unavailable fill rate keeps the fs.rate subject (unknown).
+func TestObserveFSRateUnavailable(t *testing.T) {
+	s := healthy()
+	w := int64(10e9)
+	s.Filesystems[0].FillRateWarning = &w
+	d := Derived{SwapoutsGrew: Cat("no"), Filesystems: []FSDerived{{Key: "~", FillRate: Missing("filesystem unavailable"), TimeToFull: Missing("filesystem unavailable")}}}
+	if o, ok := byS(Observe(s, d, defaults(), 0.1))[FSRateSubject("~")]; !ok || o.Readable {
+		t.Fatalf("fs.rate = %+v present=%v", o, ok)
+	}
+	d.Filesystems[0].FillRate = NoHistory("x")
+	if _, ok := byS(Observe(s, d, defaults(), 0.1))[FSRateSubject("~")]; ok {
+		t.Fatal("fs.rate observed without history")
+	}
+}
+
+// Review pass 3: above the swap limit, one unknown signal and one calm signal
+// cannot prove the OR condition false.
+func TestObserveSwapOneSignalUnknown(t *testing.T) {
+	s := healthy()
+	s.Swap.Used = Num(9e9)
+	if o := byS(Observe(s, Derived{SwapoutsGrew: NoHistory("x")}, defaults(), 0.1))[SubjSwap]; o.Readable {
+		t.Fatalf("pressure normal, swap-outs unknown = %+v, want unknown", o)
+	}
+	s.Memory.Pressure = Missing("denied")
+	if o := byS(Observe(s, Derived{SwapoutsGrew: Cat("no")}, defaults(), 0.1))[SubjSwap]; o.Readable {
+		t.Fatalf("pressure unknown, swap-outs calm = %+v, want unknown", o)
+	}
+}
+
+// Review pass 3: an absolute trigger reports bytes against byte thresholds.
+func TestObserveAbsoluteTriggerReportsBytes(t *testing.T) {
+	s := healthy()
+	w, c := int64(600e9), int64(100e9)
+	s.Filesystems[0].FreeBytesWarning, s.Filesystems[0].FreeBytesCritical = &w, &c
+	o := byS(Observe(s, Derived{SwapoutsGrew: Cat("no")}, defaults(), 0.1))[FSFreeSubject("~")]
+	if !o.Cond.Warn || o.Value != 500e9 || o.WarnThreshold != 600e9 || o.CritThreshold != 100e9 {
+		t.Fatalf("observation = %+v", o)
+	}
+}
+
+// Review pass 3: distinct paths that redact alike stay distinct targets.
+func TestFSTargetsRedactionCollision(t *testing.T) {
+	a := "/mnt/ghp_" + "Zx9Kq2LmN8pR4sT6vW1yB3dF5hJ7kM0nQ2rS"
+	b := "/mnt/ghp_" + "Ab9Kq2LmN8pR4sT6vW1yB3dF5hJ7kM0nQ2rS"
+	pol, err := policy.Parse([]byte("version = 1\n[[monitor.filesystem]]\npath = \"" + a + "\"\n[[monitor.filesystem]]\npath = \"" + b + "\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := FSTargets(pol, "/Users/u")
+	if len(ts) != 3 || ts[1].Path != a || ts[2].Path != b || ts[1].Key == ts[2].Key || strings.Contains(ts[1].Key+ts[2].Key, "Zx9K") {
 		t.Fatalf("targets = %+v", ts)
 	}
 }

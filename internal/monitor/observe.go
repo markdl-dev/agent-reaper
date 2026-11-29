@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"strings"
 	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/alert"
@@ -15,6 +16,9 @@ const (
 	SubjSwap      = "swap"
 	SubjWired     = "memory.wired"
 	SubjOpenFiles = "open_files"
+	// SubjHostMetrics tracks the availability of every host metric, including
+	// those without an alert rule (CPU use, load m5/m15, totals).
+	SubjHostMetrics = "host.metrics"
 )
 
 // FSFreeSubject, FSTTFSubject and FSRateSubject name per-filesystem subjects.
@@ -136,6 +140,21 @@ func Observe(s Sample, d Derived, th policy.Thresholds, margin float64) []alert.
 	for _, f := range s.Filesystems {
 		obs = append(obs, fsObservations(f, d, th, margin)...)
 	}
+
+	// Host metrics without an alert rule still count for availability: any
+	// unreadable applicable host metric makes the overall state unknown
+	// (FR-017). They share one availability-only subject.
+	var missing []string
+	for _, m := range s.Metrics() {
+		if m.Value.Avail == Unavailable {
+			missing = append(missing, m.Name)
+		}
+	}
+	if len(missing) == 0 {
+		add(alert.Observation{Subject: SubjHostMetrics, Readable: true, Cond: alert.Conditions{WarnClear: true, CritClear: true}, Value: 0.0, Host: true})
+	} else {
+		add(unreadable(SubjHostMetrics, "unavailable: "+strings.Join(missing, ", ")))
+	}
 	return obs
 }
 
@@ -156,6 +175,7 @@ func swapObservation(s Sample, d Derived, th policy.Thresholds, margin float64) 
 		o.Cond = alert.Conditions{WarnClear: share < limit*(1-margin), CritClear: true}
 		return o, true
 	}
+	pressNA := m.Pressure.Avail == NotApplicable
 	pressKnown := m.Pressure.OK()
 	pressHot := pressKnown && pressureLevel(m.Pressure) != alert.LevelNormal
 	grewKnown := d.SwapoutsGrew.OK()
@@ -163,14 +183,12 @@ func swapObservation(s Sample, d Derived, th policy.Thresholds, margin float64) 
 	switch {
 	case pressHot || grew:
 		o.Cond = alert.Conditions{Warn: true, CritClear: true}
-	case !pressKnown && !grewKnown && m.Pressure.Avail != NotApplicable:
-		return unreadable(SubjSwap, "swap above the limit and neither pressure nor swap-out activity is readable"), true
-	case !grewKnown && m.Pressure.Avail == NotApplicable:
-		return unreadable(SubjSwap, "swap above the limit and swap-out activity is not yet known"), true
-	default:
-		// Readable signals, both calm: the warning condition does not hold and
-		// the compound recovery condition is met.
+	case grewKnown && (pressKnown || pressNA):
+		// Every applicable signal is known and calm: the OR condition is
+		// proven false and the compound recovery condition is met.
 		o.Cond = alert.Conditions{WarnClear: true, CritClear: true}
+	default:
+		return unreadable(SubjSwap, "swap above the limit and pressure or swap-out activity is not readable"), true
 	}
 	return o, true
 }
@@ -191,11 +209,25 @@ func fsObservations(f Filesystem, d Derived, th policy.Thresholds, margin float6
 				abs.Critical = f64(float64(*f.FreeBytesCritical))
 			}
 			a := abs.Eval(f.Available.Num)
+			shareCond := o.Cond
 			o.Cond = alert.Conditions{
-				Warn:      o.Cond.Warn || a.Warn,
-				Crit:      o.Cond.Crit || a.Crit,
-				WarnClear: o.Cond.WarnClear && a.WarnClear,
-				CritClear: o.Cond.CritClear && a.CritClear,
+				Warn:      shareCond.Warn || a.Warn,
+				Crit:      shareCond.Crit || a.Crit,
+				WarnClear: shareCond.WarnClear && a.WarnClear,
+				CritClear: shareCond.CritClear && a.CritClear,
+			}
+			// Report the trigger that actually fired: when the absolute
+			// threshold triggers a tier the share does not, events carry
+			// free bytes against the byte thresholds.
+			if (a.Crit && !shareCond.Crit) || (a.Warn && !shareCond.Warn) {
+				o.Value = f.Available.Num
+				o.WarnThreshold, o.CritThreshold = nil, nil
+				if f.FreeBytesWarning != nil {
+					o.WarnThreshold = float64(*f.FreeBytesWarning)
+				}
+				if f.FreeBytesCritical != nil {
+					o.CritThreshold = float64(*f.FreeBytesCritical)
+				}
 			}
 		}
 		obs = append(obs, o)
@@ -215,10 +247,15 @@ func fsObservations(f Filesystem, d Derived, th policy.Thresholds, margin float6
 		r := alert.Rule{Direction: alert.Lower, Warning: f64(th.TimeToFullWarning.Seconds()), Critical: f64(th.TimeToFullCritical.Seconds()), Margin: margin}
 		obs = append(obs, numeric(FSTTFSubject(f.Key), r, fd.TimeToFull.Num))
 	}
-	if f.FillRateWarning != nil && fd.FillRate.OK() {
-		perHour := fd.FillRate.Num * time.Hour.Seconds()
-		r := alert.Rule{Direction: alert.Higher, Warning: f64(float64(*f.FillRateWarning)), Margin: margin}
-		obs = append(obs, numeric(FSRateSubject(f.Key), r, perHour))
+	if f.FillRateWarning != nil {
+		switch {
+		case fd.FillRate.OK():
+			perHour := fd.FillRate.Num * time.Hour.Seconds()
+			r := alert.Rule{Direction: alert.Higher, Warning: f64(float64(*f.FillRateWarning)), Margin: margin}
+			obs = append(obs, numeric(FSRateSubject(f.Key), r, perHour))
+		case fd.FillRate.Avail == Unavailable:
+			obs = append(obs, unreadable(FSRateSubject(f.Key), fd.FillRate.Reason))
+		}
 	}
 	return obs
 }
