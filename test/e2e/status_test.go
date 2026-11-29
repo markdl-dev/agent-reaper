@@ -214,3 +214,27 @@ func TestMonitorUsageErrors(t *testing.T) {
 		t.Errorf("unknown monitor key: exit %d, want 4", r.code)
 	}
 }
+
+// Review pass 10: doctor probes monitoring with the effective policy, so a
+// configured filesystem that cannot be measured is reported.
+func TestDoctorUsesMonitorPolicy(t *testing.T) {
+	e := newEnv(t)
+	missing := filepath.Join(t.TempDir(), "gone")
+	pol := e.writePolicy("version = 1\n[[monitor.filesystem]]\npath = \"" + missing + "\"\n")
+	r := e.run("doctor", "--json", "--policy", pol)
+	var doc struct {
+		Capabilities []struct{ Name, Status, Reason string } `json:"capabilities"`
+	}
+	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
+		t.Fatalf("doctor JSON: %v\n%s", err, r.stdout)
+	}
+	found := false
+	for _, c := range doc.Capabilities {
+		if strings.HasPrefix(c.Name, "monitor-metric:filesystem:") && strings.Contains(c.Name, "gone") && c.Status == "unavailable" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("configured filesystem not probed: %+v", doc.Capabilities)
+	}
+}

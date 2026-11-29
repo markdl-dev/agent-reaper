@@ -18,6 +18,7 @@ import (
 	"github.com/markdl-dev/agent-reaper/internal/audit"
 	"github.com/markdl-dev/agent-reaper/internal/classify"
 	"github.com/markdl-dev/agent-reaper/internal/doctor"
+	"github.com/markdl-dev/agent-reaper/internal/monitor"
 	"github.com/markdl-dev/agent-reaper/internal/paths"
 	"github.com/markdl-dev/agent-reaper/internal/policy"
 	"github.com/markdl-dev/agent-reaper/internal/proc"
@@ -405,6 +406,15 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		pr := doctor.System(runtime.GOOS, o.policy, o.policySet)
 		pr.PolicyPathErr = o.policyErr
 		pr.StateDir = o.stateDir
+		if pol, err := policy.Load(o.policy, o.policySet); err == nil && o.policyErr == nil {
+			// Probe monitoring exactly as status would: the effective budget
+			// and monitored filesystems (spec 003 FR-042).
+			home, _ := os.UserHomeDir()
+			pr.MonitorSample = func(ctx context.Context) monitor.Sample {
+				c := &monitor.HostCollector{Src: newSources(), Budget: pol.Monitor.SampleBudget, Filesystems: monitor.FSTargets(pol, home)}
+				return c.Collect(ctx)
+			}
+		}
 		caps := doctor.Run(ctx, pr)
 		code := ExitOK
 		for _, cp := range caps {

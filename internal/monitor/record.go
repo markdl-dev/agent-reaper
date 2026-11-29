@@ -111,7 +111,17 @@ func validRecord(r Record) bool {
 	}
 	for _, m := range r.Sample.Metrics() {
 		switch m.Value.Avail {
-		case Avail, Unavailable, InsufficientHx, NotApplicable:
+		case Avail:
+			// Type check: the pressure level is categorical, every other host
+			// metric numeric (a damaged string would otherwise decode as 0).
+			if m.Name == "memory.pressure" {
+				if m.Value.Text != "normal" && m.Value.Text != "warning" && m.Value.Text != "critical" {
+					return false
+				}
+			} else if m.Value.Text != "" {
+				return false
+			}
+		case Unavailable, InsufficientHx, NotApplicable:
 		default:
 			return false
 		}

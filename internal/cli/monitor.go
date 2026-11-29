@@ -130,9 +130,7 @@ func watchOnce(ctx context.Context, pol *policy.Policy, c *monitor.HostCollector
 		return monitor.Evaluate(pol, s, hv, interval)
 	})
 	if res.Recorded && res.View != nil {
-		lv := *res.View
-		lv.History = hv // display the history read for this sample (recent events)
-		v = lv
+		v = *res.View // evaluated from the history re-read under the lock
 	}
 	v.Recorded, v.RecordReason, v.CapUnmet = res.Recorded, res.Reason, res.Prune.CapUnmet
 	return v

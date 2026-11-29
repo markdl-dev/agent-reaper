@@ -321,3 +321,25 @@ func TestRecorderEvaluatesUnderLock(t *testing.T) {
 		t.Fatalf("evaluator saw %d records; result %+v", seen, res)
 	}
 }
+
+// Review pass 10: an ok numeric metric encoded as text, or an invalid
+// pressure category, makes the record invalid.
+func TestRecordValueTypesValidated(t *testing.T) {
+	base := func() Record {
+		return Record{V: RecordVersion, Type: "sample", Boot: "b", Interval: 60, Sample: healthy(),
+			State: alert.State{Time: fixedNow, Boot: "b", Interval: time.Minute, Subjects: map[string]alert.SubjectState{}}}
+	}
+	r := base()
+	if !validRecord(r) {
+		t.Fatal("valid record rejected")
+	}
+	r.Sample.Swap.Swapouts = Cat("11")
+	if validRecord(r) {
+		t.Fatal("text-typed numeric metric accepted")
+	}
+	r = base()
+	r.Sample.Memory.Pressure = Cat("purple")
+	if validRecord(r) {
+		t.Fatal("invalid pressure category accepted")
+	}
+}
