@@ -43,6 +43,44 @@ Optional policy file (`~/.config/agent-reaper/policy.toml`, or `--policy`): see
 `specs/001-process-inventory/contracts/policy.md`. A malformed policy stops the command
 (exit 4) instead of being ignored.
 
+## Host monitoring
+
+```sh
+agent-reaper status               # current host pressure with alert states (writes nothing)
+agent-reaper status --json        # versioned JSON (schema v1), base units
+agent-reaper watch                # foreground: sample every 60 s and record history
+agent-reaper watch --interval 30s --count 10
+```
+
+Both commands show:
+
+- load per CPU and CPU use;
+- available memory and the kernel's memory-pressure level;
+- compressed and wired memory;
+- swap and swap-out activity;
+- free space, fill rate and time-to-full of the filesystem holding your home directory, plus any
+  `[[monitor.filesystem]]` you add;
+- host-wide open files.
+
+Each metric has an alert state: `ok`, `warning`, `critical` or `unknown`. A metric that cannot be
+read is `unavailable` with a reason, and never shows as `ok`. On Linux, macOS-only metrics are
+`n/a`.
+
+- `status` never writes, never takes the state lock and signals nothing (constitution
+  Principle I).
+- `watch` stays in the foreground. It records each sample as append-only history under
+  `<state>/samples/`, with owner-only permissions. Alert states use hysteresis, and repeated
+  alerts use a cooldown. Derived values such as the fill rate need that history.
+- `watch` deletes only its own expired history segments: 14-day retention and a 64 MiB cap by
+  default. This is the narrow exception in constitution v1.2.0
+  (`docs/decisions/0002-monitoring-history-retention.md`). The audit ledger and plans are never
+  touched.
+- Nothing is reclaimed or restarted, no notification is sent and no network connection is made.
+
+Settings live in the `[monitor]` section of the policy file
+(`specs/003-resource-monitoring/contracts/policy.md`). Default thresholds are relative (shares
+of capacity, multiples of the CPU count, time-to-full), never host-specific sizes.
+
 ## Cleanup plans
 
 ```sh

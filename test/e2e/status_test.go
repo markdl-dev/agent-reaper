@@ -126,14 +126,35 @@ func TestStatusLiveRender(t *testing.T) {
 	}
 	d := parseStatus(t, r.stdout)
 	vals := metricValues(t, d)
-	want := []string{"load.m1", "cpu_use", "memory.physical", "memory.available", "memory.available_share", "swap.total", "swap.used", "swap.swapouts", "open_files.share"}
-	if darwin() {
-		want = append(want, "memory.pressure", "memory.compressed", "memory.wired")
+	// SC-001: every metric doctor reports available has a real value.
+	dr := e.run("doctor", "--json", "--state-dir", sd, "--policy", pol)
+	var doc struct {
+		Capabilities []struct{ Name, Status, Reason string } `json:"capabilities"`
 	}
-	for _, k := range want {
-		if v, ok := vals[k]; !ok || v.Avail != "ok" {
-			t.Errorf("%s = %+v, want a real value", k, v)
+	if err := json.Unmarshal([]byte(dr.stdout), &doc); err != nil {
+		t.Fatalf("doctor JSON: %v", err)
+	}
+	notAvail := map[string]bool{}
+	for _, c := range doc.Capabilities {
+		if name, ok := strings.CutPrefix(c.Name, "monitor-metric:"); ok && c.Status != "available" {
+			notAvail[name] = true
 		}
+	}
+	want := []string{"load.m1", "load.m5", "load.m15", "cpu_use", "memory.physical", "memory.available", "memory.available_share",
+		"memory.pressure", "memory.compressed", "memory.wired", "memory.wired_share", "swap.total", "swap.used", "swap.swapouts",
+		"open_files.used", "open_files.limit", "open_files.share"}
+	checked := 0
+	for _, k := range want {
+		if notAvail[k] {
+			continue
+		}
+		checked++
+		if v, ok := vals[k]; !ok || v.Avail != "ok" {
+			t.Errorf("%s = %+v, but doctor reports it available", k, v)
+		}
+	}
+	if darwin() && checked != len(want) {
+		t.Errorf("doctor reports %d metrics unavailable on darwin: %v", len(want)-checked, notAvail)
 	}
 	for k, v := range vals {
 		if v.Avail != "ok" && v.Reason == "" {

@@ -163,3 +163,26 @@ type Sample struct {
 	Overrun       bool         `json:"overrun,omitempty"`
 	BudgetReasons []string     `json:"budget_reasons,omitempty"`
 }
+
+// NamedValue is a metric value with its dotted name (as in the JSON).
+type NamedValue struct {
+	Name  string
+	Value Value
+}
+
+// Metrics lists every host metric of the sample by name.
+func (s Sample) Metrics() []NamedValue {
+	out := []NamedValue{
+		{"load.m1", s.Load.M1}, {"load.m5", s.Load.M5}, {"load.m15", s.Load.M15},
+		{"cpu_use", s.CPUUse},
+		{"memory.physical", s.Memory.Physical}, {"memory.available", s.Memory.Available},
+		{"memory.available_share", s.Memory.AvailableShare}, {"memory.pressure", s.Memory.Pressure},
+		{"memory.compressed", s.Memory.Compressed}, {"memory.wired", s.Memory.Wired}, {"memory.wired_share", s.Memory.WiredShare},
+		{"swap.total", s.Swap.Total}, {"swap.used", s.Swap.Used}, {"swap.swapouts", s.Swap.Swapouts},
+		{"open_files.used", s.OpenFiles.Used}, {"open_files.limit", s.OpenFiles.Limit}, {"open_files.share", s.OpenFiles.Share},
+	}
+	for _, f := range s.Filesystems {
+		out = append(out, NamedValue{"filesystem:" + f.Key + ".free_share", f.FreeShare})
+	}
+	return out
+}

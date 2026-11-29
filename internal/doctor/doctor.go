@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/execute"
+	"github.com/markdl-dev/agent-reaper/internal/monitor"
 	"github.com/markdl-dev/agent-reaper/internal/paths"
 	"github.com/markdl-dev/agent-reaper/internal/policy"
 	"github.com/markdl-dev/agent-reaper/internal/proc"
@@ -52,6 +53,8 @@ type Probes struct {
 	StateDir string
 	// NewWatcher opens the apply watcher (probed on doctor's own pid).
 	NewWatcher func() (execute.Watcher, error)
+	// MonitorSample takes one read-only host monitoring sample (F03).
+	MonitorSample func(ctx context.Context) monitor.Sample
 }
 
 // System returns real probes.
@@ -64,6 +67,11 @@ func System(goos, policyPath string, explicit bool) Probes {
 		Stat:       os.Stat,
 		LookPath:   exec.LookPath,
 		NewWatcher: execute.NewWatcher,
+		MonitorSample: func(ctx context.Context) monitor.Sample {
+			home, _ := os.UserHomeDir()
+			c := &monitor.HostCollector{Src: monitor.DefaultSources(), Budget: 10 * time.Second, Filesystems: []monitor.FSTarget{{Key: "~", Path: home}}}
+			return c.Collect(ctx)
+		},
 		OpenReadOnly: func(p string) error {
 			f, err := os.Open(p)
 			if err != nil {
@@ -165,6 +173,7 @@ func Run(ctx context.Context, pr Probes) []Capability {
 	}
 	if d, err := stateDir, stateErr; err != nil {
 		add("state-dir", Unavailable, err.Error())
+		monitorCapabilities(ctx, pr, add, "")
 	} else {
 		if _, err := os.Lstat(d); pr.StateDir != "" && errors.Is(err, fs.ErrNotExist) {
 			// An explicit --state-dir is never created; plan refuses it.
@@ -173,6 +182,7 @@ func Run(ctx context.Context, pr Probes) []Capability {
 			dirCapability(pr, add, "state-dir", d)
 		}
 		cleanupCapabilities(add, d, pr.StateDir != "")
+		monitorCapabilities(ctx, pr, add, d)
 	}
 	if pr.NewWatcher != nil {
 		applyCapabilities(add, pr.NewWatcher)
