@@ -6,18 +6,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"path"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/classify"
+	"github.com/markdl-dev/agent-reaper/internal/display"
 	"github.com/markdl-dev/agent-reaper/internal/policy"
-	"github.com/markdl-dev/agent-reaper/internal/redact"
 	"github.com/markdl-dev/agent-reaper/internal/taxonomy"
 )
 
@@ -100,21 +98,8 @@ func (d Document) MarshalJSON() ([]byte, error) {
 	}{alias(d), d.GeneratedAt.UTC().Format(time.RFC3339)})
 }
 
-// userName never consults account databases (NSS may reach LDAP/NIS/SSSD over
-// the network): the invoking user's name comes from the environment, every
-// other owner is shown as a numeric uid.
-func userName(uid int) string {
-	if uid == os.Getuid() {
-		for _, k := range []string{"USER", "LOGNAME"} {
-			// Caller-controlled: use it only if the redactor leaves it unchanged
-			// (no secret shapes, control bytes or separators).
-			if n := os.Getenv(k); n != "" && !strings.ContainsAny(n, " /\t\n") && redact.New("").String(n) == n {
-				return n
-			}
-		}
-	}
-	return "uid:" + strconv.Itoa(uid)
-}
+// userName is display.UserName (kept for local call sites).
+func userName(uid int) string { return display.UserName(uid) }
 
 // ToProcessJSON converts one item.
 func ToProcessJSON(r *classify.Result, it *classify.Item) ProcessJSON {
@@ -217,15 +202,8 @@ func WriteJSON(w io.Writer, r *classify.Result, f Filter) error {
 	return enc.Encode(BuildDocument(r, f))
 }
 
-// SanitizedOverrides returns display copies of policy overrides (operator text
-// may contain paths, secrets or control characters).
-func SanitizedOverrides(in []policy.Override) []policy.Override {
-	out := make([]policy.Override, len(in))
-	for i, o := range in {
-		out[i] = policy.Override{Name: displayPath(o.Name), UnprotectClass: displayPath(o.UnprotectClass), Reason: displayPath(o.Reason)}
-	}
-	return out
-}
+// SanitizedOverrides returns display copies of policy overrides.
+func SanitizedOverrides(in []policy.Override) []policy.Override { return display.Overrides(in) }
 
 // OverrideBanner returns the visible notice for active overrides, or "".
 func OverrideBanner(pol *policy.Policy) string {
@@ -294,32 +272,13 @@ func WriteTable(w io.Writer, r *classify.Result, f Filter) error {
 }
 
 // sanitized returns output copies of an item's protection and evidence with
-// paths shortened and secrets redacted (operator rule sources and reasons can
-// contain home-directory paths).
+// paths shortened and secrets redacted.
 func sanitized(it *classify.Item) (*classify.Protection, []classify.Evidence, []classify.Evidence) {
-	var prot *classify.Protection
-	if it.Protection != nil {
-		p := *it.Protection
-		p.Source, p.Rule = displayPath(p.Source), displayPath(p.Rule)
-		prot = &p
-	}
-	clean := func(in []classify.Evidence) []classify.Evidence {
-		out := make([]classify.Evidence, len(in))
-		for i, e := range in {
-			e.Fact, e.Source = displayPath(e.Fact), displayPath(e.Source)
-			out[i] = e
-		}
-		return out
-	}
-	return prot, clean(it.Evidence), clean(it.Missing)
+	return display.Protection(it.Protection), display.Evidence(it.Evidence), display.Evidence(it.Missing)
 }
 
-// displayPath redacts secret-shaped segments and shortens home-directory
-// paths (spec FR-022, FR-023).
-func displayPath(p string) string {
-	home, _ := os.UserHomeDir()
-	return redact.New(home).String(p)
-}
+// displayPath is display.Path.
+func displayPath(p string) string { return display.Path(p) }
 
 func samplingNote(r *classify.Result) string {
 	if r.Snapshot.SamplingAvailable {

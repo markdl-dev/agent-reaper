@@ -72,9 +72,18 @@ type supervisorKey struct {
 	uid     int
 }
 
+// Options adjusts classification for cleanup planning.
+type Options struct {
+	// IgnoreActivity treats busy processes as if activity were not a
+	// blocker; used only to find runaway pre-candidates (F02 FR-013). Unknown
+	// activity still blocks.
+	IgnoreActivity bool
+}
+
 type classifier struct {
 	s           *proc.Snapshot
 	pol         *policy.Policy
+	opt         Options
 	items       map[int]*Item
 	selfSet     map[int]bool
 	supervisors map[supervisorKey]int
@@ -82,10 +91,15 @@ type classifier struct {
 
 // Classify assigns a verdict to every process in the snapshot.
 func Classify(s *proc.Snapshot, pol *policy.Policy) *Result {
+	return ClassifyWith(s, pol, Options{})
+}
+
+// ClassifyWith is Classify with options.
+func ClassifyWith(s *proc.Snapshot, pol *policy.Policy, opt Options) *Result {
 	if pol == nil {
 		pol = policy.Default()
 	}
-	c := &classifier{s: s, pol: pol, items: map[int]*Item{}, selfSet: map[int]bool{s.SelfPID: true},
+	c := &classifier{s: s, pol: pol, opt: opt, items: map[int]*Item{}, selfSet: map[int]bool{s.SelfPID: true},
 		supervisors: map[supervisorKey]int{}}
 	for _, a := range s.Ancestors(s.SelfPID) {
 		c.selfSet[a.PID] = true
@@ -432,12 +446,16 @@ func (c *classifier) decide(it *Item) {
 		it.set(taxonomy.VerdictUnknown, "process is "+string(p.State))
 		return
 	}
-	if it.Activity == ActivityBusy {
+	switch {
+	case it.Activity == ActivityBusy && c.opt.IgnoreActivity:
+		it.add("activity-ignored", fmt.Sprintf("CPU %.1f%% over %s (activity not a blocker for runaway evaluation)", *p.CPUPercent, c.s.SamplingWindow), "ps-sample", Supports)
+	case it.Activity == ActivityBusy:
 		it.add("busy", fmt.Sprintf("CPU %.1f%% over %s", *p.CPUPercent, c.s.SamplingWindow), "ps-sample", Blocks)
 		it.set(taxonomy.VerdictInUse, "busy during the sampling window")
 		return
+	default:
+		it.add("idle", fmt.Sprintf("CPU %.1f%% over %s", *p.CPUPercent, c.s.SamplingWindow), "ps-sample", Supports)
 	}
-	it.add("idle", fmt.Sprintf("CPU %.1f%% over %s", *p.CPUPercent, c.s.SamplingWindow), "ps-sample", Supports)
 	age := c.s.Taken.Sub(p.StartTime)
 	if age < c.pol.GracePeriod {
 		it.add("young", fmt.Sprintf("age %s is within the %s start-up grace period", age.Round(time.Second), c.pol.GracePeriod), "process-table", Blocks)
@@ -454,6 +472,11 @@ func (c *classifier) decide(it *Item) {
 	it.add("owned", "owned by the invoking user", "process-table", Supports)
 	it.add("worker-role", "worker role "+string(it.Role), "recognition", Supports)
 	it.add("no-protection", "no protected class or rule applies", "policy", Supports)
+	if it.Activity == ActivityBusy {
+		// Only reachable with IgnoreActivity (runaway evaluation).
+		it.set(taxonomy.VerdictOrphanCandidate, "detached worker past grace with no protection; busy, activity not considered (runaway evaluation)")
+		return
+	}
 	it.set(taxonomy.VerdictOrphanCandidate, "detached idle worker past grace with no protection")
 }
 
@@ -467,7 +490,7 @@ func (c *classifier) memberBlock(d *Item) string {
 		return "owned by another user"
 	case !p.DetailsReadable:
 		return "details unreadable"
-	case d.Activity != ActivityIdle:
+	case d.Activity != ActivityIdle && !(c.opt.IgnoreActivity && d.Activity == ActivityBusy):
 		return "activity " + d.Activity
 	case p.State == proc.StateZombie || p.State == proc.StateStopped || p.State == proc.StateUnknown:
 		return "state " + string(p.State)
@@ -543,7 +566,11 @@ func (c *classifier) checkTree(root *Item) {
 		if c.s.ServiceMapAvailable && dp.ServiceLabel == "" {
 			di.add("not-service", "not a service-manager job", "service-manager", Supports)
 		}
-		di.add("idle", fmt.Sprintf("CPU %.1f%% over %s", *dp.CPUPercent, c.s.SamplingWindow), "ps-sample", Supports)
+		if di.Activity == ActivityBusy {
+			di.add("activity-ignored", fmt.Sprintf("CPU %.1f%% over %s (activity not a blocker for runaway evaluation)", *dp.CPUPercent, c.s.SamplingWindow), "ps-sample", Supports)
+		} else {
+			di.add("idle", fmt.Sprintf("CPU %.1f%% over %s", *dp.CPUPercent, c.s.SamplingWindow), "ps-sample", Supports)
+		}
 		di.add("past-grace", fmt.Sprintf("age %s exceeds the %s grace period", c.s.Taken.Sub(dp.StartTime).Round(time.Second), c.pol.GracePeriod), "process-table", Supports)
 		di.add("no-tty", "no controlling terminal", "process-table", Supports)
 		if di.Role == taxonomy.RoleNone {

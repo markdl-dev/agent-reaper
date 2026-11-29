@@ -76,7 +76,7 @@ func TestParse(t *testing.T) {
 			t.Errorf("expected error for %v", bad)
 		}
 	}
-	if code, so, _ := run("--help"); code != ExitOK || !strings.Contains(so, "read-only") {
+	if code, so, _ := run("--help"); code != ExitOK || !strings.Contains(so, "No command signals a process") {
 		t.Errorf("help: %d", code)
 	}
 	if code, _, _ := run(); code != ExitUsage {

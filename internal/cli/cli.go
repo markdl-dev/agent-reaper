@@ -1,5 +1,5 @@
 // Package cli implements the agent-reaper command line (contracts/cli.md).
-// Every command in this package is read-only.
+// No command signals a process; plan writes only its own state files.
 package cli
 
 import (
@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/markdl-dev/agent-reaper/internal/audit"
 	"github.com/markdl-dev/agent-reaper/internal/classify"
 	"github.com/markdl-dev/agent-reaper/internal/doctor"
 	"github.com/markdl-dev/agent-reaper/internal/paths"
@@ -61,6 +62,9 @@ const (
 	ExitUsage    = 2
 	ExitNotFound = 3
 	ExitPolicy   = 4
+	ExitRefused  = 5 // plan or authorization refused; capability unavailable
+	ExitBusy     = 6 // the state lock is held by another command
+	ExitLedger   = 7 // audit ledger damaged or a record could not be stored durably
 )
 
 const usage = `agent-reaper — observe AI agent processes and explain what is safe to reclaim.
@@ -69,14 +73,22 @@ Usage:
   agent-reaper scan [--all] [--sample <dur>] [--verdict <v>[,<v>...]] [--json]
   agent-reaper explain <pid> [--sample <dur>] [--json]
   agent-reaper doctor [--json]
+  agent-reaper plan [--only <pid>[,<pid>...]] [--runaway <pid>[,<pid>...]] [--json]
+  agent-reaper plan list [--json]
+  agent-reaper plan show <plan-id> [--json]
+  agent-reaper audit [--plan <plan-id>] [--since <RFC3339>] [--until <RFC3339>] [--outcome <o>[,<o>...]] [--json]
   agent-reaper version
 
 Global flags:
   --policy <path>   policy file (default: $XDG_CONFIG_HOME/agent-reaper/policy.toml or ~/.config/agent-reaper/policy.toml)
+  --state-dir <dir> private state directory (default: ~/Library/Application Support/agent-reaper on macOS,
+                    $XDG_STATE_HOME/agent-reaper or ~/.local/state/agent-reaper elsewhere)
   --json            machine-readable output
   --no-color        plain output (output is always plain in this version)
 
-All commands are read-only: no process is signalled and no file is changed.
+No command signals a process. scan, explain, doctor, plan list, plan show and audit change
+nothing; plan writes only its own plan file and audit records in the state directory.
+Cleanup categories default to report mode; see the [cleanup] policy section.
 `
 
 // Collector is replaceable in tests.
@@ -91,6 +103,13 @@ type options struct {
 	all        bool
 	sample     *time.Duration
 	verdicts   []string
+	only       []int
+	runaway    []int
+	stateDir   string
+	planFilter string
+	since      *time.Time
+	until      *time.Time
+	outcomes   []string
 	help       bool
 	version    bool
 	set        map[string]bool // flags given on the command line
@@ -101,12 +120,15 @@ type options struct {
 var commandFlags = map[string]map[string]bool{
 	"scan":    {"policy": true, "json": true, "no-color": true, "all": true, "sample": true, "verdict": true},
 	"explain": {"policy": true, "json": true, "no-color": true, "sample": true},
-	"doctor":  {"policy": true, "json": true, "no-color": true},
+	"doctor":  {"policy": true, "json": true, "no-color": true, "state-dir": true},
+	"plan":    {"policy": true, "json": true, "no-color": true, "only": true, "runaway": true, "state-dir": true},
+	"audit":   {"json": true, "no-color": true, "plan": true, "since": true, "until": true, "outcome": true, "state-dir": true},
 	"version": {},
 	"help":    {},
 }
 
-var valueFlags = map[string]bool{"policy": true, "sample": true, "verdict": true}
+var valueFlags = map[string]bool{"policy": true, "sample": true, "verdict": true, "only": true, "runaway": true,
+	"state-dir": true, "plan": true, "since": true, "until": true, "outcome": true}
 var boolFlags = map[string]bool{"json": true, "no-color": true, "all": true, "help": true, "h": true, "version": true}
 
 func parse(args []string) (*options, error) {
@@ -156,6 +178,41 @@ func parse(args []string) (*options, error) {
 					}
 					o.verdicts = append(o.verdicts, v)
 				}
+			case "only", "runaway":
+				pids, err := parsePIDList(name, val)
+				if err != nil {
+					return nil, err
+				}
+				if name == "only" {
+					o.only = append(o.only, pids...)
+				} else {
+					o.runaway = append(o.runaway, pids...)
+				}
+			case "state-dir":
+				if val == "" || !strings.HasPrefix(val, "/") {
+					return nil, errors.New("--state-dir needs an absolute path")
+				}
+				o.stateDir = val
+			case "plan":
+				o.planFilter = val
+			case "since", "until":
+				t, err := time.Parse(time.RFC3339, val)
+				if err != nil {
+					return nil, fmt.Errorf("--%s must be an RFC 3339 time", name)
+				}
+				if name == "since" {
+					o.since = &t
+				} else {
+					o.until = &t
+				}
+			case "outcome":
+				for _, v := range strings.Split(val, ",") {
+					v = strings.TrimSpace(v)
+					if !audit.ValidOutcome(v) {
+						return nil, fmt.Errorf("unknown outcome %q (want one of %s)", v, strings.Join(audit.AllOutcomes, ", "))
+					}
+					o.outcomes = append(o.outcomes, v)
+				}
 			}
 		case boolFlags[name]:
 			if hasVal {
@@ -176,6 +233,19 @@ func parse(args []string) (*options, error) {
 		}
 	}
 	return o, nil
+}
+
+// parsePIDList parses a comma-separated list of positive pids.
+func parsePIDList(flag, val string) ([]int, error) {
+	var out []int
+	for _, f := range strings.Split(val, ",") {
+		n, err := strconv.Atoi(strings.TrimSpace(f))
+		if err != nil || n <= 1 {
+			return nil, fmt.Errorf("--%s needs positive process ids greater than 1, got %q", flag, f)
+		}
+		out = append(out, n)
+	}
+	return out, nil
 }
 
 func contains(list []string, v string) bool {
@@ -221,6 +291,21 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		if len(o.positional) > 0 {
 			return usageErr(stderr, o.cmd+" takes no arguments")
 		}
+	case "plan":
+		switch {
+		case len(o.positional) == 0:
+		case o.positional[0] == "list" && len(o.positional) == 1:
+		case o.positional[0] == "show" && len(o.positional) == 2:
+		default:
+			return usageErr(stderr, "plan takes no arguments, or `list`, or `show <plan-id>`")
+		}
+		if len(o.positional) > 0 && (len(o.only) > 0 || len(o.runaway) > 0 || o.set["policy"]) {
+			return usageErr(stderr, "--only, --runaway and --policy apply only to plan creation")
+		}
+	case "audit":
+		if len(o.positional) > 0 {
+			return usageErr(stderr, "audit takes no arguments")
+		}
 	case "explain":
 		if len(o.positional) != 1 {
 			return usageErr(stderr, "explain needs exactly one <pid>")
@@ -233,7 +318,8 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	default:
 		return usageErr(stderr, "unknown command "+strconv.Quote(o.cmd))
 	}
-	if !o.policySet {
+	needsPolicy := o.cmd != "audit" && !(o.cmd == "plan" && len(o.positional) > 0)
+	if !o.policySet && needsPolicy {
 		p, err := paths.System().PolicyFile()
 		switch {
 		case err == nil:
@@ -245,6 +331,19 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			return ExitRuntime
 		}
 	}
+	switch o.cmd {
+	case "plan":
+		switch {
+		case len(o.positional) == 0:
+			return runPlanCreate(o, stdout, stderr)
+		case o.positional[0] == "list":
+			return runPlanList(o, stdout, stderr)
+		default:
+			return runPlanShow(o, o.positional[1], stdout, stderr)
+		}
+	case "audit":
+		return runAudit(o, stdout, stderr)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	switch o.cmd {
@@ -255,6 +354,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	case "doctor":
 		pr := doctor.System(runtime.GOOS, o.policy, o.policySet)
 		pr.PolicyPathErr = o.policyErr
+		pr.StateDir = o.stateDir
 		caps := doctor.Run(ctx, pr)
 		code := ExitOK
 		for _, cp := range caps {
