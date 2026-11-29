@@ -516,8 +516,10 @@ rate. Text and JSON carry the unverified-hypothesis label. No output recommends 
 - **FR-024**: Each recorded sample MUST be appended to the monitoring history as one complete,
   self-describing record: schema version, time, boot identity, `watch` interval, platform, every
   metric's value or
-  unavailability, the agent-process data needed for FR-013 and FR-015, growth measurements taken,
-  probe result, the alert events produced and the resulting alert state. Per-process entries hold
+  unavailability, the agent-process data needed for FR-013 and FR-015, the probe
+  result, the alert events produced and the resulting alert state. Growth measurements are
+  appended in the same recording step to a separate growth series, which is pruned by retention
+  only and never by the size cap. Per-process entries hold
   only identity, harness, protection, memory, CPU and open files. A partial record MUST never be
   accepted by a reader. If a segment does not end with a complete record (for example after a
   crash mid-append), `watch` MUST start a new segment instead of appending to it. `status` reads
@@ -537,7 +539,8 @@ rate. Text and JSON carry the unverified-hypothesis label. No output recommends 
   deleted, then the oldest segments while over the cap. Pruning MUST NOT delete:
   - the segment being appended;
   - any segment younger than 48 hours;
-  - growth measurements still needed as a baseline (FR-032).
+  - growth-series segments. They are pruned by retention only, so baselines (FR-032) are kept for
+    the whole retention period.
 
   If the cap cannot be met under those limits, the output says so.
 - **FR-027**: Damaged, truncated, future-dated or other-boot-inconsistent records MUST be skipped
