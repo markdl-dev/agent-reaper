@@ -99,7 +99,13 @@ func (v *Value) UnmarshalJSON(b []byte) error {
 		return nil
 	}
 	if j.Value[0] == '"' {
-		return json.Unmarshal(j.Value, &v.Text)
+		if err := json.Unmarshal(j.Value, &v.Text); err != nil {
+			return err
+		}
+		if v.Text == "" && j.Avail == Avail {
+			return fmt.Errorf("value: availability ok with an empty value")
+		}
+		return nil
 	}
 	if err := json.Unmarshal(j.Value, &v.Num); err != nil {
 		return fmt.Errorf("value: %w", err)

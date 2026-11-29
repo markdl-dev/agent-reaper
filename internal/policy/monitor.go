@@ -289,7 +289,16 @@ func (p *Policy) applyMonitor(f fileMonitor) error {
 		}
 		m.Filesystems = append(m.Filesystems, MonitorFilesystem{Path: path, FreeBytesWarning: ff.FreeBytesWarning,
 			FreeBytesCritical: ff.FreeBytesCritical, FillRateWarning: ff.FillRateWarning})
-		mp.nd = append(mp.nd, "filesystem="+path)
+		desc := "filesystem=" + path
+		for _, kv := range []struct {
+			k string
+			v *int64
+		}{{"free_bytes_warning", ff.FreeBytesWarning}, {"free_bytes_critical", ff.FreeBytesCritical}, {"fill_rate_warning", ff.FillRateWarning}} {
+			if kv.v != nil {
+				desc += fmt.Sprintf(" %s=%d", kv.k, *kv.v)
+			}
+		}
+		mp.nd = append(mp.nd, desc)
 	}
 	m.nonDefault = mp.nd
 	p.Monitor = m

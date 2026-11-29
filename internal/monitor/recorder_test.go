@@ -255,7 +255,7 @@ func TestRecorderRefusesEmptyBoot(t *testing.T) {
 // Review pass 6: an "ok" value without a value is damaged.
 func TestOKValueWithoutValueRejected(t *testing.T) {
 	var v Value
-	for _, in := range []string{`{"availability":"ok"}`, `{"value":null,"availability":"ok"}`} {
+	for _, in := range []string{`{"availability":"ok"}`, `{"value":null,"availability":"ok"}`, `{"value":"","availability":"ok"}`} {
 		if err := json.Unmarshal([]byte(in), &v); err == nil {
 			t.Errorf("%s decoded", in)
 		}

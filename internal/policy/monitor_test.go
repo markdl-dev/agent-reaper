@@ -200,3 +200,15 @@ func TestExpandHomeRoot(t *testing.T) {
 		t.Fatalf("expanded = %q, %q", fs[0].Path, fs[1].Path)
 	}
 }
+
+// Review pass 14: per-filesystem thresholds appear in effective settings.
+func TestNonDefaultListsFSThresholds(t *testing.T) {
+	p, err := parseMon(t, "[[monitor.filesystem]]\npath = \"/Volumes/X\"\nfree_bytes_warning = 2097152\nfill_rate_warning = 1048576\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nd := strings.Join(p.Monitor.NonDefault(), ";")
+	if !strings.Contains(nd, "filesystem=/Volumes/X free_bytes_warning=2097152 fill_rate_warning=1048576") {
+		t.Fatalf("non-default = %q", nd)
+	}
+}
