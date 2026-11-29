@@ -8,6 +8,7 @@ import (
 	"math"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -339,5 +340,37 @@ func TestParseNonFiniteRejected(t *testing.T) {
 	b, err := Num(math.Inf(1)).MarshalJSON()
 	if err != nil || !strings.Contains(string(b), "unavailable") {
 		t.Fatalf("non-finite value JSON = %s %v", b, err)
+	}
+}
+
+// Review pass 7: a group stuck in an uncancellable call is not started again
+// while the previous call is still running (no goroutine accumulation).
+func TestCollectStalledGroupNotRestarted(t *testing.T) {
+	src := darwinFake()
+	release := make(chan struct{})
+	var calls int32
+	src.Statfs = func(string) (FSInfo, error) {
+		atomic.AddInt32(&calls, 1)
+		<-release // ignores cancellation, like statfs on a hung mount
+		return FSInfo{Total: 1, Free: 1, Avail: 1}, nil
+	}
+	c := collector(src)
+	c.Budget = 100 * time.Millisecond
+	for i := 0; i < 5; i++ {
+		s := c.Collect(context.Background())
+		if s.Filesystems[0].FreeShare.OK() {
+			t.Fatal("stalled filesystem reported available")
+		}
+		if i > 0 && !strings.Contains(s.Filesystems[0].FreeShare.Reason, "still running") {
+			t.Fatalf("sample %d reason = %q", i, s.Filesystems[0].FreeShare.Reason)
+		}
+	}
+	if n := atomic.LoadInt32(&calls); n != 1 {
+		t.Fatalf("statfs started %d times, want 1", n)
+	}
+	close(release)
+	time.Sleep(50 * time.Millisecond)
+	if s := c.Collect(context.Background()); !s.Filesystems[0].FreeShare.OK() {
+		t.Fatalf("after the stall cleared: %+v", s.Filesystems[0])
 	}
 }

@@ -643,7 +643,8 @@ rate. Text and JSON carry the unverified-hypothesis label. No output recommends 
   - run the probe if configured;
   - read recorded history;
   - render current values, derived values, alert states (evaluated as in FR-023), the overall
-    state, last recorded growth values and recent recorded alert events.
+    state, last recorded growth values and the most recent recorded alert events within the
+    history window (up to 20; older events stay in history for later consumers).
 
   It records nothing.
 - **FR-038**: `agent-reaper watch [--interval <dur>] [--count <n>] [--json]` MUST:

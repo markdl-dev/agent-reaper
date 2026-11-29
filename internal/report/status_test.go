@@ -69,3 +69,24 @@ func TestCapUnmetRendered(t *testing.T) {
 		t.Fatalf("status text = %q", b.String())
 	}
 }
+
+// Review pass 7: the CPU row and a configured fill-rate subject show states.
+func TestTextShowsCPUAndFillRateStates(t *testing.T) {
+	v := view(false)
+	v.Sample.CPUUse = monitor.Missing("iostat: permission denied")
+	v.Sample.Filesystems = []monitor.Filesystem{{Key: "~", Available: monitor.Num(1e9), FreeShare: monitor.Num(0.5)}}
+	v.Derived.Filesystems = []monitor.FSDerived{{Key: "~", FillRate: monitor.Num(1e6), TimeToFull: monitor.Num(1e6)}}
+	v.State = alert.State{Subjects: map[string]alert.SubjectState{
+		monitor.FSRateSubject("~"): {Tier: alert.Warning, Readable: true},
+		monitor.FSTTFSubject("~"):  {Tier: alert.OK, Readable: true},
+	}}
+	var b bytes.Buffer
+	WriteStatusText(&b, v, "")
+	out := b.String()
+	if !strings.Contains(out, "unavailable (iostat: permission denied)") || !strings.Contains(out, "unknown") {
+		t.Fatalf("CPU row lacks its unknown state:\n%s", out)
+	}
+	if !strings.Contains(out, "configured limit") || !strings.Contains(out, "warning") {
+		t.Fatalf("fill-rate state not rendered:\n%s", out)
+	}
+}

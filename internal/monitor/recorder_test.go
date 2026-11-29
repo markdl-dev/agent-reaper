@@ -12,6 +12,7 @@ import (
 
 	"github.com/markdl-dev/agent-reaper/internal/alert"
 	"github.com/markdl-dev/agent-reaper/internal/history"
+	"github.com/markdl-dev/agent-reaper/internal/policy"
 	"github.com/markdl-dev/agent-reaper/internal/state"
 )
 
@@ -261,5 +262,27 @@ func TestOKValueWithoutValueRejected(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(`{"value":0,"availability":"ok"}`), &v); err != nil || !v.OK() {
 		t.Fatalf("explicit zero = %+v %v", v, err)
+	}
+}
+
+// Review pass 7: future subject timestamps make a record invalid.
+func TestFutureCooldownTimestampRejected(t *testing.T) {
+	r := Record{V: RecordVersion, Type: "sample", Boot: "b", Interval: 60,
+		Sample: Sample{Time: fixedNow, Boot: "b", Platform: "darwin/arm64"},
+		State:  alert.State{Time: fixedNow, Boot: "b", Subjects: map[string]alert.SubjectState{"load": {ReportedAt: fixedNow.Add(time.Hour)}}}}
+	if validRecord(r) {
+		t.Fatal("future reported_at accepted")
+	}
+	r.State.Subjects["load"] = alert.SubjectState{ReportedAt: fixedNow}
+	r.Sample = healthy()
+	r.Sample.Time, r.State.Time = fixedNow, fixedNow
+	if !validRecord(r) {
+		t.Fatal("valid record rejected")
+	}
+}
+
+func TestFSTargetsRootHome(t *testing.T) {
+	if ts := FSTargets(policy.Default(), "/"); ts[0].Path != "/" {
+		t.Fatalf("root home target = %q", ts[0].Path)
 	}
 }

@@ -84,7 +84,7 @@ values print `n/a (<reason>)` and are left out of the overall state.
               "kernel_zone_rate": {…}, "swapouts_grew": {…}},
   "states": {"<subject>": {"state": "ok|warning|critical|unknown|not_applicable",
                            "tier": "…", "value": …, "threshold": …}},
-  "events": [ … recent recorded events (last 20) … ],
+  "events": [ … the most recent recorded events within the history window (up to 20) … ],
   "settings": {"non_default": { … }}
 }
 ```

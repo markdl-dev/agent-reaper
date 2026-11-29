@@ -15,7 +15,11 @@ import (
 // FSTargets returns the monitored filesystems: the home directory's ("~")
 // first, then the configured extras keyed by their redacted path (FR-007).
 func FSTargets(p *policy.Policy, home string) []FSTarget {
-	home = strings.TrimRight(home, "/")
+	if trimmed := strings.TrimRight(home, "/"); trimmed != "" {
+		home = trimmed
+	} else if home != "" {
+		home = "/" // a home directory of "/" stays the root filesystem
+	}
 	out := []FSTarget{{Key: "~", Path: home}}
 	r := redact.New(home)
 	seen := map[string]int{home: 0} // cleaned raw path -> target index

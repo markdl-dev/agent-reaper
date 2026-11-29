@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -39,6 +40,9 @@ type HostCollector struct {
 	Src         Sources
 	Budget      time.Duration
 	Filesystems []FSTarget
+
+	mu       sync.Mutex
+	inFlight map[string]bool // groups whose previous call has not returned yet
 }
 
 const (
@@ -74,17 +78,36 @@ func (c *HostCollector) Collect(ctx context.Context) Sample {
 		cut bool // the budget expired before the group returned
 	}
 	done := make(chan result, len(groups))
+	started := 0
+	stalled := make([]bool, len(groups))
+	c.mu.Lock()
+	if c.inFlight == nil {
+		c.inFlight = map[string]bool{}
+	}
 	for i, g := range groups {
+		if c.inFlight[g.name] {
+			// The previous call of this group ignored cancellation and is still
+			// blocked (for example statfs on a hung network mount); never start
+			// another, so goroutines cannot accumulate across samples.
+			stalled[i] = true
+			continue
+		}
+		c.inFlight[g.name] = true
+		started++
 		go func(i int, g group) {
 			var part Sample
 			part.CPUs = s.CPUs
 			g.run(ctx, &part)
+			c.mu.Lock()
+			delete(c.inFlight, g.name)
+			c.mu.Unlock()
 			done <- result{i, part, ctx.Err() != nil}
 		}(i, g)
 	}
+	c.mu.Unlock()
 	finished := make([]bool, len(groups))
 	parts := make([]Sample, len(groups))
-	for n := 0; n < len(groups); n++ {
+	for n := 0; n < started; n++ {
 		select {
 		case r := <-done:
 			// A group that returned only because the budget expired is not
@@ -98,6 +121,12 @@ func (c *HostCollector) Collect(ctx context.Context) Sample {
 	for i, g := range groups {
 		if finished[i] {
 			merge(&s, parts[i], g.name)
+			continue
+		}
+		if stalled[i] {
+			s.Overrun = true
+			s.BudgetReasons = append(s.BudgetReasons, g.name+" (previous collection still running)")
+			g.miss(&s, "previous collection still running")
 			continue
 		}
 		s.Overrun = true

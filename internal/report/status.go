@@ -246,7 +246,11 @@ func WriteStatusText(w io.Writer, v monitor.View, home string) error {
 	}
 	two := func(x float64) string { return fmt.Sprintf("%.2f", x) }
 	line("LOAD", fmt.Sprintf("%s / %s / %s (%s per CPU)", show(ld.M1, two), show(ld.M5, two), show(ld.M15, two), perCPU), monitor.SubjLoad)
-	line("CPU", show(s.CPUUse, pct), "")
+	cpuState := "ok"
+	if !s.CPUUse.OK() {
+		cpuState = "unknown"
+	}
+	fmt.Fprintf(&b, "%-9s %-60s %s\n", "CPU", r.String(show(s.CPUUse, pct)), cpuState)
 	m := s.Memory
 	line("MEMORY", fmt.Sprintf("available %s (%s)", show(m.Available, bytesH), show(m.AvailableShare, pct)), monitor.SubjMemAvail)
 	line("", "pressure "+show(m.Pressure, nil), monitor.SubjPressure)
@@ -265,6 +269,9 @@ func WriteStatusText(w io.Writer, v monitor.View, home string) error {
 			}
 			txt += "  full in " + show(fd.TimeToFull, durH)
 			line("", txt, monitor.FSTTFSubject(f.Key))
+			if st := stateOf(v, monitor.FSRateSubject(f.Key)); st != "" {
+				line("", "fill rate against the configured limit", monitor.FSRateSubject(f.Key))
+			}
 		}
 	}
 	line("FILES", fmt.Sprintf("%s / %s (%s)", show(s.OpenFiles.Used, func(x float64) string { return fmt.Sprintf("%.0f", x) }),

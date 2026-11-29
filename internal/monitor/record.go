@@ -101,6 +101,13 @@ func validRecord(r Record) bool {
 		r.State.Subjects == nil || r.Interval < 0 || math.IsNaN(r.Interval) || math.IsInf(r.Interval, 0) {
 		return false
 	}
+	for _, st := range r.State.Subjects {
+		for _, ts := range []time.Time{st.Since, st.ReportedAt, st.UnreadableAt, st.ReadableAt} {
+			if ts.After(r.Sample.Time) {
+				return false // a future timestamp would suppress events indefinitely
+			}
+		}
+	}
 	for _, m := range r.Sample.Metrics() {
 		switch m.Value.Avail {
 		case Avail, Unavailable, InsufficientHx, NotApplicable:
