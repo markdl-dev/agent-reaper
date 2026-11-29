@@ -604,3 +604,28 @@ func TestApplyRefusalOutputFailure(t *testing.T) {
 		t.Fatalf("no-state refusal: exit %d", code)
 	}
 }
+
+type denyWatcher struct{ cliWatcher }
+
+func (denyWatcher) Add(int) error { return errors.New("operation not permitted") }
+
+// Pass-3 findings: availability probes a real registration, and a refused
+// apply on a clean install is still recorded in the default state dir.
+func TestApplyAvailabilityAndCleanInstallRefusal(t *testing.T) {
+	snap := orphanSnapshot()
+	withApplyFakes(t, snap, nil)
+	newWatcher = func() (execute.Watcher, error) { return &denyWatcher{}, nil }
+	if av := applyAvailability(); av.Available || !strings.Contains(av.Reason, "not permitted") {
+		t.Fatalf("availability = %+v", av)
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", "")
+	pol := writePolicy(t, applyPolicyTOML)
+	if code, _, _ := run("apply", "20261129T120000Z-0123456789abcdef", "--digest", strings.Repeat("0", 64), "--policy", pol); code != ExitRefused {
+		t.Fatalf("exit %d", code)
+	}
+	if code, so, _ := run("audit", "--json"); code != ExitOK || !strings.Contains(so, `"plan-refused"`) {
+		t.Fatalf("refusal not recorded on a clean install: %d %s", code, so)
+	}
+}

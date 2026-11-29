@@ -25,11 +25,9 @@ import (
 // applyAvailability reports whether this host can apply plans: apply needs
 // exit and program-replacement watching (unavailable on Linux, research R9).
 func applyAvailability() report.ApplyAvailability {
-	w, err := newWatcher()
-	if err != nil {
+	if err := execute.ProbeWatch(newWatcher); err != nil {
 		return report.ApplyAvailability{Available: false, Reason: err.Error()}
 	}
-	_ = w.Close()
 	return report.ApplyAvailability{Available: true}
 }
 
@@ -46,16 +44,11 @@ func runApply(o *options, id string, stdout, stderr io.Writer) int {
 		errOut(stderr, err)
 		return ExitPolicy
 	}
-	sd, err := openStateDir(o, false)
+	// Like plan, apply creates the default state directory so that every
+	// refusal is recorded (an explicit --state-dir is never created).
+	sd, err := openStateDir(o, true)
 	if err != nil {
 		return cleanupExit(stderr, err)
-	}
-	if sd == nil {
-		if err := report.WriteRefusal(stdout, id, "no state directory: nothing has been planned", o.json); err != nil {
-			fmt.Fprintf(stderr, "agent-reaper: %v\n", err)
-			return ExitRuntime
-		}
-		return ExitRefused
 	}
 	home, _ := os.UserHomeDir()
 	cfg := execute.Config{State: sd, Ledger: audit.New(sd), Policy: pol, Collector: newCollector(), Home: home,

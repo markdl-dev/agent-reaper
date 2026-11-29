@@ -47,8 +47,9 @@ func planRef(id string) string {
 	return "invalid-id:" + display.Path(id)
 }
 
-// probeWatch registers a watch on our own pid with a throwaway watcher.
-func probeWatch(newWatcher func() (Watcher, error)) error {
+// ProbeWatch registers a watch on our own pid with a throwaway watcher; it
+// fails when exit/exec watching is unavailable or not permitted.
+func ProbeWatch(newWatcher func() (Watcher, error)) error {
 	pw, err := newWatcher()
 	if err != nil {
 		return err
@@ -91,7 +92,7 @@ func Run(ctx context.Context, cfg Config, req Request) (*Result, error) {
 	if werr == nil {
 		// Probe a real registration (on a separate watcher, our own pid)
 		// before authorization can consume the plan.
-		werr = probeWatch(cfg.NewWatcher)
+		werr = ProbeWatch(cfg.NewWatcher)
 	}
 	a, reason := Authorize(lg, store, req, Env{Now: cfg.Now(), UID: cfg.UID, Policy: cfg.Policy, WatchErr: werr})
 	if reason != "" {
