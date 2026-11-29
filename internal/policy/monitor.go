@@ -65,6 +65,21 @@ const (
 	MaxAbsBytes = 1 << 53
 )
 
+// checkExpanded rejects monitored filesystems that become the same path
+// after "~" expansion (aliases would merge thresholds without validation).
+// One entry may name the home directory itself; it applies to the implicit
+// home target.
+func (m Monitor) checkExpanded() error {
+	seen := map[string]bool{}
+	for i, f := range m.Filesystems {
+		if seen[f.Path] {
+			return errf("monitor.filesystem[%d]: %s names the same path as an earlier entry", i, f.Path)
+		}
+		seen[f.Path] = true
+	}
+	return nil
+}
+
 func defaultMonitor() Monitor {
 	return Monitor{
 		Interval:       time.Minute,

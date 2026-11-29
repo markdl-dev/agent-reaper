@@ -38,6 +38,11 @@ type RecordResult struct {
 // releases. A busy lock or a failed history check records nothing and
 // changes no state.
 func (r *Recorder) Record(s Sample, obs []alert.Observation) RecordResult {
+	if s.Boot == "" {
+		// Without a boot identity, state could be carried across a reboot;
+		// such samples are shown but never recorded.
+		return RecordResult{Reason: "boot identity unavailable"}
+	}
 	lock, err := r.Dir.Lock()
 	if err != nil {
 		if errors.Is(err, state.ErrBusy) {

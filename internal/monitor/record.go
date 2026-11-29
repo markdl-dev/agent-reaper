@@ -96,7 +96,7 @@ func LoadHistory(st *history.Store, since, now time.Time) HistoryView {
 // state, a platform, a finite non-negative interval, a state map and valid
 // value availabilities.
 func validRecord(r Record) bool {
-	if r.V != RecordVersion || r.Type != "sample" || r.Sample.Time.IsZero() || r.Sample.Platform == "" ||
+	if r.V != RecordVersion || r.Type != "sample" || r.Sample.Time.IsZero() || r.Sample.Platform == "" || r.Boot == "" ||
 		r.Boot != r.Sample.Boot || r.State.Boot != r.Boot || !r.State.Time.Equal(r.Sample.Time) ||
 		r.State.Subjects == nil || r.Interval < 0 || math.IsNaN(r.Interval) || math.IsInf(r.Interval, 0) {
 		return false

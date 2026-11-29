@@ -350,3 +350,14 @@ func TestEmptyBootIsStale(t *testing.T) {
 		t.Fatalf("empty boot: stale=%v events=%+v", next.Stale, ev)
 	}
 }
+
+// Review pass 6: unknown persisted tiers fail to decode.
+func TestUnknownTierRejected(t *testing.T) {
+	var s SubjectState
+	if err := json.Unmarshal([]byte(`{"tier":"warnng","readable":true}`), &s); err == nil {
+		t.Fatal("unknown tier decoded")
+	}
+	if err := json.Unmarshal([]byte(`{"tier":"critical","readable":true}`), &s); err != nil || s.Tier != Critical {
+		t.Fatalf("critical = %+v %v", s, err)
+	}
+}

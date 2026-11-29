@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -231,5 +232,34 @@ func TestIncompleteRecordSkipped(t *testing.T) {
 	v := OpenHistory(d.Path, fixedNow.Add(-time.Hour), fixedNow.Add(time.Hour))
 	if v.Records != 1 || v.Skipped != 1 || v.Latest == nil || !v.Latest.Sample.Time.Equal(fixedNow) {
 		t.Fatalf("history = records %d skipped %d latest %+v", v.Records, v.Skipped, v.Latest)
+	}
+}
+
+// Review pass 6: a sample without a boot identity is shown but never
+// recorded, so later records from the real boot are never skipped.
+func TestRecorderRefusesEmptyBoot(t *testing.T) {
+	d := privateState(t)
+	r := recorder(d)
+	r.Record(at(0), loadObs(2.5))
+	s := at(1)
+	s.Boot = ""
+	if res := r.Record(s, loadObs(2.5)); res.Recorded || !strings.Contains(res.Reason, "boot identity") {
+		t.Fatalf("empty boot = %+v", res)
+	}
+	if res := r.Record(at(2), loadObs(2.5)); !res.Recorded || len(res.Events) != 0 {
+		t.Fatalf("after empty boot = %+v (state must continue)", res)
+	}
+}
+
+// Review pass 6: an "ok" value without a value is damaged.
+func TestOKValueWithoutValueRejected(t *testing.T) {
+	var v Value
+	for _, in := range []string{`{"availability":"ok"}`, `{"value":null,"availability":"ok"}`} {
+		if err := json.Unmarshal([]byte(in), &v); err == nil {
+			t.Errorf("%s decoded", in)
+		}
+	}
+	if err := json.Unmarshal([]byte(`{"value":0,"availability":"ok"}`), &v); err != nil || !v.OK() {
+		t.Fatalf("explicit zero = %+v %v", v, err)
 	}
 }

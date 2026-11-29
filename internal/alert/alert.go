@@ -2,6 +2,7 @@ package alert
 
 import (
 	"encoding/json"
+	"fmt"
 	"sort"
 	"time"
 )
@@ -31,15 +32,18 @@ func (t Tier) String() string {
 // MarshalText encodes a tier by name.
 func (t Tier) MarshalText() ([]byte, error) { return []byte(t.String()), nil }
 
-// UnmarshalText decodes a tier name; anything unknown is ok.
+// UnmarshalText decodes a tier name; an unknown name is an error, so a
+// damaged record is skipped instead of silently clearing a tier.
 func (t *Tier) UnmarshalText(b []byte) error {
 	switch string(b) {
+	case "ok":
+		*t = OK
 	case "warning":
 		*t = Warning
 	case "critical":
 		*t = Critical
 	default:
-		*t = OK
+		return fmt.Errorf("unknown alert tier %q", b)
 	}
 	return nil
 }

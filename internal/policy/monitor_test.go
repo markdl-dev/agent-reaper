@@ -1,6 +1,8 @@
 package policy
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -170,5 +172,19 @@ func TestMonitorFilesystemPathsCleaned(t *testing.T) {
 	if _, err := parseMon(t, "[[monitor.filesystem]]\npath = \"/Volumes/Work\"\n[[monitor.filesystem]]\npath = \"/Volumes/./Work/\"\n"); err == nil ||
 		!strings.Contains(err.Error(), "duplicate") {
 		t.Fatalf("aliased duplicate accepted: %v", err)
+	}
+}
+
+// Review pass 6: aliases equal after "~" expansion are rejected at load.
+func TestMonitorAliasesAfterExpansionRejected(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home directory")
+	}
+	dir := t.TempDir()
+	pf := filepath.Join(dir, "policy.toml")
+	os.WriteFile(pf, []byte("version = 1\n[[monitor.filesystem]]\npath = \"~/data\"\nfree_bytes_warning = 2097152\n[[monitor.filesystem]]\npath = \""+home+"/data\"\nfree_bytes_critical = 3145728\n"), 0o600)
+	if _, err := Load(pf, true); err == nil || !strings.Contains(err.Error(), "same path") {
+		t.Fatalf("aliases accepted: %v", err)
 	}
 }

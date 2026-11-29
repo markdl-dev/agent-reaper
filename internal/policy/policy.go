@@ -144,6 +144,9 @@ func Load(path string, explicit bool) (*Policy, error) {
 	p.Source = path
 	if home, err := os.UserHomeDir(); err == nil {
 		p.ExpandHome(home)
+		if err := p.Monitor.checkExpanded(); err != nil {
+			return nil, errf("%s: %v", path, strings.TrimPrefix(err.Error(), "policy: "))
+		}
 	}
 	return p, nil
 }

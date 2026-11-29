@@ -92,7 +92,10 @@ func (v *Value) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	*v = Value{Avail: j.Avail, Reason: j.Reason}
-	if len(j.Value) == 0 {
+	if len(j.Value) == 0 || string(j.Value) == "null" {
+		if j.Avail == Avail {
+			return fmt.Errorf("value: availability ok without a value")
+		}
 		return nil
 	}
 	if j.Value[0] == '"' {
