@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/history"
 	"github.com/markdl-dev/agent-reaper/internal/monitor"
 	"github.com/markdl-dev/agent-reaper/internal/proc"
+	"github.com/markdl-dev/agent-reaper/internal/state"
 )
 
 // MonitorHelpers are the read-only monitoring helpers (darwin).
@@ -60,6 +62,14 @@ func monitorCapabilities(ctx context.Context, pr Probes, add func(string, string
 		add("monitor-history", Unavailable, "no state directory")
 		return
 	}
+	if _, err := os.Lstat(stateDir); err == nil {
+		// Only a state directory that passes the same validation watch and
+		// status use is probed.
+		if _, err := state.Open(stateDir, false); err != nil {
+			add("monitor-history", Unavailable, "state directory unusable: "+err.Error())
+			return
+		}
+	}
 	st, err := history.Open(stateDir)
 	switch {
 	case errors.Is(err, history.ErrAbsent):
@@ -76,7 +86,12 @@ func monitorCapabilities(ctx context.Context, pr Probes, add func(string, string
 			add("monitor-history", Unavailable, "history segments failed their checks (watch will not record): "+strings.Join(bad, ", "))
 		default:
 			now := time.Now()
-			if v := monitor.LoadHistory(st, now.Add(-2*time.Hour), now.Add(24*time.Hour)); v.Damaged+v.Skipped > 0 {
+			window := pr.HistoryWindow
+			if window <= 0 {
+				window = 2 * time.Hour
+			}
+			// The same horizon watch reads, and the same future cutoff status uses.
+			if v := monitor.LoadHistory(st, now.Add(-window), now); v.Damaged+v.Skipped > 0 {
 				add("monitor-history", Unavailable, fmt.Sprintf("%d damaged or invalid record(s) in recent history (watch will not record until the damaged segment is inspected or removed)", v.Damaged+v.Skipped))
 				return
 			}

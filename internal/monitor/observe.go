@@ -174,7 +174,8 @@ func swapObservation(s Sample, d Derived, th policy.Thresholds, margin float64) 
 	o := alert.Observation{Subject: SubjSwap, Readable: true, Value: share, WarnThreshold: limit, Host: true}
 	// At or under the limit: ok whatever the signals (edge case).
 	if share <= limit {
-		o.Cond = alert.Conditions{WarnClear: share < limit*(1-margin), CritClear: true}
+		// Zero use always clears (a zero limit could otherwise never recover).
+		o.Cond = alert.Conditions{WarnClear: share < limit*(1-margin) || share <= 0, CritClear: true}
 		return o, true
 	}
 	pressNA := m.Pressure.Avail == NotApplicable

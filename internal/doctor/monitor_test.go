@@ -138,3 +138,17 @@ func TestDoctorReportsMissingBoot(t *testing.T) {
 		t.Fatalf("monitor-metrics = %+v", c)
 	}
 }
+
+// Review pass 19: doctor validates the state directory before probing
+// history, and uses the current time as the future-record cutoff.
+func TestDoctorHistoryChecksMatchWatch(t *testing.T) {
+	pr := probes(t, "linux")
+	sd := filepath.Join(t.TempDir(), "state")
+	os.Mkdir(sd, 0o755)
+	os.Chmod(sd, 0o755)
+	pr.StateDir = sd
+	m := byName(Run(context.Background(), pr))
+	if c := m["monitor-history"]; c.Status != Unavailable || !strings.Contains(c.Reason, "state directory unusable") {
+		t.Fatalf("0755 state dir: monitor-history = %+v", c)
+	}
+}

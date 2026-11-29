@@ -246,3 +246,14 @@ func TestUnknownPressureBlocksMemoryClear(t *testing.T) {
 		t.Fatalf("memory clear conditions with unknown pressure = %+v", o.Cond)
 	}
 }
+
+// Review pass 19: a zero swap threshold recovers at zero use.
+func TestZeroSwapThresholdRecovers(t *testing.T) {
+	th := defaults()
+	th.SwapUsedShare = 0
+	s := healthy()
+	s.Swap.Used = Num(0)
+	if o := byS(Observe(s, Derived{SwapoutsGrew: Cat("no")}, th, 0.1))[SubjSwap]; !o.Cond.WarnClear || o.Cond.Warn {
+		t.Fatalf("zero use with zero limit = %+v", o.Cond)
+	}
+}

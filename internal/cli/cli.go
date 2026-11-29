@@ -410,6 +410,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			// Probe monitoring exactly as status would: the effective budget
 			// and monitored filesystems (spec 003 FR-042).
 			home, _ := os.UserHomeDir()
+			pr.HistoryWindow = monitor.HistoryWindow(pol)
 			pr.MonitorSample = func(ctx context.Context) monitor.Sample {
 				c := &monitor.HostCollector{Src: newSources(), Budget: pol.Monitor.SampleBudget, Filesystems: monitor.FSTargets(pol, home)}
 				return c.Collect(ctx)
