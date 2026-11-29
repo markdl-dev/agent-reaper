@@ -1,0 +1,435 @@
+package monitor
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// FSInfo is a filesystem's capacity from statfs.
+type FSInfo struct{ Total, Free, Avail uint64 }
+
+// Sources are the read-only host interfaces the collector uses. Tests inject
+// fakes; DefaultSources returns the real ones for the platform.
+type Sources struct {
+	GOOS         string
+	SysctlRaw    func(name string) ([]byte, error)
+	SysctlUint64 func(name string) (uint64, error)
+	SysctlUint32 func(name string) (uint32, error)
+	Helper       func(ctx context.Context, name string, timeout time.Duration, maxOut int, args ...string) ([]byte, error)
+	Statfs       func(path string) (FSInfo, error)
+	ReadFile     func(path string) ([]byte, error)
+	Sleep        func(ctx context.Context, d time.Duration) error
+	Now          func() time.Time
+	CPUs         func() int
+}
+
+// FSTarget is a monitored filesystem: Key is its stable, redacted identity
+// ("~" for the home filesystem).
+type FSTarget struct {
+	Key, Path                                          string
+	FreeBytesWarning, FreeBytesCritical, FillRateWarning *int64
+}
+
+// HostCollector samples host metrics within a time budget (FR-005…FR-011,
+// FR-039).
+type HostCollector struct {
+	Src         Sources
+	Budget      time.Duration
+	Filesystems []FSTarget
+}
+
+const (
+	helperTimeout = 5 * time.Second
+	helperMaxOut  = 256 << 10
+	reasonBudget  = "time budget"
+)
+
+// group is one independently collected part of a sample.
+type group struct {
+	name string
+	run  func(ctx context.Context, s *Sample)
+	miss func(s *Sample, reason string)
+}
+
+// Collect takes one sample. Each metric group runs concurrently; groups not
+// finished when the budget expires are marked unavailable ("time budget")
+// and the overrun is reported (FR-039). A failing source makes only its own
+// metrics unavailable (FR-011).
+func (c *HostCollector) Collect(ctx context.Context) Sample {
+	src := c.Src
+	s := Sample{Time: src.Now().UTC(), Platform: src.GOOS, CPUs: src.CPUs()}
+	groups := c.groups()
+	ctx, cancel := context.WithTimeout(ctx, c.Budget)
+	defer cancel()
+	type result struct {
+		i int
+		s Sample
+	}
+	done := make(chan result, len(groups))
+	for i, g := range groups {
+		go func(i int, g group) {
+			var part Sample
+			part.CPUs = s.CPUs
+			g.run(ctx, &part)
+			done <- result{i, part}
+		}(i, g)
+	}
+	finished := make([]bool, len(groups))
+	parts := make([]Sample, len(groups))
+	for n := 0; n < len(groups); n++ {
+		select {
+		case r := <-done:
+			finished[r.i] = true
+			parts[r.i] = r.s
+		case <-ctx.Done():
+			n = len(groups)
+		}
+	}
+	for i, g := range groups {
+		if finished[i] {
+			merge(&s, parts[i], g.name)
+			continue
+		}
+		s.Overrun = true
+		s.BudgetReasons = append(s.BudgetReasons, g.name)
+		g.miss(&s, reasonBudget)
+	}
+	return s
+}
+
+// merge copies the fields a group owns from its part into s.
+func merge(s *Sample, p Sample, name string) {
+	switch name {
+	case "boot":
+		s.Boot = p.Boot
+	case "load":
+		s.Load = p.Load
+	case "cpu":
+		s.CPUUse = p.CPUUse
+	case "memory":
+		s.Memory = p.Memory
+		s.Swap = p.Swap
+	case "filesystems":
+		s.Filesystems = p.Filesystems
+	case "open_files":
+		s.OpenFiles = p.OpenFiles
+	}
+}
+
+func missAll(vs ...*Value) func(string) {
+	return func(reason string) {
+		for _, v := range vs {
+			*v = Missing(reason)
+		}
+	}
+}
+
+func (c *HostCollector) groups() []group {
+	src := c.Src
+	linux := src.GOOS == "linux"
+	return []group{
+		{"boot", func(ctx context.Context, s *Sample) { s.Boot = c.boot() },
+			func(s *Sample, _ string) { s.Boot = "" }},
+		{"load", func(ctx context.Context, s *Sample) { s.Load = c.load() },
+			func(s *Sample, r string) { missAll(&s.Load.M1, &s.Load.M5, &s.Load.M15)(r) }},
+		{"cpu", func(ctx context.Context, s *Sample) { s.CPUUse = c.cpu(ctx) },
+			func(s *Sample, r string) { s.CPUUse = Missing(r) }},
+		{"memory", func(ctx context.Context, s *Sample) {
+			if linux {
+				s.Memory, s.Swap = c.memoryLinux()
+			} else {
+				s.Memory, s.Swap = c.memoryDarwin(ctx)
+			}
+		}, func(s *Sample, r string) {
+			m := &s.Memory
+			missAll(&m.Physical, &m.Available, &m.AvailableShare, &m.Pressure, &m.Compressed, &m.Wired, &m.WiredShare,
+				&s.Swap.Total, &s.Swap.Used, &s.Swap.Swapouts)(r)
+			if linux {
+				notApplicableLinux(m)
+			}
+		}},
+		{"filesystems", func(ctx context.Context, s *Sample) { s.Filesystems = c.filesystems() },
+			func(s *Sample, r string) {
+				for _, t := range c.Filesystems {
+					s.Filesystems = append(s.Filesystems, fsMissing(t, r))
+				}
+			}},
+		{"open_files", func(ctx context.Context, s *Sample) { s.OpenFiles = c.openFiles() },
+			func(s *Sample, r string) { missAll(&s.OpenFiles.Used, &s.OpenFiles.Limit, &s.OpenFiles.Share)(r) }},
+	}
+}
+
+func notApplicableLinux(m *Memory) {
+	const r = "not available on Linux"
+	m.Pressure, m.Compressed, m.Wired, m.WiredShare = NA(r), NA(r), NA(r), NA(r)
+}
+
+func (c *HostCollector) boot() string {
+	src := c.Src
+	if src.GOOS == "linux" {
+		b, err := src.ReadFile("/proc/sys/kernel/random/boot_id")
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(b))
+	}
+	b, err := src.SysctlRaw("kern.boottime")
+	if err != nil {
+		return ""
+	}
+	id, err := parseTimevalStruct(b)
+	if err != nil {
+		return ""
+	}
+	return id
+}
+
+func (c *HostCollector) load() Load {
+	src := c.Src
+	var l [3]float64
+	var err error
+	if src.GOOS == "linux" {
+		var b []byte
+		if b, err = src.ReadFile("/proc/loadavg"); err == nil {
+			l, err = parseProcLoadavg(b)
+		}
+	} else {
+		var b []byte
+		if b, err = src.SysctlRaw("vm.loadavg"); err == nil {
+			l, err = parseLoadavgStruct(b)
+		}
+	}
+	if err != nil {
+		r := reason(err)
+		return Load{Missing(r), Missing(r), Missing(r)}
+	}
+	return Load{Num(l[0]), Num(l[1]), Num(l[2])}
+}
+
+func (c *HostCollector) cpu(ctx context.Context) Value {
+	src := c.Src
+	if src.GOOS == "linux" {
+		a, err := c.procStat()
+		if err != nil {
+			return Missing(reason(err))
+		}
+		if err := src.Sleep(ctx, time.Second); err != nil {
+			return Missing(reasonBudget)
+		}
+		b, err := c.procStat()
+		if err != nil {
+			return Missing(reason(err))
+		}
+		use, err := cpuUseBetween(a, b)
+		if err != nil {
+			return Missing(reason(err))
+		}
+		return Num(use)
+	}
+	out, err := src.Helper(ctx, "iostat", helperTimeout, helperMaxOut, "-n", "0", "-c", "2", "-w", "1")
+	if err != nil {
+		return Missing(reason(err))
+	}
+	use, err := parseIOStat(out)
+	if err != nil {
+		return Missing(reason(err))
+	}
+	return Num(use)
+}
+
+func (c *HostCollector) procStat() (cpuTicks, error) {
+	b, err := c.Src.ReadFile("/proc/stat")
+	if err != nil {
+		return cpuTicks{}, err
+	}
+	return parseProcStatCPU(b)
+}
+
+func (c *HostCollector) memoryDarwin(ctx context.Context) (Memory, Swap) {
+	src := c.Src
+	var m Memory
+	var sw Swap
+	phys, err := src.SysctlUint64("hw.memsize")
+	if err != nil || phys == 0 {
+		m.Physical = Missing(reasonOr(err, "hw.memsize is zero"))
+	} else {
+		m.Physical = Num(float64(phys))
+	}
+	if lvl, err := src.SysctlUint32("kern.memorystatus_vm_pressure_level"); err != nil {
+		m.Pressure = Missing(reason(err))
+	} else {
+		switch lvl {
+		case 1:
+			m.Pressure = Cat("normal")
+		case 2:
+			m.Pressure = Cat("warning")
+		case 4:
+			m.Pressure = Cat("critical")
+		default:
+			m.Pressure = Missing(fmt.Sprintf("unknown pressure level %d", lvl))
+		}
+	}
+	out, err := src.Helper(ctx, "vm_stat", helperTimeout, helperMaxOut)
+	var vm vmStat
+	if err == nil {
+		vm, err = parseVMStat(out)
+	}
+	if err != nil {
+		r := reason(err)
+		m.Available, m.AvailableShare, m.Compressed, m.Wired, m.WiredShare = Missing(r), Missing(r), Missing(r), Missing(r), Missing(r)
+		sw.Swapouts = Missing(r)
+	} else {
+		ps := float64(vm.PageSize)
+		avail := float64(vm.Pages["free"]+vm.Pages["inactive"]+vm.Pages["speculative"]) * ps
+		wired := float64(vm.Pages["wired down"]) * ps
+		m.Available = Num(avail)
+		m.Compressed = Num(float64(vm.Pages["occupied by compressor"]) * ps)
+		m.Wired = Num(wired)
+		sw.Swapouts = Num(float64(vm.Swapouts))
+		if m.Physical.OK() {
+			m.AvailableShare = Num(avail / m.Physical.Num)
+			m.WiredShare = Num(wired / m.Physical.Num)
+		} else {
+			m.AvailableShare, m.WiredShare = Missing("physical memory unavailable"), Missing("physical memory unavailable")
+		}
+	}
+	b, err := src.SysctlRaw("vm.swapusage")
+	var total, used int64
+	if err == nil {
+		total, used, err = parseSwapUsageStruct(b)
+	}
+	if err != nil {
+		sw.Total, sw.Used = Missing(reason(err)), Missing(reason(err))
+	} else {
+		sw.Total, sw.Used = Num(float64(total)), Num(float64(used))
+	}
+	return m, sw
+}
+
+func (c *HostCollector) memoryLinux() (Memory, Swap) {
+	src := c.Src
+	var m Memory
+	var sw Swap
+	notApplicableLinux(&m)
+	b, err := src.ReadFile("/proc/meminfo")
+	var mi map[string]int64
+	if err == nil {
+		mi, err = parseMeminfo(b)
+	}
+	get := func(k string) Value {
+		if err != nil {
+			return Missing(reason(err))
+		}
+		v, ok := mi[k]
+		if !ok {
+			return Missing("/proc/meminfo lacks " + k)
+		}
+		return Num(float64(v))
+	}
+	m.Physical, m.Available = get("MemTotal"), get("MemAvailable")
+	if m.Physical.OK() && m.Available.OK() && m.Physical.Num > 0 {
+		m.AvailableShare = Num(m.Available.Num / m.Physical.Num)
+	} else {
+		m.AvailableShare = Missing("memory totals unavailable")
+	}
+	sw.Total = get("SwapTotal")
+	if free := get("SwapFree"); sw.Total.OK() && free.OK() {
+		sw.Used = Num(sw.Total.Num - free.Num)
+	} else {
+		sw.Used = Missing("swap totals unavailable")
+	}
+	vb, verr := src.ReadFile("/proc/vmstat")
+	var n int64
+	if verr == nil {
+		n, verr = parseProcVMStat(vb, "pswpout")
+	}
+	if verr != nil {
+		sw.Swapouts = Missing(reason(verr))
+	} else {
+		sw.Swapouts = Num(float64(n))
+	}
+	return m, sw
+}
+
+func fsMissing(t FSTarget, r string) Filesystem {
+	return Filesystem{Key: t.Key, Path: t.Key, Total: Missing(r), Free: Missing(r), Available: Missing(r), FreeShare: Missing(r),
+		FreeBytesWarning: t.FreeBytesWarning, FreeBytesCritical: t.FreeBytesCritical, FillRateWarning: t.FillRateWarning}
+}
+
+func (c *HostCollector) filesystems() []Filesystem {
+	var out []Filesystem
+	for _, t := range c.Filesystems {
+		fi, err := c.Src.Statfs(t.Path)
+		if err != nil || fi.Total == 0 {
+			out = append(out, fsMissing(t, reasonOr(err, "filesystem reports zero size")))
+			continue
+		}
+		f := fsMissing(t, "")
+		f.Total, f.Free, f.Available = Num(float64(fi.Total)), Num(float64(fi.Free)), Num(float64(fi.Avail))
+		f.FreeShare = Num(float64(fi.Avail) / float64(fi.Total))
+		out = append(out, f)
+	}
+	return out
+}
+
+func (c *HostCollector) openFiles() OpenFiles {
+	src := c.Src
+	var used, limit int64
+	var err error
+	if src.GOOS == "linux" {
+		var b []byte
+		if b, err = src.ReadFile("/proc/sys/fs/file-nr"); err == nil {
+			used, limit, err = parseFileNr(b)
+		}
+	} else {
+		var u, l uint32
+		if u, err = src.SysctlUint32("kern.num_files"); err == nil {
+			l, err = src.SysctlUint32("kern.maxfiles")
+		}
+		used, limit = int64(u), int64(l)
+		if err == nil && limit == 0 {
+			err = fmt.Errorf("kern.maxfiles is zero")
+		}
+	}
+	if err != nil {
+		r := reason(err)
+		return OpenFiles{Missing(r), Missing(r), Missing(r)}
+	}
+	return OpenFiles{Num(float64(used)), Num(float64(limit)), Num(float64(used) / float64(limit))}
+}
+
+// reason turns an error into a short, specific unavailability reason.
+func reason(err error) string {
+	if err == nil {
+		return "unknown error"
+	}
+	s := err.Error()
+	switch {
+	case strings.Contains(s, "permission denied"), strings.Contains(s, "operation not permitted"):
+		return "permission denied: " + firstLine(s)
+	case strings.Contains(s, "no such file"), strings.Contains(s, "not available"), strings.Contains(s, "not allowlisted"):
+		return "source missing: " + firstLine(s)
+	case strings.Contains(s, "time limit"), strings.Contains(s, "deadline"):
+		return reasonBudget
+	}
+	return firstLine(s)
+}
+
+func reasonOr(err error, fallback string) string {
+	if err != nil {
+		return reason(err)
+	}
+	return fallback
+}
+
+func firstLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	if len(s) > 160 {
+		s = s[:160]
+	}
+	return s
+}
