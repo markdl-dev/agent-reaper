@@ -1,0 +1,94 @@
+package monitor
+
+import (
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/alert"
+	"github.com/markdl-dev/agent-reaper/internal/history"
+)
+
+// RecordVersion is the history record schema version (data-model.md).
+const RecordVersion = 1
+
+// Record is one sample-series history line (data-model.md "History record").
+type Record struct {
+	V        int           `json:"v"`
+	Type     string        `json:"type"`
+	Interval float64       `json:"interval"` // watch interval, seconds
+	Boot     string        `json:"boot"`
+	Sample   Sample        `json:"sample"`
+	Events   []alert.Event `json:"events"`
+	State    alert.State   `json:"state"`
+}
+
+// HistoryView is what a reader learned from recorded history.
+type HistoryView struct {
+	Available  bool
+	Reason     string
+	Samples    []Sample // recorded samples in the read window, oldest first
+	Latest     *Record  // the newest valid record, if any
+	Records    int
+	Skipped    int // unparsable, wrong-version, future-dated or boot-inconsistent records
+	Damaged    int
+	InProgress bool
+	Refused    []string
+	Events     []alert.Event // recorded events in the window, oldest first
+}
+
+// LoadHistory reads sample records since the given time (plus the newest
+// segment) from an opened store. Records dated after now are skipped and
+// counted (FR-027).
+func LoadHistory(st *history.Store, since, now time.Time) HistoryView {
+	v := HistoryView{Available: true}
+	lines, err := st.Read(history.SeriesSample, since)
+	if err != nil {
+		return HistoryView{Reason: err.Error()}
+	}
+	v.Damaged, v.InProgress, v.Refused = lines.Damaged, lines.InProgress, lines.Refused
+	for _, ln := range lines.Lines {
+		var r Record
+		if err := json.Unmarshal(ln, &r); err != nil || r.V != RecordVersion || r.Type != "sample" ||
+			r.Sample.Time.IsZero() || r.Sample.Time.After(now) || r.Boot != r.Sample.Boot {
+			v.Skipped++
+			continue
+		}
+		v.Records++
+		if !r.Sample.Time.Before(since) {
+			v.Samples = append(v.Samples, r.Sample)
+			v.Events = append(v.Events, r.Events...)
+		}
+		if v.Latest == nil || !r.Sample.Time.Before(v.Latest.Sample.Time) {
+			rc := r
+			v.Latest = &rc
+		}
+	}
+	return v
+}
+
+// OpenHistory opens history read-only for display; an absent directory is
+// reported as unavailable, not as an error.
+func OpenHistory(stateDir string, since, now time.Time) HistoryView {
+	st, err := history.Open(stateDir)
+	if errors.Is(err, history.ErrAbsent) {
+		return HistoryView{Reason: "no history recorded yet (history comes from `agent-reaper watch`)"}
+	}
+	if err != nil {
+		return HistoryView{Reason: err.Error()}
+	}
+	defer st.Close()
+	return LoadHistory(st, since, now)
+}
+
+// LatestState returns the latest recorded alert state, or an empty state.
+func (v HistoryView) LatestState() alert.State {
+	if v.Latest == nil {
+		return alert.State{}
+	}
+	s := v.Latest.State
+	if s.Subjects == nil {
+		s.Subjects = map[string]alert.SubjectState{}
+	}
+	return s
+}
