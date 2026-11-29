@@ -309,6 +309,9 @@ func auditView(read func() (*audit.Log, error), held func() bool) (*audit.Log, [
 		if lg.Intact() {
 			return lg, nil, false, nil
 		}
+		if !lg.OnlyTransient() {
+			break // permanent damage is never explained by a concurrent append
+		}
 		if !held() {
 			if i == 0 {
 				continue

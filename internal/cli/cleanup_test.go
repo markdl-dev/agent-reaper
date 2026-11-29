@@ -319,7 +319,9 @@ func TestPlanShowUntrustedFileRefused(t *testing.T) {
 // writer are damage.
 func TestAuditViewRetriesAnchorMismatch(t *testing.T) {
 	viewRetryDelay = 0
-	mismatch := &audit.Log{Problems: []audit.Problem{{Line: 3, Msg: "ledger truncated: anchor records 4 record(s), ledger has 3"}}}
+	// The state a concurrent append produces with anchor-first reads: the
+	// ledger is ahead of the anchor (transient).
+	mismatch := &audit.Log{Problems: []audit.Problem{{Line: 5, Msg: "ledger anchor is stale (3 of 5 records)", Transient: true}}}
 	ok := &audit.Log{Records: []audit.Record{{Seq: 1}}}
 	seq := func(ls ...*audit.Log) func() (*audit.Log, error) {
 		i := 0
@@ -344,5 +346,21 @@ func TestPlanListRefusesSymlinkedPlansDir(t *testing.T) {
 	}
 	if code, _, _ := run("plan", "list", "--state-dir", sd); code != ExitRefused {
 		t.Fatalf("symlinked plans dir: exit %d", code)
+	}
+}
+
+// Pass-9 finding: permanent damage is reported even while a writer holds the
+// lock; only transient states are retried / shown as in progress.
+func TestAuditViewKeepsPermanentProblemsUnderLock(t *testing.T) {
+	viewRetryDelay = 0
+	damaged := &audit.Log{Problems: []audit.Problem{{Line: 2, Msg: "hash chain broken"}}, PartialTail: true, TailLine: 4}
+	reads := 0
+	read := func() (*audit.Log, error) { reads++; return damaged, nil }
+	_, probs, inProg, err := auditView(read, func() bool { return true })
+	if err != nil || inProg || len(probs) != 2 {
+		t.Fatalf("permanent damage under lock: probs=%v inProg=%v err=%v", probs, inProg, err)
+	}
+	if reads != 1 {
+		t.Fatalf("permanent damage must not be retried: %d reads", reads)
 	}
 }

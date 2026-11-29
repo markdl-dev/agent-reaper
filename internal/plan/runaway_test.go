@@ -278,3 +278,23 @@ func TestProtectedRunawaySustainedAndOpenFiles(t *testing.T) {
 		t.Fatalf("protected open-files runaway not reported: %+v", c)
 	}
 }
+
+// Pass-9 findings: an unobservable criterion is named as missing evidence
+// (not "below"), and a policy-blocked selected runaway stays selected.
+func TestRunawayUnobservableAndSelectedState(t *testing.T) {
+	gen := func(int) []*proc.Process {
+		p := withCPU(orphanMCP(100), 30)
+		p.RSSKiB = nil // rss unobservable; cpu below threshold; open files unobservable
+		return []*proc.Process{p}
+	}
+	r := build(t, newBuilder(pol(t, runawayPolicy+modes("plan", "orphans", "runaways")), gen), Request{Runaway: []int{100}})
+	c := excluded(r, 100)
+	if c == nil || !strings.Contains(c.Reason, "unobservable (missing evidence): rss, open files") || strings.Contains(c.Reason, "below every") {
+		t.Fatalf("unobservable reason = %+v", c)
+	}
+	blocked := func(int) []*proc.Process { return []*proc.Process{hog(100)} }
+	r = build(t, newBuilder(pol(t, runawayPolicy+modes("plan", "orphans")), blocked), Request{Runaway: []int{100}})
+	if rc := runawayIn(r, 100); rc == nil || !rc.Selected || r.Plan != nil {
+		t.Fatalf("policy-blocked selected runaway: rc=%+v plan=%v", rc, r.Plan != nil)
+	}
+}

@@ -140,6 +140,21 @@ func (e *evaluation) sustained(pid int, ok func(sample) bool) []string {
 	return out
 }
 
+// unobservable names the criteria a measurement could not observe.
+func unobservable(m Measurement) []string {
+	var out []string
+	if m.RSSKiB == nil {
+		out = append(out, "rss")
+	}
+	if m.CPUPercent == nil {
+		out = append(out, "cpu")
+	}
+	if m.OpenFiles == nil {
+		out = append(out, "open files")
+	}
+	return out
+}
+
 // criterion names the resource of an Exceeded entry ("rss", "cpu", "open").
 func criterion(exceeded string) string {
 	if f := strings.Fields(exceeded); len(f) > 0 {
@@ -211,7 +226,11 @@ func (e *evaluation) considerRunaway(pid int) {
 	for i, s := range e.samples {
 		ms[i] = e.measure(s, pid)
 		if len(ms[i].Exceeded) == 0 {
-			explain(fmt.Sprintf("below every runaway threshold in sample %d of %d", i+1, len(e.samples)))
+			if unobs := unobservable(ms[i]); len(unobs) > 0 {
+				explain(fmt.Sprintf("no observable runaway threshold exceeded in sample %d of %d; unobservable (missing evidence): %s", i+1, len(e.samples), strings.Join(unobs, ", ")))
+			} else {
+				explain(fmt.Sprintf("below every runaway threshold in sample %d of %d", i+1, len(e.samples)))
+			}
 			return
 		}
 		here := map[string]bool{}
@@ -233,7 +252,8 @@ func (e *evaluation) considerRunaway(pid int) {
 		explain("no single runaway threshold was exceeded in every sample")
 		return
 	}
-	rc := RunawayCandidate{PID: pid, Name: display.Name(members[0].Executable), Measurements: ms}
+	// Selected records the operator's request, whatever policy then permits.
+	rc := RunawayCandidate{PID: pid, Name: display.Name(members[0].Executable), Measurements: ms, Selected: selected}
 	if !selected {
 		// Listed as a runaway candidate instead of as excluded.
 		e.dropExcluded(members[:1])
@@ -252,7 +272,6 @@ func (e *evaluation) considerRunaway(pid int) {
 		explain(fmt.Sprintf("selected runaway, but the runaways category (or a member's category) is in %s mode", m))
 		return
 	}
-	rc.Selected = true
 	e.runaway = append(e.runaway, rc)
 	e.trees = append(e.trees, e.tree(last.ignore, members, policy.CategoryRunaways, cats, true, ms))
 	// A selected runaway that was also excluded as an orphan is now planned.

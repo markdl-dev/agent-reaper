@@ -57,6 +57,21 @@ func New(sd *state.Dir) *Ledger {
 type Problem struct {
 	Line int    `json:"line"`
 	Msg  string `json:"problem"`
+	// Transient marks states a concurrent append can produce (ledger ahead of
+	// the anchor, anchor not yet written); readers may retry them while a
+	// writer holds the state lock. Every other problem is permanent damage.
+	Transient bool `json:"-"`
+}
+
+// OnlyTransient reports whether every problem is transient (a partial tail
+// is also a state a concurrent append produces).
+func (lg *Log) OnlyTransient() bool {
+	for _, p := range lg.Problems {
+		if !p.Transient {
+			return false
+		}
+	}
+	return true
 }
 
 // Log is a parsed ledger.
@@ -122,11 +137,11 @@ func (l *Ledger) Read() (*Log, error) {
 		r, perr := parseLine(line)
 		switch {
 		case perr != nil:
-			lg.Problems = append(lg.Problems, Problem{n, perr.Error()})
+			lg.Problems = append(lg.Problems, Problem{Line: n, Msg: perr.Error()})
 		case r.Seq != lg.nextSeq:
-			lg.Problems = append(lg.Problems, Problem{n, fmt.Sprintf("sequence %d, expected %d", r.Seq, lg.nextSeq)})
+			lg.Problems = append(lg.Problems, Problem{Line: n, Msg: fmt.Sprintf("sequence %d, expected %d", r.Seq, lg.nextSeq)})
 		case r.Prev != prev:
-			lg.Problems = append(lg.Problems, Problem{n, "hash chain broken (previous line changed, removed or reordered)"})
+			lg.Problems = append(lg.Problems, Problem{Line: n, Msg: "hash chain broken (previous line changed, removed or reordered)"})
 		default:
 			lg.Records = append(lg.Records, *r)
 			lg.Lines = append(lg.Lines, n)
@@ -191,20 +206,20 @@ func (a *anchor) compare(lg *Log, hashes []string) {
 	switch {
 	case a.missing:
 		if n > 1 {
-			lg.Problems = append(lg.Problems, Problem{int(n), "ledger anchor missing (audit.head); trailing records may have been removed"})
+			lg.Problems = append(lg.Problems, Problem{Line: int(n), Msg: "ledger anchor missing (audit.head); trailing records may have been removed", Transient: true})
 		}
 		return
 	case a.malformed:
-		lg.Problems = append(lg.Problems, Problem{int(n), "ledger anchor (audit.head) is malformed"})
+		lg.Problems = append(lg.Problems, Problem{Line: int(n), Msg: "ledger anchor (audit.head) is malformed"})
 		return
 	}
 	switch {
 	case h.Seq > n:
-		lg.Problems = append(lg.Problems, Problem{int(n), fmt.Sprintf("ledger truncated: anchor records %d record(s), ledger has %d", h.Seq, n)})
+		lg.Problems = append(lg.Problems, Problem{Line: int(n), Msg: fmt.Sprintf("ledger truncated: anchor records %d record(s), ledger has %d", h.Seq, n)})
 	case h.Seq < n-1:
-		lg.Problems = append(lg.Problems, Problem{int(n), fmt.Sprintf("ledger anchor is stale (%d of %d records); the anchor was rolled back", h.Seq, n)})
+		lg.Problems = append(lg.Problems, Problem{Line: int(n), Msg: fmt.Sprintf("ledger anchor is stale (%d of %d records); the anchor was rolled back", h.Seq, n), Transient: true})
 	case hashes[h.Seq-1] != h.Hash:
-		lg.Problems = append(lg.Problems, Problem{int(h.Seq), "ledger record differs from its anchor (record edited)"})
+		lg.Problems = append(lg.Problems, Problem{Line: int(h.Seq), Msg: "ledger record differs from its anchor (record edited)"})
 	}
 }
 
