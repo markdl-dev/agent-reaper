@@ -138,3 +138,59 @@ Date: 2026-11-29. Host: macOS 26 (Darwin 25.5.0, arm64), Go 1.25. Base: `main` @
     which is part of the exact-head CI gate before merge.
 - **FR-047**: `docs/safety/process-identity.md`; doctor reports `identity-check` (partial),
   and `TestDoctorApplyCapabilities` covers it.
+
+## Increment C — escalation plans and forced termination (T060–T065)
+
+Date: 2026-11-29. Base: `main` @ `260358e` (increment B merged as PR #17).
+
+### Commands and results
+
+| Check | Result |
+| --- | --- |
+| `gofmt -l .` | no output |
+| `go vet ./...` (native and three cross targets) | ok |
+| `staticcheck ./...` (darwin and `GOOS=linux`) | ok |
+| `go test -race -count=1 ./...` | all 15 packages ok (`test/e2e` 241.9 s) |
+| Cross builds darwin/arm64, darwin/amd64, linux/amd64 | ok |
+
+### Safety evidence
+
+- **Escalation builder** (`internal/plan` `TestEscalateSurvivorsOnly`, `TestEscalateRefusals`):
+  - Only `survived` members with an unchanged identity are included.
+  - All nine refusal paths are recorded in the ledger:
+    - not permitted (the default);
+    - source without a completed apply;
+    - raced tree;
+    - identity_mismatch tree;
+    - identity changed;
+    - survivor exited;
+    - no survivors;
+    - unknown id;
+    - invalid id.
+  - An escalation plan cannot be escalated.
+- **Authorization** (`TestAuthorizeEscalation`):
+  - Escalation needs a source with a completed apply and escalation permitted for every
+    category.
+  - A cleanup plan carrying a forced action is refused.
+  - Mutation-checked: fails on increment B's code.
+- **Forced action** (`TestEscalationSendsKillOnly`, `TestEscalationRequalification`):
+  - SIGKILL is sent only for escalation plans, and the intent records KILL.
+  - Cleanup plans still send SIGTERM only.
+  - Activity is relaxed for survivors.
+  - A protected or identity-changed survivor is never signalled.
+  - Mutation-checked.
+- **Signalling surface**:
+  - `UnixSignaller` permits only SIGTERM and SIGKILL, and refuses pid ≤ 1.
+  - The `test/lint` guard checks that the allow-list precedes `unix.Kill`.
+  - `TestUnixSignallerRefusals` uses only a nonexistent pid, so even a broken guard could not
+    signal anything.
+  - An earlier version of that test signalled its own pid. It was rewritten when SIGKILL
+    became a permitted signal; only the test process itself was ever affected.
+- **US5 end to end** (e2e `TestEscalateSurvivor`):
+  - A TERM-ignoring fixture is `survived` after the graceful apply.
+  - Escalation is refused for a never-applied plan and without permission.
+  - The escalation plan, created without any signal, is applied with its own digest. The
+    survivor is killed and recorded `done`.
+  - The decoy stays alive with an empty signal log.
+  - Escalating an escalation plan is refused, and so is a second escalation apply.
+  - The ledger shows `escalation-created` and a KILL intent.

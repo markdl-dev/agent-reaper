@@ -245,17 +245,17 @@ func (r *run) precheck(t plan.Tree, m plan.Member, samples []sample, members map
 			// interval cannot be re-qualified.
 			return audit.OutcomeSkipped, fmt.Sprintf("not observed in apply sample %d of %d", i+1, len(samples))
 		}
-		if ok, why := sameIdentity(m.Identity, sp.PID, sp.UID, sp.PGID, sp.StartTime.Equal(m.Identity.Start), sp.Executable, sp.Comm); !ok {
+		if ok, why := sameIdentity(m.Identity, sp.PID, sp.UID, sp.PGID, sp.StartTime, sp.Executable, sp.Comm); !ok {
 			return audit.OutcomeIdentityMismatch, fmt.Sprintf("%s (apply sample %d)", why, i+1)
 		}
 		if !r.ancestryOK(m, sp.PPID, members, gone, s) {
 			return audit.OutcomeRaced, fmt.Sprintf("parent changed from %d to %d (apply sample %d)", m.Identity.PPID, sp.PPID, i+1)
 		}
-		if why := requalify(r.e.Policy, t, m, s); why != "" {
+		if why := requalify(r.e.Policy, t, m, s, r.p.Kind == plan.KindEscalation); why != "" {
 			return audit.OutcomeSkipped, why
 		}
 	}
-	if t.Runaway && pid == t.Root {
+	if t.Runaway && pid == t.Root && r.p.Kind != plan.KindEscalation {
 		if ok, why := runawaySustained(r.e.Policy, samples, pid); !ok {
 			return audit.OutcomeSkipped, why
 		}
@@ -272,6 +272,22 @@ func (r *run) ancestryOK(m plan.Member, ppid int, members, gone map[int]bool, s 
 	parent := m.Identity.PPID
 	parentGone := gone[parent] || (s.snap != nil && s.snap.Processes[parent] == nil)
 	return ppid == 1 && members[parent] && parentGone
+}
+
+// signal is SIGTERM for cleanup plans and SIGKILL only for an authorized
+// escalation plan (FR-029, FR-034).
+func (r *run) signal() syscall.Signal {
+	if r.p.Kind == plan.KindEscalation && r.p.Action == plan.ActionForcedStop {
+		return syscall.SIGKILL
+	}
+	return syscall.SIGTERM
+}
+
+func (r *run) signalName() string {
+	if r.signal() == syscall.SIGKILL {
+		return audit.SignalKill
+	}
+	return audit.SignalTerm
 }
 
 // finalAncestryOK is ancestryOK at signal time: reparenting to init is also
@@ -354,7 +370,7 @@ func (r *run) applyTree(t plan.Tree, samples []sample) error {
 			}
 			continue
 		}
-		if err := e.Ledger.Append(e.Log, audit.Record{Type: audit.TypeIntent, Plan: r.p.ID, Member: auditMember(m), Signal: audit.SignalTerm}); err != nil {
+		if err := e.Ledger.Append(e.Log, audit.Record{Type: audit.TypeIntent, Plan: r.p.ID, Member: auditMember(m), Signal: r.signalName()}); err != nil {
 			return &plan.LedgerError{Err: err}
 		}
 		e.trace("intent %d", pid)
@@ -379,7 +395,7 @@ func (r *run) applyTree(t plan.Tree, samples []sample) error {
 		case err != nil:
 			return r.abandon(t, i, audit.OutcomeIdentityMismatch, "identity could not be re-read: "+err.Error(), "identity unverifiable")
 		}
-		if ok, why := sameIdentity(m.Identity, live.PID, live.UID, live.PGID, live.StartTime.Equal(m.Identity.Start), live.Exe, live.Comm); !ok {
+		if ok, why := sameIdentity(m.Identity, live.PID, live.UID, live.PGID, live.StartTime, live.Exe, live.Comm); !ok {
 			return r.abandon(t, i, audit.OutcomeIdentityMismatch, why, fmt.Sprintf("member %d identity changed", pid))
 		}
 		if !r.finalAncestryOK(m, live.PPID, members, gone) {
@@ -388,7 +404,7 @@ func (r *run) applyTree(t plan.Tree, samples []sample) error {
 		if forker, forked := r.treeForked(t); forked {
 			return r.abandon(t, i, audit.OutcomeRaced, fmt.Sprintf("tree member %d started a new process", forker), "new process in the tree")
 		}
-		err = e.Signaller.Signal(pid, syscall.SIGTERM)
+		err = e.Signaller.Signal(pid, r.signal())
 		e.trace("signal %d", pid)
 		switch {
 		case err == nil:
@@ -444,6 +460,9 @@ func (r *run) wait(bound time.Duration) error {
 				continue
 			}
 			o, why := audit.OutcomeDone, "exited after the graceful stop request"
+			if r.signal() == syscall.SIGKILL {
+				why = "exited after forced termination"
+			}
 			switch {
 			case r.replaced[pid]:
 				o, why = audit.OutcomeRaced, "program replaced after the stop request"
@@ -461,8 +480,11 @@ func (r *run) wait(bound time.Duration) error {
 				case watchLost != "":
 					o, why = audit.OutcomeRaced, "still running, but exit/exec watching was lost during the wait ("+watchLost+"); program replacement cannot be excluded"
 				default:
-					if ok, _ := sameIdentity(m.Identity, live.PID, live.UID, live.PGID, live.StartTime.Equal(m.Identity.Start), live.Exe, live.Comm); ok {
+					if ok, _ := sameIdentity(m.Identity, live.PID, live.UID, live.PGID, live.StartTime, live.Exe, live.Comm); ok {
 						o, why = audit.OutcomeSurvived, fmt.Sprintf("still running after %s; no forced termination", bound)
+						if r.signal() == syscall.SIGKILL {
+							why = fmt.Sprintf("still running %s after forced termination (likely in an uninterruptible state)", bound)
+						}
 					} else {
 						o, why = audit.OutcomeRaced, "identity changed during the wait"
 					}

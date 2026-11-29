@@ -28,7 +28,8 @@ func applyCapabilities(add func(string, string, string), newWatcher func() (exec
 		add("apply", Unavailable, "exit/exec watching probe failed: "+err.Error()+"; apply refuses")
 		return
 	}
-	add("apply", Available, "exit/exec/fork watching available; graceful stop requests only, to the invoking user's own processes, one process at a time (never groups, never forced)")
+	add("apply", Available, "exit/exec/fork watching available; signals go to the invoking user's own processes one at a time, never to groups: "+
+		"graceful stop requests (SIGTERM) for cleanup plans, forced termination (SIGKILL) only for separately authorized escalation plans")
 	add("identity-check", Partial, "pid, start time, owner, executable and command name are re-checked after watching starts and just before each signal; "+
 		"a small residual window remains between the last check and the signal (no exact process handle without private APIs) — see docs/safety/process-identity.md")
 }

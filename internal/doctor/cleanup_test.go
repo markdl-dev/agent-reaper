@@ -147,7 +147,8 @@ func TestDoctorApplyCapabilities(t *testing.T) {
 	pr, _ := stateProbes(t)
 	pr.NewWatcher = func() (execute.Watcher, error) { return okWatcher{}, nil }
 	caps := Run(context.Background(), pr)
-	if c := capByName(caps, "apply"); c == nil || c.Status != Available || !strings.Contains(c.Reason, "never forced") {
+	if c := capByName(caps, "apply"); c == nil || c.Status != Available || strings.Contains(c.Reason, "never forced") ||
+		!strings.Contains(c.Reason, "SIGKILL) only for separately authorized escalation plans") {
 		t.Fatalf("apply = %+v", c)
 	}
 	if c := capByName(caps, "identity-check"); c == nil || c.Status != Partial || !strings.Contains(c.Reason, "process-identity.md") {

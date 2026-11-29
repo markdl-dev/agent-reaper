@@ -149,6 +149,47 @@ func runPlanCreate(o *options, stdout, stderr io.Writer) int {
 	return ExitOK
 }
 
+// newIdentity reads a live identity (replaceable in tests).
+var newIdentity = proc.ReadIdentity
+
+func runPlanEscalate(o *options, stdout, stderr io.Writer) int {
+	pol, err := policy.Load(o.policy, o.policySet)
+	if err != nil {
+		errOut(stderr, err)
+		return ExitPolicy
+	}
+	sd, err := openStateDir(o, true)
+	if err != nil {
+		return cleanupExit(stderr, err)
+	}
+	l := audit.New(sd)
+	c, err := plan.Escalate(sd, l, plan.EscalateRequest{SourceID: o.escalate, Policy: pol, Now: time.Now, User: l.User,
+		ToolVersion: Version, Platform: runtime.GOOS, Identity: newIdentity,
+		Capability: func() error { return execute.ProbeWatch(newWatcher) }})
+	var refused *plan.EscalateRefused
+	if errors.As(err, &refused) {
+		if werr := report.WriteRefusal(stdout, o.escalate, refused.Reason, o.json); werr != nil {
+			fmt.Fprintf(stderr, "agent-reaper: %v\n", werr)
+			return ExitRuntime
+		}
+		return ExitRefused
+	}
+	if err != nil {
+		return cleanupExit(stderr, err)
+	}
+	av := applyAvailability()
+	if o.json {
+		err = report.WritePlanJSON(stdout, c, pol, av)
+	} else {
+		err = report.WritePlanPreview(stdout, c, pol, av)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "agent-reaper: %v\n", err)
+		return ExitRuntime
+	}
+	return ExitOK
+}
+
 // stateView is a read-only snapshot for plan views that tolerates a
 // concurrent writer: a partial ledger tail while the state lock is held is a
 // write in progress, not damage.

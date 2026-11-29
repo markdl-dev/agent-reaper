@@ -329,7 +329,7 @@ safety controls must land together with it (constitution: no safety half-measure
 
 **Independent Test**: `ignore-term` fixture → `survived` → escalation plan → apply → `done`; refusals when escalation is not permitted.
 
-- [ ] T060 [P] [US5] Write escalation builder tests. File: internal/plan/escalate_test.go. Cover:
+- [x] T060 [P] [US5] Write escalation builder tests. File: internal/plan/escalate_test.go. Cover:
   - escalation not permitted (the default) → refused;
   - source not `applied` (pending, interrupted) → refused;
   - only `survived` members are included;
@@ -337,11 +337,11 @@ safety controls must land together with it (constitution: no safety half-measure
   - a current identity that differs from the snapshot → excluded;
   - escalation of an escalation plan → refused;
   - the escalation plan gets its own id, digest and expiry and references the source plan.
-- [ ] T061 [US5] Implement `plan --escalate <id>` (lock, ledger verify, `escalation-created` record) and the CLI option. Files: internal/plan/escalate.go, internal/cli/cleanup.go
-- [ ] T062 [P] [US5] Write engine tests for forced action: SIGKILL only when `Plan.kind` is `escalation`; re-qualification is relaxed only for idleness and runaway thresholds; a member that is protected or in a non-apply category → `skipped`; identity mismatch → no signal; the full refusal matrix applies to escalation plans. File: internal/execute/engine_test.go
-- [ ] T063 [US5] Implement the forced action in the engine and signaller (KILL allowed only for escalation plans; the guard test from T042 still passes). Files: internal/execute/engine.go, internal/execute/signal_unix.go
-- [ ] T064 [US5] Write e2e `TestEscalateSurvivor` (darwin). An `ignore-term` fixture plus a decoy; plan; guard; apply → `survived`; `plan --escalate`; guard; apply → `done`. The decoy log shows no signals. Escalation is refused when the category disallows it or the source plan is interrupted. File: test/e2e/escalate_test.go
-- [ ] T065 Document escalation in the README and record verification under "Increment C". Files: README.md, specs/002-process-cleanup/verification.md
+- [x] T061 [US5] Implement `plan --escalate <id>` (lock, ledger verify, `escalation-created` record) and the CLI option. Files: internal/plan/escalate.go, internal/cli/cleanup.go
+- [x] T062 [P] [US5] Write engine tests for forced action: SIGKILL only when `Plan.kind` is `escalation`; re-qualification is relaxed only for idleness and runaway thresholds; a member that is protected or in a non-apply category → `skipped`; identity mismatch → no signal; the full refusal matrix applies to escalation plans. File: internal/execute/engine_test.go
+- [x] T063 [US5] Implement the forced action in the engine and signaller (KILL allowed only for escalation plans; the guard test from T042 still passes). Files: internal/execute/engine.go, internal/execute/signal_unix.go
+- [x] T064 [US5] Write e2e `TestEscalateSurvivor` (darwin). An `ignore-term` fixture plus a decoy; plan; guard; apply → `survived`; `plan --escalate`; guard; apply → `done`. The decoy log shows no signals. Escalation is refused when the category disallows it or the source plan is interrupted. File: test/e2e/escalate_test.go
+- [x] T065 Document escalation in the README and record verification under "Increment C". Files: README.md, specs/002-process-cleanup/verification.md
 
 ---
 

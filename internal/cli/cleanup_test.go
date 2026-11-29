@@ -99,6 +99,10 @@ func TestPlanUsageErrors(t *testing.T) {
 		{"audit", "--outcome", "vaporised"},
 		{"audit", "--since", "yesterday"},
 		{"plan", "--verdict", "unknown"},
+		{"plan", "--escalate", "x", "--only", "5"},
+		{"plan", "--escalate", "x", "--runaway", "5"},
+		{"plan", "list", "--escalate", "x"},
+		{"plan", "--escalate="},
 	} {
 		if code, _, _ := run(args...); code != ExitUsage {
 			t.Errorf("%v: exit %d, want usage", args, code)
@@ -627,5 +631,21 @@ func TestApplyAvailabilityAndCleanInstallRefusal(t *testing.T) {
 	}
 	if code, so, _ := run("audit", "--json"); code != ExitOK || !strings.Contains(so, `"plan-refused"`) {
 		t.Fatalf("refusal not recorded on a clean install: %d %s", code, so)
+	}
+}
+
+// Pass-1 finding (increment C): plan --escalate is refused, and recorded,
+// where exit/exec watching is unavailable.
+func TestEscalateRefusedWithoutWatching(t *testing.T) {
+	snap := orphanSnapshot()
+	withApplyFakes(t, snap, execute.ErrUnsupported)
+	sd, pol := privateStateDir(t), writePolicy(t, applyPolicyTOML)
+	id, _ := createdPlan(t, sd, pol)
+	code, so, _ := run("plan", "--escalate", id, "--policy", pol, "--state-dir", sd)
+	if code != ExitRefused || !strings.Contains(so, "capability unavailable") {
+		t.Fatalf("escalate without watching: %d %s", code, so)
+	}
+	if _, so, _ := run("audit", "--state-dir", sd, "--json"); !strings.Contains(so, "escalation refused: capability unavailable") {
+		t.Fatalf("refusal not recorded:\n%s", so)
 	}
 }
