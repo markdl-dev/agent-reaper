@@ -88,6 +88,11 @@ func LoadHistory(st *history.Store, since, now time.Time) HistoryView {
 			v.Latest = &rc
 		}
 	}
+	// The latest record is always usable for same-boot comparisons (swap-out
+	// growth) even when recording paused longer than the read window.
+	if v.Latest != nil && v.Latest.Sample.Time.Before(since) {
+		v.Samples = append([]Sample{v.Latest.Sample}, v.Samples...)
+	}
 	return v
 }
 
@@ -99,8 +104,13 @@ func validRecord(r Record) bool {
 	if r.V != RecordVersion || r.Type != "sample" || r.Sample.Time.IsZero() || r.Sample.Platform == "" || r.Boot == "" ||
 		r.Boot != r.Sample.Boot || r.State.Boot != r.Boot || !r.State.Time.Equal(r.Sample.Time) ||
 		r.State.Subjects == nil || r.Interval < 0 || math.IsNaN(r.Interval) || math.IsInf(r.Interval, 0) ||
-		math.Abs(r.State.Interval.Seconds()-r.Interval) > 1e-6 {
+		math.Abs(r.State.Interval.Seconds()-r.Interval) > 1e-6 || r.Interval < 10 || r.Interval > 3600 {
 		return false
+	}
+	for _, e := range r.Events {
+		if e.Time.After(r.Sample.Time) {
+			return false
+		}
 	}
 	for _, st := range r.State.Subjects {
 		for _, ts := range []time.Time{st.Since, st.ReportedAt, st.UnreadableAt, st.ReadableAt} {

@@ -236,3 +236,13 @@ func TestFSTargetsRedactionCollision(t *testing.T) {
 		t.Fatalf("targets = %+v", ts)
 	}
 }
+
+// Review pass 11: unreadable pressure never clears memory criticality.
+func TestUnknownPressureBlocksMemoryClear(t *testing.T) {
+	s := healthy()
+	s.Memory.Pressure = Missing("operation not permitted")
+	o := byS(Observe(s, Derived{SwapoutsGrew: Cat("no")}, defaults(), 0.1))[SubjMemAvail]
+	if o.Cond.CritClear || o.Cond.WarnClear {
+		t.Fatalf("memory clear conditions with unknown pressure = %+v", o.Cond)
+	}
+}

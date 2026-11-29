@@ -193,7 +193,9 @@ func (s Sample) Metrics() []NamedValue {
 		{"open_files.used", s.OpenFiles.Used}, {"open_files.limit", s.OpenFiles.Limit}, {"open_files.share", s.OpenFiles.Share},
 	}
 	for _, f := range s.Filesystems {
-		out = append(out, NamedValue{"filesystem:" + f.Key + ".free_share", f.FreeShare})
+		p := "filesystem:" + f.Key + "."
+		out = append(out, NamedValue{p + "total", f.Total}, NamedValue{p + "free", f.Free},
+			NamedValue{p + "available", f.Available}, NamedValue{p + "free_share", f.FreeShare})
 	}
 	return out
 }

@@ -343,3 +343,41 @@ func TestRecordValueTypesValidated(t *testing.T) {
 		t.Fatal("invalid pressure category accepted")
 	}
 }
+
+// Review pass 11: record invariants — interval bounds, future events, all
+// filesystem values; the latest record feeds swap-out comparison.
+func TestRecordInvariantsPass11(t *testing.T) {
+	base := func() Record {
+		return Record{V: RecordVersion, Type: "sample", Boot: "b", Interval: 60, Sample: healthy(),
+			State: alert.State{Time: fixedNow, Boot: "b", Interval: time.Minute, Subjects: map[string]alert.SubjectState{}}}
+	}
+	r := base()
+	r.Interval, r.State.Interval = 86400, 24*time.Hour
+	if validRecord(r) {
+		t.Fatal("24 h interval accepted")
+	}
+	r = base()
+	r.Events = []alert.Event{{Time: fixedNow.Add(time.Minute)}}
+	if validRecord(r) {
+		t.Fatal("future event accepted")
+	}
+	r = base()
+	r.Sample.Filesystems[0].Available = Cat("lots")
+	if validRecord(r) {
+		t.Fatal("text-typed filesystem value accepted")
+	}
+}
+
+func TestLatestFeedsSwapoutComparison(t *testing.T) {
+	d := privateState(t)
+	recorder(d).Record(at(0), fixed(loadObs(1)))
+	cur := at(180) // 3 h later, outside the read window
+	cur.Swap.Swapouts = Num(99)
+	v := OpenHistory(d.Path, cur.Time.Add(-65*time.Minute), cur.Time)
+	if len(v.Samples) != 1 {
+		t.Fatalf("samples = %d, want the latest record", len(v.Samples))
+	}
+	if dv := Derive(cur, v.Samples, time.Hour); dv.SwapoutsGrew.Text != "yes" {
+		t.Fatalf("swapouts grew = %+v", dv.SwapoutsGrew)
+	}
+}

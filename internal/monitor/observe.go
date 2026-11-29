@@ -92,11 +92,13 @@ func Observe(s Sample, d Derived, th policy.Thresholds, margin float64) []alert.
 			compMet = false
 		}
 		pressCrit := m.Pressure.OK() && pressureLevel(m.Pressure) == alert.LevelCritical
+		// Unreadable pressure cannot prove the pressure trigger recovered.
+		pressUnknown := !m.Pressure.OK() && m.Pressure.Avail != NotApplicable
 		cond := alert.Conditions{
 			Warn:      w.Warn,
 			Crit:      (c.Warn && compMet) || pressCrit,
-			WarnClear: w.WarnClear && !pressCrit,
-			CritClear: (c.WarnClear || compClear) && !pressCrit,
+			WarnClear: w.WarnClear && !pressCrit && !pressUnknown,
+			CritClear: (c.WarnClear || compClear) && !pressCrit && !pressUnknown,
 		}
 		if cond.Crit {
 			cond.Warn = true
