@@ -2,6 +2,8 @@ package execute
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/audit"
@@ -45,6 +47,19 @@ func planRef(id string) string {
 	return "invalid-id:" + display.Path(id)
 }
 
+// probeWatch registers a watch on our own pid with a throwaway watcher.
+func probeWatch(newWatcher func() (Watcher, error)) error {
+	pw, err := newWatcher()
+	if err != nil {
+		return err
+	}
+	defer pw.Close()
+	if err := pw.Add(os.Getpid()); err != nil {
+		return fmt.Errorf("process watching is not permitted here: %w", err)
+	}
+	return nil
+}
+
 // Run applies a plan under the exclusive state lock: verify the ledger,
 // reconcile interrupted applies, authorize (recording any refusal durably),
 // then execute. It returns *Refusal, *plan.LedgerError or state.ErrBusy for
@@ -72,6 +87,11 @@ func Run(ctx context.Context, cfg Config, req Request) (*Result, error) {
 	w, werr := cfg.NewWatcher()
 	if w != nil {
 		defer w.Close()
+	}
+	if werr == nil {
+		// Probe a real registration (on a separate watcher, our own pid)
+		// before authorization can consume the plan.
+		werr = probeWatch(cfg.NewWatcher)
 	}
 	a, reason := Authorize(lg, store, req, Env{Now: cfg.Now(), UID: cfg.UID, Policy: cfg.Policy, WatchErr: werr})
 	if reason != "" {

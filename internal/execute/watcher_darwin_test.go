@@ -75,3 +75,39 @@ func TestWatcherGone(t *testing.T) {
 		t.Fatalf("err = %v, want ErrGone", err)
 	}
 }
+
+// Pass-2 finding: every queued event is returned, even beyond one buffer.
+func TestWatcherDrainsAllBatches(t *testing.T) {
+	orig := keventBatch
+	t.Cleanup(func() { keventBatch = orig })
+	keventBatch = 1
+	w, err := NewWatcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	var fs []*testfixture.Fixture
+	for i := 0; i < 3; i++ {
+		f := testfixture.Start(t, testfixture.Binary(t), testfixture.CleanEnv(), "sleep", "--ttl", "1s")
+		if err := w.Add(f.PID); err != nil {
+			t.Fatal(err)
+		}
+		fs = append(fs, f)
+	}
+	time.Sleep(2500 * time.Millisecond) // all three exit
+	evs, err := w.Pending()
+	if err != nil {
+		t.Fatal(err)
+	}
+	exits := map[int]bool{}
+	for _, e := range evs {
+		if e.Kind == EventExit {
+			exits[e.PID] = true
+		}
+	}
+	for _, f := range fs {
+		if !exits[f.PID] {
+			t.Fatalf("exit of %d not drained (events %v)", f.PID, evs)
+		}
+	}
+}

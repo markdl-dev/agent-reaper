@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -580,5 +582,25 @@ func TestApplyCapabilityAndLockAndLedger(t *testing.T) {
 	}
 	if len(s.sent) != 0 {
 		t.Fatalf("signals sent: %v", s.sent)
+	}
+}
+
+type brokenStdout struct{}
+
+func (brokenStdout) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+
+// Pass-2 finding: a refusal whose output cannot be written is a runtime error.
+func TestApplyRefusalOutputFailure(t *testing.T) {
+	snap := orphanSnapshot()
+	withApplyFakes(t, snap, nil)
+	sd, pol := privateStateDir(t), writePolicy(t, applyPolicyTOML)
+	id, _ := createdPlan(t, sd, pol)
+	var se bytes.Buffer
+	if code := Main([]string{"apply", id, "--digest", "x", "--policy", pol, "--state-dir", sd}, brokenStdout{}, &se); code != ExitRuntime {
+		t.Fatalf("exit %d, want runtime error", code)
+	}
+	t.Setenv("HOME", t.TempDir())
+	if code := Main([]string{"apply", id, "--digest", "x", "--policy", pol}, brokenStdout{}, &se); code != ExitRuntime {
+		t.Fatalf("no-state refusal: exit %d", code)
 	}
 }

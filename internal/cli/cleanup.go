@@ -51,7 +51,10 @@ func runApply(o *options, id string, stdout, stderr io.Writer) int {
 		return cleanupExit(stderr, err)
 	}
 	if sd == nil {
-		_ = report.WriteRefusal(stdout, id, "no state directory: nothing has been planned", o.json)
+		if err := report.WriteRefusal(stdout, id, "no state directory: nothing has been planned", o.json); err != nil {
+			fmt.Fprintf(stderr, "agent-reaper: %v\n", err)
+			return ExitRuntime
+		}
 		return ExitRefused
 	}
 	home, _ := os.UserHomeDir()
@@ -66,6 +69,7 @@ func runApply(o *options, id string, stdout, stderr io.Writer) int {
 	case errors.As(err, &refusal):
 		if werr := report.WriteRefusal(stdout, id, refusal.Reason, o.json); werr != nil {
 			fmt.Fprintf(stderr, "agent-reaper: %v\n", werr)
+			return ExitRuntime // the refusal is recorded, but its output was not delivered
 		}
 		return ExitRefused
 	case errors.As(err, &le):

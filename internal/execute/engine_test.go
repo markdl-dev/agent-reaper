@@ -712,3 +712,22 @@ func TestIdentityReadErrorWithQueuedExitIsGone(t *testing.T) {
 		t.Fatalf("outcome %s sent %v", got, h.sig.sent)
 	}
 }
+
+// Pass-2 finding: a member missing from any apply sample abandons the tree.
+func TestMemberAbsentFromSampleAbandonsTree(t *testing.T) {
+	r, c := root(100), childOf(101, 100)
+	gen := func(i int) []*proc.Process {
+		if i == 0 {
+			return []*proc.Process{root(100)} // 101 not observed in sample 1
+		}
+		return []*proc.Process{root(100), childOf(101, 100)}
+	}
+	h := newHarness(t, ePolicy(t, ""), gen, treeOf(r, c))
+	h.prb.ids[101] = liveOf(c)
+	if _, err := h.apply(); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.sig.sent) != 0 || h.outcomes()[101] != audit.OutcomeSkipped {
+		t.Fatalf("sent=%v outcomes=%v", h.sig.sent, h.outcomes())
+	}
+}

@@ -234,7 +234,9 @@ func (r *run) precheck(t plan.Tree, m plan.Member, samples []sample, members map
 	for i, s := range samples {
 		sp := s.snap.Processes[pid]
 		if sp == nil {
-			continue
+			// Every sample must show the member (fail closed): an unobserved
+			// interval cannot be re-qualified.
+			return audit.OutcomeSkipped, fmt.Sprintf("not observed in apply sample %d of %d", i+1, len(samples))
 		}
 		if ok, why := sameIdentity(m.Identity, sp.PID, sp.UID, sp.PGID, sp.StartTime.Equal(m.Identity.Start), sp.Executable, sp.Comm); !ok {
 			return audit.OutcomeIdentityMismatch, fmt.Sprintf("%s (apply sample %d)", why, i+1)

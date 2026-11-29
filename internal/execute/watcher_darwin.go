@@ -41,8 +41,13 @@ func (w *kqueueWatcher) Add(pid int) error {
 	return nil
 }
 
+// keventBatch is the per-call buffer; collect keeps reading (without
+// blocking) until a short batch shows the queue is empty.
+var keventBatch = 64
+
 func (w *kqueueWatcher) collect(ts *unix.Timespec) ([]Event, error) {
-	buf := make([]unix.Kevent_t, 64)
+	var out []Event
+	buf := make([]unix.Kevent_t, keventBatch)
 	for {
 		n, err := unix.Kevent(w.kq, nil, buf, ts)
 		if errors.Is(err, unix.EINTR) {
@@ -51,7 +56,6 @@ func (w *kqueueWatcher) collect(ts *unix.Timespec) ([]Event, error) {
 		if err != nil {
 			return nil, fmt.Errorf("kevent: %w", err)
 		}
-		var out []Event
 		for _, e := range buf[:n] {
 			pid := int(e.Ident)
 			if e.Fflags&unix.NOTE_FORK != 0 {
@@ -64,7 +68,10 @@ func (w *kqueueWatcher) collect(ts *unix.Timespec) ([]Event, error) {
 				out = append(out, Event{PID: pid, Kind: EventExit})
 			}
 		}
-		return out, nil
+		if n < len(buf) {
+			return out, nil
+		}
+		ts = &unix.Timespec{} // more may be queued: drain without blocking
 	}
 }
 
