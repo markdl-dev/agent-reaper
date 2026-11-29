@@ -113,6 +113,9 @@ func validRecord(r Record) bool {
 		}
 	}
 	for _, st := range r.State.Subjects {
+		if st.Recovery < 0 {
+			return false
+		}
 		for _, ts := range []time.Time{st.Since, st.ReportedAt, st.UnreadableAt, st.ReadableAt} {
 			if ts.After(r.Sample.Time) {
 				return false // a future timestamp would suppress events indefinitely

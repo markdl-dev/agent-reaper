@@ -107,18 +107,20 @@ func RunTrustedHelper(ctx context.Context, name string, timeout time.Duration, m
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	out := &capWriter{max: maxOutput, stop: cancel}
-	var stderr bytes.Buffer
+	stderr := &capWriter{max: 64 << 10, stop: cancel}
 	cmd.Stdout = out
-	cmd.Stderr = &stderr
+	cmd.Stderr = stderr
 	cmd.WaitDelay = time.Second
 	err := cmd.Run()
 	switch {
 	case out.overflow:
 		return nil, fmt.Errorf("%s: output too large (over %d bytes)", name, maxOutput)
+	case stderr.overflow:
+		return nil, fmt.Errorf("%s: error output too large", name)
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return nil, fmt.Errorf("%s: time limit %s exceeded", name, timeout)
 	case err != nil:
-		msg := strings.TrimSpace(stderr.String())
+		msg := strings.TrimSpace(stderr.buf.String())
 		if len(msg) > 200 {
 			msg = msg[:200]
 		}

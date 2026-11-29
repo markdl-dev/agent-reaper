@@ -1,6 +1,7 @@
 package history
 
 import (
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -38,6 +39,7 @@ func (s *Store) Prune(now time.Time, retention time.Duration, capBytes int64) (P
 		size int64
 	}
 	var live []entry
+	var failures []string
 	deleted := 0
 	remove := func(sg segment) bool {
 		if deleted >= maxPruneCalls {
@@ -45,6 +47,9 @@ func (s *Store) Prune(now time.Time, retention time.Duration, capBytes int64) (P
 		}
 		var st unix.Stat_t
 		if err := unix.Fstatat(int(s.dir.Fd()), sg.name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			if !isNotExist(err) {
+				failures = append(failures, sg.name+": "+err.Error())
+			}
 			return false
 		}
 		if s.checkFile(&st, sg.name) != nil {
@@ -52,6 +57,9 @@ func (s *Store) Prune(now time.Time, retention time.Duration, capBytes int64) (P
 			return false
 		}
 		if err := unix.Unlinkat(int(s.dir.Fd()), sg.name, 0); err != nil {
+			if !isNotExist(err) {
+				failures = append(failures, sg.name+": "+err.Error())
+			}
 			return false
 		}
 		deleted++
@@ -96,6 +104,9 @@ func (s *Store) Prune(now time.Time, retention time.Duration, capBytes int64) (P
 		}
 	}
 	res.CapUnmet = total > capBytes
+	if len(failures) > 0 {
+		return res, errf("could not prune %s", strings.Join(failures, "; "))
+	}
 	return res, nil
 }
 

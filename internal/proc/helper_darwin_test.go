@@ -57,3 +57,14 @@ func TestRunTrustedHelperBounds(t *testing.T) {
 		t.Fatalf("timed-out helper not stopped promptly: %s", time.Since(start))
 	}
 }
+
+// Review pass 12: stderr is bounded too (a helper that floods stderr is
+// stopped). vm_stat with an invalid option writes a short usage message; the
+// cap is exercised with the writer directly.
+func TestCapWriterBoundsStderr(t *testing.T) {
+	stopped := false
+	w := &capWriter{max: 8, stop: func() { stopped = true }}
+	if _, err := w.Write([]byte("0123456789")); err == nil || !w.overflow || !stopped {
+		t.Fatalf("cap writer: err=%v overflow=%v stopped=%v", err, w.overflow, stopped)
+	}
+}

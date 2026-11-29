@@ -90,3 +90,15 @@ func TestTextShowsCPUAndFillRateStates(t *testing.T) {
 		t.Fatalf("fill-rate state not rendered:\n%s", out)
 	}
 }
+
+// Review pass 12: a recorded sample whose pruning failed says so in text.
+func TestWatchLineShowsPruneFailure(t *testing.T) {
+	v := view(true)
+	v.CapUnmet = false
+	v.RecordReason = "recorded; pruning failed: could not prune s-20261101-0001.jsonl"
+	var b bytes.Buffer
+	WriteWatchLine(&b, v, "")
+	if !strings.Contains(b.String(), "pruning failed") {
+		t.Fatalf("watch line = %q", b.String())
+	}
+}

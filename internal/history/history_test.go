@@ -370,3 +370,18 @@ func TestReadChecksSkippedSegments(t *testing.T) {
 		t.Fatalf("read = %+v", got)
 	}
 }
+
+// Review pass 12: an unlink failure is reported, not silently ignored.
+func TestPruneReportsFailures(t *testing.T) {
+	state, _ := stateDir(t)
+	s := mustWrite(t, state)
+	dir := filepath.Join(state, DirName)
+	seed(t, dir, "s-20200101-0001.jsonl", 10)
+	seed(t, dir, "s-20261129-0001.jsonl", 10)
+	os.Chmod(dir, 0o500) // the test owns this directory; unlink now fails with EACCES
+	defer os.Chmod(dir, 0o700)
+	res, err := s.Prune(time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC), 14*24*time.Hour, 1<<30)
+	if err == nil || !strings.Contains(err.Error(), "s-20200101-0001.jsonl") || len(res.Deleted) != 0 {
+		t.Fatalf("prune with failing unlink: res=%+v err=%v", res, err)
+	}
+}

@@ -381,3 +381,12 @@ func TestLatestFeedsSwapoutComparison(t *testing.T) {
 		t.Fatalf("swapouts grew = %+v", dv.SwapoutsGrew)
 	}
 }
+
+// Review pass 12: negative recovery counters make a record invalid.
+func TestNegativeRecoveryRejected(t *testing.T) {
+	r := Record{V: RecordVersion, Type: "sample", Boot: "b", Interval: 60, Sample: healthy(),
+		State: alert.State{Time: fixedNow, Boot: "b", Interval: time.Minute, Subjects: map[string]alert.SubjectState{"load": {Recovery: -5}}}}
+	if validRecord(r) {
+		t.Fatal("negative recovery accepted")
+	}
+}

@@ -230,6 +230,9 @@ func WriteStatusText(w io.Writer, v monitor.View, home string) error {
 		if v.CapUnmet {
 			hist += "; history size cap cannot be met (only young or newest segments remain)"
 		}
+		if v.RecordReason != "" {
+			hist += "; " + v.RecordReason
+		}
 	} else if v.RecordReason != "" {
 		hist += " | not recorded: " + v.RecordReason
 	} else {
@@ -351,8 +354,13 @@ func WriteWatchLine(w io.Writer, v monitor.View, home string) error {
 	}
 	if !v.Recorded {
 		parts = append(parts, "[not recorded: "+v.RecordReason+"]")
-	} else if v.CapUnmet {
-		parts = append(parts, "[history cap cannot be met]")
+	} else {
+		if v.RecordReason != "" {
+			parts = append(parts, "["+v.RecordReason+"]") // e.g. recorded; pruning failed
+		}
+		if v.CapUnmet {
+			parts = append(parts, "[history cap cannot be met]")
+		}
 	}
 	if s.Overrun {
 		parts = append(parts, "[overrun: "+strings.Join(s.BudgetReasons, ",")+"]")
