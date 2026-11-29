@@ -29,6 +29,9 @@ type EscalateRequest struct {
 	Platform    string
 	// Identity reads a process's current identity (proc.ReadIdentity).
 	Identity func(pid int) (*proc.LiveIdentity, error)
+	// Capability reports whether escalation plans can be applied here
+	// (exit/exec watching); a non-nil error is a recorded refusal.
+	Capability func() error
 }
 
 func refRef(id string) string {
@@ -73,6 +76,11 @@ func Escalate(sd *state.Dir, l *audit.Ledger, req EscalateRequest) (*Created, er
 		}
 		return nil, &EscalateRefused{Reason: reason}
 	}
+	if req.Capability != nil {
+		if err := req.Capability(); err != nil {
+			return refuse("capability unavailable: " + err.Error())
+		}
+	}
 	if !ValidID(req.SourceID) {
 		return refuse("invalid plan id")
 	}
@@ -94,7 +102,27 @@ func Escalate(sd *state.Dir, l *audit.Ledger, req EscalateRequest) (*Created, er
 	}
 	var trees []Tree
 	var excluded []Candidate
+	// gone reports whether a source member has really exited (recorded done
+	// or gone, and no longer the same live process).
+	gone := func(pm Member) bool {
+		if o := pi.Outcomes[pm.Identity.PID].Outcome; o != audit.OutcomeDone && o != audit.OutcomeGone {
+			return false
+		}
+		li, err := req.Identity(pm.Identity.PID)
+		if errors.Is(err, proc.ErrGone) || (err == nil && li.State == proc.StateZombie) {
+			return true
+		}
+		if err != nil {
+			return false
+		}
+		ok, _ := pm.Identity.Match(li.PID, li.UID, li.PGID, li.StartTime, li.Exe, li.Comm)
+		return !ok
+	}
 	for _, t := range src.Trees {
+		byPID := map[int]Member{}
+		for _, m := range t.Members {
+			byPID[m.Identity.PID] = m
+		}
 		why := ""
 		for _, c := range append([]policy.Category{t.Category}, memberCategories(t)...) {
 			if !req.Policy.CategoryPolicy(c).Escalation {
@@ -134,6 +162,17 @@ func Escalate(sd *state.Dir, l *audit.Ledger, req EscalateRequest) (*Created, er
 				continue
 			}
 			mm := m
+			if live.PPID != m.Identity.PPID {
+				// Only reparenting to init caused by a planned parent's verified
+				// exit is accepted; it is rebased so apply's ancestry check holds.
+				parent, planned := byPID[m.Identity.PPID]
+				if live.PPID != 1 || !planned || !gone(parent) {
+					excluded = append(excluded, Candidate{PID: pid, Name: display.Name(m.Identity.Exe), Category: m.Category, Verdict: audit.OutcomeRaced,
+						Reason: fmt.Sprintf("parent changed from %d to %d since the stop request", m.Identity.PPID, live.PPID)})
+					continue
+				}
+				mm.Identity.PPID = 1
+			}
 			mm.Reason = "survived the graceful stop request of plan " + src.ID
 			esc.Members = append(esc.Members, mm)
 		}

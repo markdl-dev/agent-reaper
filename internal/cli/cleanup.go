@@ -164,7 +164,8 @@ func runPlanEscalate(o *options, stdout, stderr io.Writer) int {
 	}
 	l := audit.New(sd)
 	c, err := plan.Escalate(sd, l, plan.EscalateRequest{SourceID: o.escalate, Policy: pol, Now: time.Now, User: l.User,
-		ToolVersion: Version, Platform: runtime.GOOS, Identity: newIdentity})
+		ToolVersion: Version, Platform: runtime.GOOS, Identity: newIdentity,
+		Capability: func() error { return execute.ProbeWatch(newWatcher) }})
 	var refused *plan.EscalateRefused
 	if errors.As(err, &refused) {
 		if werr := report.WriteRefusal(stdout, o.escalate, refused.Reason, o.json); werr != nil {

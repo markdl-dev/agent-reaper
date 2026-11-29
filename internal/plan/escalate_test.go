@@ -155,3 +155,44 @@ func TestEscalateRefusals(t *testing.T) {
 	}
 	refused("escalate an escalation", f, escPolicy(t, true), c.Plan.ID, "cannot itself be escalated")
 }
+
+// Pass-1 findings (increment C): a survivor reparented to init after its
+// planned parent's verified exit is rebased (so apply accepts it); any other
+// ancestry change excludes it; an unavailable capability is refused.
+func TestEscalateReparentAndCapability(t *testing.T) {
+	f := newEscFixture(t, map[int]string{100: audit.OutcomeDone, 101: audit.OutcomeSurvived}, true)
+	delete(f.live, 100)
+	f.live[101].PPID = 1
+	c, err := f.escalate(escPolicy(t, true), f.src.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := c.Plan.Trees[0].Members; len(m) != 1 || m[0].Identity.PID != 101 || m[0].Identity.PPID != 1 {
+		t.Fatalf("rebased members = %+v", m)
+	}
+	// Parent recorded done but still the same live process: not a verified exit.
+	g := newEscFixture(t, map[int]string{100: audit.OutcomeDone, 101: audit.OutcomeSurvived}, true)
+	g.live[101].PPID = 1
+	if c, err := g.escalate(escPolicy(t, true), g.src.ID); c != nil || err == nil || !strings.Contains(err.Error(), "parent changed") {
+		t.Fatalf("unverified reparent: c=%v err=%v", c != nil, err)
+	}
+	// Reparented to an unrelated process: excluded.
+	h := newEscFixture(t, map[int]string{100: audit.OutcomeDone, 101: audit.OutcomeSurvived}, true)
+	delete(h.live, 100)
+	h.live[101].PPID = 4242
+	if c, err := h.escalate(escPolicy(t, true), h.src.ID); c != nil || err == nil || !strings.Contains(err.Error(), "parent changed") {
+		t.Fatalf("foreign reparent: c=%v err=%v", c != nil, err)
+	}
+	// Capability unavailable: recorded refusal.
+	k := newEscFixture(t, map[int]string{100: audit.OutcomeSurvived}, true)
+	_, err = Escalate(k.sd, k.l, EscalateRequest{SourceID: k.src.ID, Policy: escPolicy(t, true), Now: func() time.Time { return escNow },
+		Identity: func(int) (*proc.LiveIdentity, error) { return nil, proc.ErrGone }, Capability: func() error { return errors.New("program-replacement watching is unavailable") }})
+	var er *EscalateRefused
+	if !errors.As(err, &er) || !strings.Contains(er.Reason, "capability unavailable") {
+		t.Fatalf("capability: %v", err)
+	}
+	lg, _ := k.l.Read()
+	if last := lg.Records[len(lg.Records)-1]; last.Type != audit.TypePlanRefused {
+		t.Fatalf("capability refusal not recorded: %+v", last)
+	}
+}
