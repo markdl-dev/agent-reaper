@@ -40,16 +40,8 @@ func Open(path string, create bool) (*Dir, error) {
 	path = filepath.Clean(path)
 	fi, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) && create {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return nil, errf("cannot create parent of %s: %v", path, err)
-		}
-		if err := os.Mkdir(path, 0o700); err == nil {
-			// Make the new directory entry itself durable.
-			if err := syncParent(filepath.Dir(path)); err != nil {
-				return nil, errf("cannot flush %s: %v", filepath.Dir(path), err)
-			}
-		} else if !errors.Is(err, fs.ErrExist) {
-			return nil, errf("cannot create %s: %v", path, err)
+		if err := createDurably(path); err != nil {
+			return nil, err
 		}
 		fi, err = os.Lstat(path)
 	}
@@ -60,6 +52,41 @@ func Open(path string, create bool) (*Dir, error) {
 		return nil, err
 	}
 	return &Dir{Path: path}, nil
+}
+
+// createDurably creates every missing level of path, top-down (ancestors
+// 0755, the state directory 0700), flushing each new entry's parent so the
+// whole path survives a crash.
+func createDurably(path string) error {
+	var missing []string
+	for p := path; ; p = filepath.Dir(p) {
+		if _, err := os.Lstat(p); err == nil {
+			break
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return errf("cannot inspect %s: %v", p, err)
+		}
+		missing = append(missing, p)
+		if filepath.Dir(p) == p {
+			break
+		}
+	}
+	for i := len(missing) - 1; i >= 0; i-- {
+		p := missing[i]
+		mode := fs.FileMode(0o755)
+		if p == path {
+			mode = 0o700
+		}
+		if err := os.Mkdir(p, mode); err != nil {
+			if errors.Is(err, fs.ErrExist) {
+				continue
+			}
+			return errf("cannot create %s: %v", p, err)
+		}
+		if err := syncParent(filepath.Dir(p)); err != nil {
+			return errf("cannot flush %s: %v", filepath.Dir(p), err)
+		}
+	}
+	return nil
 }
 
 // checkPrivate requires a directory (dir) or regular file owned by the

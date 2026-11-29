@@ -273,6 +273,13 @@ func runPlanShow(o *options, id string, stdout, stderr io.Writer) int {
 			v = v2 // the creating command may have finished meanwhile
 		}
 	}
+	if v.damaged {
+		// A damaged ledger cannot vouch for any plan: never render contents.
+		if code := untrusted("unverified", "the audit ledger is damaged (see `agent-reaper audit`)"); code != ExitRefused {
+			return code
+		}
+		return ExitLedger
+	}
 	st, note := planStatus(v.lg.Plans()[id], raw, time.Now(), v.held)
 	if st == "invalid" || st == "in-progress" {
 		return untrusted(st, note)
@@ -280,56 +287,16 @@ func runPlanShow(o *options, id string, stdout, stderr io.Writer) int {
 	if note != "" {
 		st += " (" + note + ")"
 	}
-	code := ExitOK
-	if v.damaged {
-		fmt.Fprintln(stderr, "agent-reaper: audit ledger is damaged; the status cannot be trusted (see `agent-reaper audit`)")
-		code = ExitLedger
-	}
 	if err := report.WritePlanShow(stdout, p, plan.Digest(raw), st, o.json); err != nil {
 		fmt.Fprintf(stderr, "agent-reaper: %v\n", err)
 		return ExitRuntime
 	}
-	return code
+	return ExitOK
 }
 
-// auditView reads the ledger tolerating a concurrent writer. While another
-// command holds the state lock, an inconsistent snapshot (partial tail, or a
-// ledger/anchor mismatch caught mid-append) is retried briefly and then
-// reported as in progress rather than damage. With the lock free the ledger
-// is read once more (a writer may have finished between the read and the
-// probe); only problems that persist are damage.
+// auditView is audit.View with the CLI's retry delay.
 func auditView(read func() (*audit.Log, error), held func() bool) (*audit.Log, []audit.Problem, bool, error) {
-	const attempts = 3
-	var lg *audit.Log
-	afterFree := false // the current read was taken after the lock was seen free
-	for i := 0; i <= attempts; i++ {
-		var err error
-		if lg, err = read(); err != nil {
-			return nil, nil, false, err
-		}
-		if lg.Intact() {
-			return lg, nil, false, nil
-		}
-		if !lg.OnlyTransient() || afterFree {
-			// Permanent damage is never explained by a concurrent append, and a
-			// transient state that persists after the writer left is damage.
-			break
-		}
-		if !held() {
-			afterFree = true // read once more, now that no writer is active
-			continue
-		}
-		if i < attempts-1 {
-			time.Sleep(viewRetryDelay)
-			continue
-		}
-		return lg, nil, true, nil
-	}
-	problems := append([]audit.Problem{}, lg.Problems...)
-	if lg.PartialTail {
-		problems = append(problems, audit.Problem{Line: lg.TailLine, Msg: "incomplete record (truncated write)"})
-	}
-	return lg, problems, false, nil
+	return audit.View(read, held, viewRetryDelay)
 }
 
 // viewRetryDelay spaces retries of a snapshot taken during a write.

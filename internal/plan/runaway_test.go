@@ -315,3 +315,18 @@ func TestRunawaySelectionRespectsOnly(t *testing.T) {
 		t.Fatalf("trees = %v, want [100]", got)
 	}
 }
+
+// Pass-11 finding: a protected pid named with --runaway is refused as
+// protected (naming the harness) even when runaways is off.
+func TestProtectedRunawayExplainedWhenOff(t *testing.T) {
+	gen := func(int) []*proc.Process {
+		sess := proc.FakeProcess(200, 8999, 501, "/Users/u/.local/bin/claude", []string{"claude"})
+		mcp := withCPU(proc.FakeProcess(201, 200, 501, "/opt/homebrew/bin/node", []string{"npm exec @modelcontextprotocol/server-memory"}), 50)
+		return []*proc.Process{sess, mcp}
+	}
+	r := build(t, newBuilder(pol(t, runawayPolicy+modes("plan", "orphans")+modes("off", "runaways")), gen), Request{Runaway: []int{201}})
+	c := excluded(r, 201)
+	if c == nil || c.Verdict != taxonomy.VerdictProtected || !strings.Contains(c.Reason, "claude-code") || strings.Contains(c.Reason, "is off") {
+		t.Fatalf("protected explanation = %+v", c)
+	}
+}

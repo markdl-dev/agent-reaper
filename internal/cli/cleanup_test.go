@@ -388,3 +388,24 @@ func TestAuditViewRereadsAfterLockFree(t *testing.T) {
 		t.Fatalf("writer finished after a held probe: probs=%v inProg=%v err=%v", probs, inProg, err)
 	}
 }
+
+// Pass-11 finding: with a damaged ledger, plan show never renders contents,
+// even when the plan file matches its (possibly forged) creation record.
+func TestPlanShowWithholdsWhenLedgerDamaged(t *testing.T) {
+	withFake(t, orphanSnapshot(), nil)
+	sd := privateStateDir(t)
+	_, so, _ := run("plan", "--json", "--policy", writePolicy(t, planPolicy), "--state-dir", sd)
+	var doc struct {
+		Plan struct {
+			ID string `json:"id"`
+		} `json:"plan"`
+	}
+	_ = json.Unmarshal([]byte(so), &doc)
+	if err := os.WriteFile(filepath.Join(sd, "audit.head"), []byte(`{"v":1,"seq":9,"hash":"`+strings.Repeat("0", 64)+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, so, _ := run("plan", "show", doc.Plan.ID, "--json", "--state-dir", sd)
+	if code != ExitLedger || strings.Contains(so, "detached idle worker") || !strings.Contains(so, "unverified") {
+		t.Fatalf("damaged ledger: exit %d\n%s", code, so)
+	}
+}

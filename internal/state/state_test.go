@@ -306,3 +306,28 @@ func TestLockHeldRejectsNonPrivateLockFile(t *testing.T) {
 		t.Fatal("Lock accepted a non-private lock file")
 	}
 }
+
+// Pass-11 finding: every newly created level of the state path is flushed.
+func TestCreateFlushesEveryNewLevel(t *testing.T) {
+	var flushed []string
+	orig := syncParent
+	t.Cleanup(func() { syncParent = orig })
+	syncParent = func(d string) error { flushed = append(flushed, d); return nil }
+	base := t.TempDir()
+	target := filepath.Join(base, "a", "b", "agent-reaper")
+	if _, err := Open(target, true); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{base, filepath.Join(base, "a"), filepath.Join(base, "a", "b")}
+	if len(flushed) != len(want) {
+		t.Fatalf("flushed %v, want %v", flushed, want)
+	}
+	for i := range want {
+		if flushed[i] != want[i] {
+			t.Fatalf("flushed %v, want %v", flushed, want)
+		}
+	}
+	if fi, _ := os.Lstat(filepath.Join(base, "a")); fi.Mode().Perm() != 0o755 {
+		t.Fatalf("ancestor mode %v", fi.Mode())
+	}
+}

@@ -365,6 +365,15 @@ func (e *evaluation) reportListed() {
 	runawaysOff := e.pol.CategoryPolicy(policy.CategoryRunaways).Mode == policy.ModeOff
 	for _, pid := range append(append([]int{}, e.req.Only...), e.req.Runaway...) {
 		it := last.normal.Items[pid]
+		if e.runawaySel[pid] && it != nil && it.Verdict == taxonomy.VerdictProtected {
+			// Protection explains the refusal first (FR-011, FR-015), before
+			// any mode or --only message.
+			if !e.listed[pid] {
+				cat, _ := policy.CategoryOf(it.Role, "")
+				e.exclude(it, cat, it.Verdict+": "+candidateReason(it))
+			}
+			continue
+		}
 		if e.runawaySel[pid] && len(e.only) > 0 && !e.only[pid] && it != nil {
 			e.dropExcludedPID(pid)
 			delete(e.listed, pid)

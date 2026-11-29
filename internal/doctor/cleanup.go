@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/audit"
 	"github.com/markdl-dev/agent-reaper/internal/state"
@@ -44,16 +45,15 @@ func cleanupCapabilities(add func(string, string, string), dir string, explicit 
 	default:
 		add("state-lock", Available, "free")
 	}
-	lg, err := audit.New(sd).Read()
+	probeHeld := func() bool { h, _ := sd.LockHeld(); return h }
+	lg, problems, inProgress, err := audit.View(audit.New(sd).Read, probeHeld, 100*time.Millisecond)
 	switch {
 	case err != nil:
 		add("audit-ledger", Unavailable, err.Error()+"; plan and apply refuse")
-	case len(lg.Problems) > 0:
-		add("audit-ledger", Unavailable, fmt.Sprintf("damaged (line %d: %s); plan and apply refuse — see `agent-reaper audit`", lg.Problems[0].Line, lg.Problems[0].Msg))
-	case lg.PartialTail && held:
-		add("audit-ledger", Partial, fmt.Sprintf("%d record(s); last record being written", len(lg.Records)))
-	case lg.PartialTail:
-		add("audit-ledger", Unavailable, "incomplete last record (truncated write); plan and apply refuse")
+	case len(problems) > 0:
+		add("audit-ledger", Unavailable, fmt.Sprintf("damaged (line %d: %s); plan and apply refuse — see `agent-reaper audit`", problems[0].Line, problems[0].Msg))
+	case inProgress:
+		add("audit-ledger", Partial, fmt.Sprintf("%d record(s); a write is in progress", len(lg.Records)))
 	default:
 		add("audit-ledger", Available, fmt.Sprintf("%d record(s), hash chain intact", len(lg.Records)))
 	}
