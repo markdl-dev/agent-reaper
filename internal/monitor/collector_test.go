@@ -381,12 +381,34 @@ func TestCollectStalledGroupNotRestarted(t *testing.T) {
 			t.Fatalf("sample %d reason = %q", i, s.Filesystems[0].FreeShare.Reason)
 		}
 	}
-	if n := atomic.LoadInt32(&calls); n != 1 {
-		t.Fatalf("statfs started %d times, want 1", n)
+	if n := atomic.LoadInt32(&calls); n != 2 { // one per filesystem target, never restarted
+		t.Fatalf("statfs started %d times, want 2", n)
 	}
 	close(release)
 	time.Sleep(50 * time.Millisecond)
 	if s := c.Collect(context.Background()); !s.Filesystems[0].FreeShare.OK() {
 		t.Fatalf("after the stall cleared: %+v", s.Filesystems[0])
+	}
+}
+
+// Review pass 16: one hung filesystem never costs the others their readings.
+func TestCollectOneHungFilesystem(t *testing.T) {
+	src := darwinFake()
+	release := make(chan struct{})
+	defer close(release)
+	src.Statfs = func(p string) (FSInfo, error) {
+		if p == "/missing" {
+			<-release
+		}
+		return FSInfo{Total: 100, Free: 50, Avail: 40, Dev: 1}, nil
+	}
+	c := collector(src)
+	c.Budget = 200 * time.Millisecond
+	s := c.Collect(context.Background())
+	if !s.Filesystems[0].FreeShare.OK() || s.Filesystems[1].FreeShare.OK() {
+		t.Fatalf("filesystems = %+v", s.Filesystems)
+	}
+	if len(s.BudgetReasons) != 1 || s.BudgetReasons[0] != "filesystem:/missing" {
+		t.Fatalf("budget reasons = %v", s.BudgetReasons)
 	}
 }

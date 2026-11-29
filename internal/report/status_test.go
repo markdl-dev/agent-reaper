@@ -34,11 +34,13 @@ func view(recorded bool) monitor.View {
 	}
 }
 
-// Review pass 1: a recorded watch sample's own transitions appear in
-// "events"; status (not recorded) shows only recorded history there.
+// Review pass 1/16: a recorded watch sample's own transitions appear in
+// "events" exactly once; status (not recorded) shows only recorded history.
 func TestEventsIncludeCurrentTransitionsWhenRecorded(t *testing.T) {
 	var b bytes.Buffer
-	if err := WriteWatchJSON(&b, view(true), ""); err != nil {
+	rv := view(true)
+	rv.History.Events = append(rv.History.Events, rv.Transitions...) // the recorder's refreshed history
+	if err := WriteWatchJSON(&b, rv, ""); err != nil {
 		t.Fatal(err)
 	}
 	var d StatusJSON

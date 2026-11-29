@@ -56,6 +56,7 @@ type group struct {
 	name string
 	run  func(ctx context.Context, s *Sample)
 	miss func(s *Sample, reason string)
+	fs   int // index into Filesystems for a per-filesystem group, else -1
 }
 
 // Collect takes one sample. Each metric group runs concurrently; groups not
@@ -107,6 +108,7 @@ func (c *HostCollector) Collect(ctx context.Context) Sample {
 	c.mu.Unlock()
 	finished := make([]bool, len(groups))
 	parts := make([]Sample, len(groups))
+	s.Filesystems = make([]Filesystem, len(c.Filesystems))
 	accept := func(r result) {
 		// A group that returned only because the budget expired is not
 		// finished, whichever channel won the race (deterministic).
@@ -137,7 +139,7 @@ drain:
 	}
 	for i, g := range groups {
 		if finished[i] {
-			merge(&s, parts[i], g.name)
+			merge(&s, parts[i], g)
 			continue
 		}
 		if stalled[i] {
@@ -174,8 +176,14 @@ func finishShares(s *Sample) {
 }
 
 // merge copies the fields a group owns from its part into s.
-func merge(s *Sample, p Sample, name string) {
-	switch name {
+func merge(s *Sample, p Sample, g group) {
+	if g.fs >= 0 {
+		if len(p.Filesystems) == 1 {
+			s.Filesystems[g.fs] = p.Filesystems[0]
+		}
+		return
+	}
+	switch g.name {
 	case "boot":
 		s.Boot = p.Boot
 	case "load":
@@ -195,8 +203,6 @@ func merge(s *Sample, p Sample, name string) {
 		}
 		s.Memory.Available, s.Memory.Compressed, s.Memory.Wired = p.Memory.Available, p.Memory.Compressed, p.Memory.Wired
 		s.Swap.Swapouts = p.Swap.Swapouts
-	case "filesystems":
-		s.Filesystems = p.Filesystems
 	case "open_files":
 		s.OpenFiles = p.OpenFiles
 	}
@@ -213,13 +219,13 @@ func missAll(vs ...*Value) func(string) {
 func (c *HostCollector) groups() []group {
 	src := c.Src
 	linux := src.GOOS == "linux"
-	return []group{
+	gs := []group{
 		{"boot", func(ctx context.Context, s *Sample) { s.Boot = c.boot() },
-			func(s *Sample, _ string) { s.Boot = "" }},
+			func(s *Sample, _ string) { s.Boot = "" }, -1},
 		{"load", func(ctx context.Context, s *Sample) { s.Load = c.load() },
-			func(s *Sample, r string) { missAll(&s.Load.M1, &s.Load.M5, &s.Load.M15)(r) }},
+			func(s *Sample, r string) { missAll(&s.Load.M1, &s.Load.M5, &s.Load.M15)(r) }, -1},
 		{"cpu", func(ctx context.Context, s *Sample) { s.CPUUse = c.cpu(ctx) },
-			func(s *Sample, r string) { s.CPUUse = Missing(r) }},
+			func(s *Sample, r string) { s.CPUUse = Missing(r) }, -1},
 		{"memory", func(ctx context.Context, s *Sample) {
 			if linux {
 				s.Memory, s.Swap = c.memoryLinux()
@@ -234,7 +240,7 @@ func (c *HostCollector) groups() []group {
 				return
 			}
 			missAll(&m.Physical, &m.Pressure, &s.Swap.Total, &s.Swap.Used)(r)
-		}},
+		}, -1},
 		{"memory-vmstat", func(ctx context.Context, s *Sample) {
 			if !linux {
 				s.Memory, s.Swap = c.memoryVMStat(ctx)
@@ -243,16 +249,19 @@ func (c *HostCollector) groups() []group {
 			if !linux {
 				missAll(&s.Memory.Available, &s.Memory.Compressed, &s.Memory.Wired, &s.Swap.Swapouts)(r)
 			}
-		}},
-		{"filesystems", func(ctx context.Context, s *Sample) { s.Filesystems = c.filesystems() },
-			func(s *Sample, r string) {
-				for _, t := range c.Filesystems {
-					s.Filesystems = append(s.Filesystems, fsMissing(t, r))
-				}
-			}},
+		}, -1},
 		{"open_files", func(ctx context.Context, s *Sample) { s.OpenFiles = c.openFiles() },
-			func(s *Sample, r string) { missAll(&s.OpenFiles.Used, &s.OpenFiles.Limit, &s.OpenFiles.Share)(r) }},
+			func(s *Sample, r string) { missAll(&s.OpenFiles.Used, &s.OpenFiles.Limit, &s.OpenFiles.Share)(r) }, -1},
 	}
+	// One budget group per filesystem: a hung mount (statfs that ignores
+	// cancellation) never costs the other filesystems their readings.
+	for i, t := range c.Filesystems {
+		i, t := i, t
+		gs = append(gs, group{"filesystem:" + t.Key,
+			func(ctx context.Context, s *Sample) { s.Filesystems = []Filesystem{c.filesystem(t)} },
+			func(s *Sample, r string) { s.Filesystems[i] = fsMissing(t, r) }, i})
+	}
+	return gs
 }
 
 func notApplicableLinux(m *Memory) {
@@ -453,21 +462,16 @@ func fsMissing(t FSTarget, r string) Filesystem {
 		FreeBytesWarning: t.FreeBytesWarning, FreeBytesCritical: t.FreeBytesCritical, FillRateWarning: t.FillRateWarning}
 }
 
-func (c *HostCollector) filesystems() []Filesystem {
-	var out []Filesystem
-	for _, t := range c.Filesystems {
-		fi, err := c.Src.Statfs(t.Path)
-		if err != nil || fi.Total == 0 {
-			out = append(out, fsMissing(t, reasonOr(err, "filesystem reports zero size")))
-			continue
-		}
-		f := fsMissing(t, "")
-		f.Device = fi.Dev
-		f.Total, f.Free, f.Available = Num(float64(fi.Total)), Num(float64(fi.Free)), Num(float64(fi.Avail))
-		f.FreeShare = Num(float64(fi.Avail) / float64(fi.Total))
-		out = append(out, f)
+func (c *HostCollector) filesystem(t FSTarget) Filesystem {
+	fi, err := c.Src.Statfs(t.Path)
+	if err != nil || fi.Total == 0 {
+		return fsMissing(t, reasonOr(err, "filesystem reports zero size"))
 	}
-	return out
+	f := fsMissing(t, "")
+	f.Device = fi.Dev
+	f.Total, f.Free, f.Available = Num(float64(fi.Total)), Num(float64(fi.Free)), Num(float64(fi.Avail))
+	f.FreeShare = Num(float64(fi.Avail) / float64(fi.Total))
+	return f
 }
 
 func (c *HostCollector) openFiles() OpenFiles {

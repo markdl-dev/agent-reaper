@@ -110,13 +110,9 @@ func Status(v monitor.View, home string, docType string) StatusJSON {
 // recentWithCurrent is the recorded events plus, when this sample was
 // recorded, its own transitions (which the history was read before).
 func recentWithCurrent(v monitor.View, n int) []alert.Event {
+	// A recorded sample's own transitions are already in its refreshed
+	// history (the recorder reloads history after appending).
 	ev := monitor.RecentEvents(v.History, n)
-	if v.Recorded {
-		ev = append(ev, v.Transitions...)
-	}
-	if len(ev) > n {
-		ev = ev[len(ev)-n:]
-	}
 	if ev == nil {
 		ev = []alert.Event{}
 	}
