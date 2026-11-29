@@ -1,6 +1,7 @@
 package alert
 
 import (
+	"encoding/json"
 	"sort"
 	"time"
 )
@@ -97,11 +98,34 @@ type SubjectState struct {
 type State struct {
 	Time     time.Time               `json:"time"`
 	Boot     string                  `json:"boot"`
-	Interval time.Duration           `json:"interval"`
+	Interval time.Duration           `json:"-"` // encoded as "interval" in seconds
 	Subjects map[string]SubjectState `json:"subjects"`
 	// Stale is set when the previous state was ignored (FR-023); it is not
 	// persisted.
 	Stale bool `json:"-"`
+}
+
+type stateJSON struct {
+	Time     time.Time               `json:"time"`
+	Boot     string                  `json:"boot"`
+	Interval float64                 `json:"interval"` // seconds
+	Subjects map[string]SubjectState `json:"subjects"`
+}
+
+// MarshalJSON encodes the state with its interval in seconds, like every
+// other duration in history records (FR-040).
+func (s State) MarshalJSON() ([]byte, error) {
+	return json.Marshal(stateJSON{Time: s.Time, Boot: s.Boot, Interval: s.Interval.Seconds(), Subjects: s.Subjects})
+}
+
+// UnmarshalJSON decodes MarshalJSON's form.
+func (s *State) UnmarshalJSON(b []byte) error {
+	var j stateJSON
+	if err := json.Unmarshal(b, &j); err != nil {
+		return err
+	}
+	*s = State{Time: j.Time, Boot: j.Boot, Interval: time.Duration(j.Interval * float64(time.Second)), Subjects: j.Subjects}
+	return nil
 }
 
 // Event kinds.

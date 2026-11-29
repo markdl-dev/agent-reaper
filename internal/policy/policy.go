@@ -152,6 +152,9 @@ func Load(path string, explicit bool) (*Policy, error) {
 // paths so they match the raw paths the collectors use.
 func (p *Policy) ExpandHome(home string) {
 	expand := func(s string) string {
+		if s == "~" && home != "" {
+			return strings.TrimRight(home, "/")
+		}
 		if rest, ok := strings.CutPrefix(s, "~/"); ok && home != "" {
 			return strings.TrimRight(home, "/") + "/" + rest
 		}

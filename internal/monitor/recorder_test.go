@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -125,5 +126,26 @@ func TestConcurrentRecorders(t *testing.T) {
 	}
 	if len(v.Events) != 1 {
 		t.Fatalf("events = %+v, want only the initial warning", v.Events)
+	}
+}
+
+// Review pass 1: a segment failing its checks makes history unavailable for
+// display, with the reason.
+func TestLoadHistoryRefusedIsUnavailable(t *testing.T) {
+	d := privateState(t)
+	recorder(d).Record(at(0), loadObs(1))
+	seg := filepath.Join(d.Path, history.DirName, "s-"+fixedNow.Format("20060102")+"-0001.jsonl")
+	os.Chmod(seg, 0o644)
+	v := OpenHistory(d.Path, fixedNow.Add(-time.Hour), fixedNow.Add(time.Hour))
+	if v.Available || !strings.Contains(v.Reason, "failed its checks") || len(v.Refused) != 1 {
+		t.Fatalf("history view = %+v", v)
+	}
+}
+
+func TestSamplePlatformIncludesArch(t *testing.T) {
+	src := darwinFake()
+	src.GOARCH = "arm64"
+	if s := collector(src).Collect(context.Background()); s.Platform != "darwin/arm64" {
+		t.Fatalf("platform = %q", s.Platform)
 	}
 }

@@ -47,6 +47,10 @@ func LoadHistory(st *history.Store, since, now time.Time) HistoryView {
 		return HistoryView{Reason: err.Error()}
 	}
 	v.Damaged, v.InProgress, v.Refused = lines.Damaged, lines.InProgress, lines.Refused
+	if len(lines.Refused) > 0 {
+		// A segment failed its safety checks: history is not trusted (FR-028).
+		return HistoryView{Reason: "history segment failed its checks: " + lines.Refused[0], Refused: lines.Refused}
+	}
 	for _, ln := range lines.Lines {
 		var r Record
 		if err := json.Unmarshal(ln, &r); err != nil || r.V != RecordVersion || r.Type != "sample" ||

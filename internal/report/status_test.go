@@ -1,0 +1,71 @@
+package report
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/alert"
+	"github.com/markdl-dev/agent-reaper/internal/monitor"
+)
+
+func TestDurHNoOverflow(t *testing.T) {
+	if got := durH(1e12); got != "more than 100 years" {
+		t.Fatalf("durH(1e12) = %q", got)
+	}
+	if got := durH(3 * 24 * 3600); got != "3d 0h" {
+		t.Fatalf("durH(3d) = %q", got)
+	}
+}
+
+func view(recorded bool) monitor.View {
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	old := alert.Event{Time: now.Add(-time.Hour), Subject: "load", Kind: alert.KindTier, From: "ok", To: "warning"}
+	cur := alert.Event{Time: now, Subject: "swap", Kind: alert.KindTier, From: "ok", To: "warning"}
+	return monitor.View{
+		Sample:      monitor.Sample{Time: now, Platform: "darwin/arm64"},
+		History:     monitor.HistoryView{Available: true, Events: []alert.Event{old}},
+		Transitions: []alert.Event{cur},
+		Recorded:    recorded,
+		CapUnmet:    recorded,
+		Overall:     "warning",
+	}
+}
+
+// Review pass 1: a recorded watch sample's own transitions appear in
+// "events"; status (not recorded) shows only recorded history there.
+func TestEventsIncludeCurrentTransitionsWhenRecorded(t *testing.T) {
+	var b bytes.Buffer
+	if err := WriteWatchJSON(&b, view(true), ""); err != nil {
+		t.Fatal(err)
+	}
+	var d StatusJSON
+	if err := json.Unmarshal(b.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Events) != 2 || d.Events[1].Subject != "swap" || !d.CapUnmet {
+		t.Fatalf("recorded events = %+v cap_unmet=%v", d.Events, d.CapUnmet)
+	}
+	b.Reset()
+	WriteStatusJSON(&b, view(false), "")
+	d = StatusJSON{}
+	json.Unmarshal(b.Bytes(), &d)
+	if len(d.Events) != 1 || d.Events[0].Subject != "load" {
+		t.Fatalf("status events = %+v", d.Events)
+	}
+}
+
+func TestCapUnmetRendered(t *testing.T) {
+	var b bytes.Buffer
+	WriteWatchLine(&b, view(true), "")
+	if !strings.Contains(b.String(), "history cap cannot be met") {
+		t.Fatalf("watch line = %q", b.String())
+	}
+	b.Reset()
+	WriteStatusText(&b, view(true), "")
+	if !strings.Contains(b.String(), "history size cap cannot be met") {
+		t.Fatalf("status text = %q", b.String())
+	}
+}

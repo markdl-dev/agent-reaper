@@ -157,3 +157,18 @@ func TestMonitorExcludedFromFingerprint(t *testing.T) {
 		}
 	}
 }
+
+// Review pass 1: monitored paths are cleaned before deduplication.
+func TestMonitorFilesystemPathsCleaned(t *testing.T) {
+	p, err := parseMon(t, "[[monitor.filesystem]]\npath = \"/Volumes//Work/./\"\n[[monitor.filesystem]]\npath = \"~/work/\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fs := p.Monitor.Filesystems; fs[0].Path != "/Volumes/Work" || fs[1].Path != "~/work" {
+		t.Fatalf("paths = %q, %q", fs[0].Path, fs[1].Path)
+	}
+	if _, err := parseMon(t, "[[monitor.filesystem]]\npath = \"/Volumes/Work\"\n[[monitor.filesystem]]\npath = \"/Volumes/./Work/\"\n"); err == nil ||
+		!strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("aliased duplicate accepted: %v", err)
+	}
+}

@@ -14,6 +14,7 @@ type FSInfo struct{ Total, Free, Avail uint64 }
 // fakes; DefaultSources returns the real ones for the platform.
 type Sources struct {
 	GOOS         string
+	GOARCH       string
 	SysctlRaw    func(name string) ([]byte, error)
 	SysctlUint64 func(name string) (uint64, error)
 	SysctlUint32 func(name string) (uint32, error)
@@ -59,7 +60,11 @@ type group struct {
 // metrics unavailable (FR-011).
 func (c *HostCollector) Collect(ctx context.Context) Sample {
 	src := c.Src
-	s := Sample{Time: src.Now().UTC(), Platform: src.GOOS, CPUs: src.CPUs()}
+	platform := src.GOOS
+	if src.GOARCH != "" {
+		platform += "/" + src.GOARCH
+	}
+	s := Sample{Time: src.Now().UTC(), Platform: platform, CPUs: src.CPUs()}
 	groups := c.groups()
 	ctx, cancel := context.WithTimeout(ctx, c.Budget)
 	defer cancel()

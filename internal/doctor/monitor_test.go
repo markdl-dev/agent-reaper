@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -69,7 +70,8 @@ func TestDoctorMonitorChecks(t *testing.T) {
 	if c := m["monitor-metric:cpu_use"]; c.Status != Unavailable || !strings.Contains(c.Reason, "permission denied") {
 		t.Fatalf("monitor-metric:cpu_use = %+v", c)
 	}
-	if m["monitor-helper:vm_stat"].Status != Available || m["monitor-helper:iostat"].Status != Unavailable {
+	// The trusted-helper allowlist exists only in darwin builds.
+	if runtime.GOOS == "darwin" && (m["monitor-helper:vm_stat"].Status != Available || m["monitor-helper:iostat"].Status != Unavailable) {
 		t.Fatalf("helpers = %+v / %+v", m["monitor-helper:vm_stat"], m["monitor-helper:iostat"])
 	}
 	if c := m["monitor-history"]; c.Status != Available || !strings.Contains(c.Reason, "no history recorded yet") {

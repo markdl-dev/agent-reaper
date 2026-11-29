@@ -3,6 +3,7 @@ package policy
 import (
 	"fmt"
 	"math"
+	"path"
 	"strings"
 	"time"
 )
@@ -193,7 +194,14 @@ func monitorPath(raw, what string) (string, error) {
 			return "", errf("%s: path must not contain ..", what)
 		}
 	}
-	return raw, nil
+	if rest, ok := strings.CutPrefix(raw, "~/"); ok {
+		cleaned := path.Clean("/" + rest)
+		if cleaned == "/" {
+			return "~", nil
+		}
+		return "~" + cleaned, nil
+	}
+	return path.Clean(raw), nil
 }
 
 func (p *Policy) applyMonitor(f fileMonitor) error {

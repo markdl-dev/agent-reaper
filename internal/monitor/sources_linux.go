@@ -18,6 +18,7 @@ func DefaultSources() Sources {
 	unsupported := errors.New("sysctl not available on Linux")
 	return Sources{
 		GOOS:         "linux",
+		GOARCH:       runtime.GOARCH,
 		SysctlRaw:    func(string) ([]byte, error) { return nil, unsupported },
 		SysctlUint64: func(string) (uint64, error) { return 0, unsupported },
 		SysctlUint32: func(string) (uint32, error) { return 0, unsupported },

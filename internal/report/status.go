@@ -52,7 +52,8 @@ type StatusJSON struct {
 	Derived     monitor.Derived        `json:"derived"`
 	States      map[string]subjectJSON `json:"states"`
 	Transitions []alert.Event          `json:"transitions"`
-	Events      []alert.Event          `json:"events,omitempty"`
+	Events      []alert.Event          `json:"events"`
+	CapUnmet    bool                   `json:"history_cap_unmet,omitempty"`
 	Settings    map[string][]string    `json:"settings"`
 }
 
@@ -102,8 +103,24 @@ func Status(v monitor.View, home string, docType string) StatusJSON {
 	}
 	return StatusJSON{V: MonitorSchemaVersion, Type: docType, Time: s.Time, Platform: s.Platform, Boot: s.Boot,
 		Overall: v.Overall, Recorded: v.Recorded, Reason: r.String(v.RecordReason), History: hj, Sample: s, Derived: v.Derived,
-		States: states, Transitions: redactEvents(r, tr), Events: redactEvents(r, monitor.RecentEvents(v.History, 20)),
-		Settings: map[string][]string{"non_default": nd}}
+		States: states, Transitions: redactEvents(r, tr), Events: redactEvents(r, recentWithCurrent(v, 20)),
+		CapUnmet: v.CapUnmet, Settings: map[string][]string{"non_default": nd}}
+}
+
+// recentWithCurrent is the recorded events plus, when this sample was
+// recorded, its own transitions (which the history was read before).
+func recentWithCurrent(v monitor.View, n int) []alert.Event {
+	ev := monitor.RecentEvents(v.History, n)
+	if v.Recorded {
+		ev = append(ev, v.Transitions...)
+	}
+	if len(ev) > n {
+		ev = ev[len(ev)-n:]
+	}
+	if ev == nil {
+		ev = []alert.Event{}
+	}
+	return ev
 }
 
 func redactEvents(r *redact.Redactor, ev []alert.Event) []alert.Event {
@@ -141,6 +158,10 @@ func bytesH(v float64) string {
 func pct(v float64) string { return fmt.Sprintf("%.0f%%", v*100) }
 
 func durH(sec float64) string {
+	const maxSec = 100 * 365 * 24 * 3600 // beyond any useful horizon; avoids Duration overflow
+	if math.IsInf(sec, 0) || math.IsNaN(sec) || sec > maxSec {
+		return "more than 100 years"
+	}
 	d := time.Duration(sec * float64(time.Second))
 	switch {
 	case d >= 48*time.Hour:
@@ -206,6 +227,9 @@ func WriteStatusText(w io.Writer, v monitor.View, home string) error {
 	}
 	if v.Recorded {
 		hist += " | recorded"
+		if v.CapUnmet {
+			hist += "; history size cap cannot be met (only young or newest segments remain)"
+		}
 	} else if v.RecordReason != "" {
 		hist += " | not recorded: " + v.RecordReason
 	} else {
@@ -247,6 +271,9 @@ func WriteStatusText(w io.Writer, v monitor.View, home string) error {
 		show(s.OpenFiles.Limit, func(x float64) string { return fmt.Sprintf("%.0f", x) }), show(s.OpenFiles.Share, pct)), monitor.SubjOpenFiles)
 	writeEvents(&b, r, "TRANSITIONS (this sample)", v.Transitions, !v.Recorded)
 	writeEvents(&b, r, "RECENT ALERTS (recorded)", monitor.RecentEvents(v.History, 10), false)
+	if len(v.History.Refused) > 0 {
+		fmt.Fprintf(&b, "History refused: %s\n", r.String(strings.Join(v.History.Refused, ", ")))
+	}
 	if len(v.Settings) > 0 {
 		b.WriteString("Effective non-default monitoring settings: " + r.String(strings.Join(v.Settings, ", ")) + "\n")
 	}
@@ -317,6 +344,8 @@ func WriteWatchLine(w io.Writer, v monitor.View, home string) error {
 	}
 	if !v.Recorded {
 		parts = append(parts, "[not recorded: "+v.RecordReason+"]")
+	} else if v.CapUnmet {
+		parts = append(parts, "[history cap cannot be met]")
 	}
 	if s.Overrun {
 		parts = append(parts, "[overrun: "+strings.Join(s.BudgetReasons, ",")+"]")

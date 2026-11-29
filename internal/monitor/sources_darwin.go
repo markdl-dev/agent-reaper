@@ -16,6 +16,7 @@ import (
 func DefaultSources() Sources {
 	return Sources{
 		GOOS:         "darwin",
+		GOARCH:       runtime.GOARCH,
 		SysctlRaw:    func(n string) ([]byte, error) { return unix.SysctlRaw(n) },
 		SysctlUint64: func(n string) (uint64, error) { return unix.SysctlUint64(n) },
 		SysctlUint32: unix.SysctlUint32,

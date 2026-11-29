@@ -1,6 +1,8 @@
 package alert
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -320,5 +322,22 @@ func TestEventsCarryThreshold(t *testing.T) {
 	_, ev := run(t, []Observation{{Subject: "load", Readable: true, Cond: load.Eval(4.5), Value: 4.5, WarnThreshold: 2.0, CritThreshold: 4.0, Host: true}}, time.Minute)
 	if len(ev) != 1 || ev[0].Threshold != 4.0 {
 		t.Fatalf("events = %+v, want threshold of the entered tier", ev)
+	}
+}
+
+// Review pass 1: the persisted interval is in seconds, like every other
+// duration in history records.
+func TestStateJSONIntervalSeconds(t *testing.T) {
+	st, _ := Evaluate(params(), State{}, []Observation{num("load", load, 2.5)}, Clock{Now: t0, Boot: "b1", Interval: 90 * time.Second})
+	b, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"interval":90`) {
+		t.Fatalf("state JSON = %s, want interval in seconds", b)
+	}
+	var back State
+	if err := json.Unmarshal(b, &back); err != nil || back.Interval != 90*time.Second || back.Subjects["load"].Tier != Warning {
+		t.Fatalf("round trip = %+v %v", back, err)
 	}
 }
