@@ -27,7 +27,11 @@ func DefaultSources() Sources {
 				return FSInfo{}, err
 			}
 			bs := uint64(st.Bsize)
-			return FSInfo{Total: st.Blocks * bs, Free: st.Bfree * bs, Avail: st.Bavail * bs}, nil
+			var ps unix.Stat_t
+			if err := unix.Stat(path, &ps); err != nil {
+				return FSInfo{}, err
+			}
+			return FSInfo{Total: st.Blocks * bs, Free: st.Bfree * bs, Avail: st.Bavail * bs, Dev: uint64(ps.Dev)}, nil
 		},
 		ReadFile: os.ReadFile,
 		Sleep:    sleepCtx,

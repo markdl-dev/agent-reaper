@@ -59,7 +59,7 @@ func Derive(cur Sample, past []Sample, rateWindow time.Duration) Derived {
 			}
 			for j := range usable[i].Filesystems {
 				pf := &usable[i].Filesystems[j]
-				if pf.Key == f.Key && pf.Available.OK() && (base == nil || usable[i].Time.Before(baseTime)) {
+				if pf.Key == f.Key && pf.Device == f.Device && pf.Available.OK() && (base == nil || usable[i].Time.Before(baseTime)) {
 					base, baseTime = pf, usable[i].Time
 				}
 			}

@@ -339,3 +339,20 @@ func TestPruneBoundedPerCall(t *testing.T) {
 		t.Fatalf("deleted %d, want %d per call", len(res.Deleted), maxPruneCalls)
 	}
 }
+
+// Review pass 5: an oversized segment is damaged, never read by its length.
+func TestOversizedSegmentNotRead(t *testing.T) {
+	state, _ := stateDir(t)
+	s := mustWrite(t, state)
+	s.Append(SeriesSample, day0, []byte(`{"a":1}`))
+	p := filepath.Join(state, DirName, "s-20261120-0001.jsonl")
+	f, _ := os.OpenFile(p, os.O_WRONLY|os.O_APPEND, 0)
+	f.Truncate(maxSegment + MaxLine + 4096) // sparse; the test owns this file
+	f.Close()
+	r, _ := Open(state)
+	defer r.Close()
+	got, _ := r.Read(SeriesSample, day0)
+	if got.Damaged != 1 || len(got.Lines) != 0 {
+		t.Fatalf("oversized read = damaged %d lines %d", got.Damaged, len(got.Lines))
+	}
+}

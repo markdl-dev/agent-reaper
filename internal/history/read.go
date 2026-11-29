@@ -40,7 +40,14 @@ func (s *Store) Read(series byte, since time.Time) (Lines, error) {
 			out.Refused = append(out.Refused, sg.name)
 			continue
 		}
-		data, err := io.ReadAll(io.LimitReader(f, st.Size+MaxLine))
+		if st.Size > maxSegment+MaxLine {
+			// Segments roll over at maxSegment; a larger one is damaged and is
+			// never read into memory by its on-disk length.
+			f.Close()
+			out.Damaged++
+			continue
+		}
+		data, err := io.ReadAll(io.LimitReader(f, maxSegment+MaxLine))
 		f.Close()
 		if err != nil {
 			out.Refused = append(out.Refused, sg.name)

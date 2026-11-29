@@ -152,8 +152,8 @@ func IsStale(p Params, prev State, c Clock) bool {
 	if prev.Time.IsZero() {
 		return false
 	}
-	if prev.Boot != c.Boot {
-		return true
+	if prev.Boot != c.Boot || prev.Boot == "" || c.Boot == "" {
+		return true // another boot, or a boot that cannot be identified
 	}
 	bound := p.MaxGap
 	if 2*prev.Interval > bound {

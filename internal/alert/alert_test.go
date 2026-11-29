@@ -341,3 +341,12 @@ func TestStateJSONIntervalSeconds(t *testing.T) {
 		t.Fatalf("round trip = %+v %v", back, err)
 	}
 }
+
+// Review pass 5: an unidentifiable boot never carries state across.
+func TestEmptyBootIsStale(t *testing.T) {
+	st, _ := Evaluate(params(), State{}, []Observation{num("load", load, 2.5)}, Clock{Now: t0, Boot: "", Interval: time.Minute})
+	next, ev := Evaluate(params(), st, []Observation{num("load", load, 2.5)}, Clock{Now: t0.Add(time.Minute), Boot: "", Interval: time.Minute})
+	if !next.Stale || len(ev) != 1 {
+		t.Fatalf("empty boot: stale=%v events=%+v", next.Stale, ev)
+	}
+}

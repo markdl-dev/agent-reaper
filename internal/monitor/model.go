@@ -133,8 +133,12 @@ type Swap struct {
 // Filesystem is one monitored filesystem (FR-007). Key identifies it across
 // samples; Path is redacted for display by the renderers.
 type Filesystem struct {
-	Key       string `json:"key"`
-	Path      string `json:"path"`
+	Key  string `json:"key"`
+	Path string `json:"path"`
+	// Device identifies the filesystem actually mounted at Path, so rates are
+	// never computed across a different filesystem (for example after an
+	// unmount leaves the bare mount-point directory).
+	Device    uint64 `json:"device,omitempty"`
 	Total     Value  `json:"total"`
 	Free      Value  `json:"free"`
 	Available Value  `json:"available"`

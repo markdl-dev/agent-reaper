@@ -13,7 +13,7 @@ func defaults() policy.Thresholds { return policy.Default().Monitor.Thresholds }
 
 func healthy() Sample {
 	return Sample{
-		Time: fixedNow, Boot: "b", CPUs: 10,
+		Time: fixedNow, Boot: "b", CPUs: 10, Platform: "darwin/arm64",
 		Load: Load{Num(1), Num(1), Num(1)},
 		Memory: Memory{Physical: Num(16e9), Available: Num(8e9), AvailableShare: Num(0.5), Pressure: Cat("normal"),
 			Compressed: Num(1e9), Wired: Num(2e9), WiredShare: Num(0.125)},

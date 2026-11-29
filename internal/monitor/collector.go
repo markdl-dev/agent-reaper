@@ -8,7 +8,7 @@ import (
 )
 
 // FSInfo is a filesystem's capacity from statfs.
-type FSInfo struct{ Total, Free, Avail uint64 }
+type FSInfo struct{ Total, Free, Avail, Dev uint64 }
 
 // Sources are the read-only host interfaces the collector uses. Tests inject
 // fakes; DefaultSources returns the real ones for the platform.
@@ -416,6 +416,7 @@ func (c *HostCollector) filesystems() []Filesystem {
 			continue
 		}
 		f := fsMissing(t, "")
+		f.Device = fi.Dev
 		f.Total, f.Free, f.Available = Num(float64(fi.Total)), Num(float64(fi.Free)), Num(float64(fi.Avail))
 		f.FreeShare = Num(float64(fi.Avail) / float64(fi.Total))
 		out = append(out, f)

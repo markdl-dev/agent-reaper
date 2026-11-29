@@ -80,3 +80,20 @@ func TestSwapoutsGrewSameBootOnly(t *testing.T) {
 		t.Fatalf("grew = %+v", d.SwapoutsGrew)
 	}
 }
+
+// Review pass 5: a different filesystem at the same path (an unmount left the
+// bare mount point) never yields a fill rate.
+func TestFillRateRequiresSameDevice(t *testing.T) {
+	now := fixedNow
+	past := fsSample(now.Add(-30*time.Minute), 600e9, "b", 0)
+	past.Filesystems[0].Device = 7
+	cur := fsSample(now, 500e9, "b", 0)
+	cur.Filesystems[0].Device = 9
+	if f, _ := Derive(cur, []Sample{past}, time.Hour).FS("~"); f.FillRate.OK() {
+		t.Fatalf("rate across devices = %+v", f.FillRate)
+	}
+	cur.Filesystems[0].Device = 7
+	if f, _ := Derive(cur, []Sample{past}, time.Hour).FS("~"); !f.FillRate.OK() {
+		t.Fatalf("same device = %+v", f.FillRate)
+	}
+}

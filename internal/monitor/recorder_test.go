@@ -217,3 +217,19 @@ func TestRecorderSeesFarFutureRecords(t *testing.T) {
 		t.Fatalf("older sample after a 3-day clock jump = %+v", res)
 	}
 }
+
+// Review pass 5: a syntactically valid but incomplete record is skipped and
+// never becomes the latest state.
+func TestIncompleteRecordSkipped(t *testing.T) {
+	d := privateState(t)
+	r := recorder(d)
+	r.Record(at(0), loadObs(2.5))
+	seg := filepath.Join(d.Path, history.DirName, "s-"+fixedNow.Format("20060102")+"-0001.jsonl")
+	f, _ := os.OpenFile(seg, os.O_WRONLY|os.O_APPEND, 0)
+	f.WriteString(`{"v":1,"type":"sample","boot":"b","sample":{"time":"` + fixedNow.Add(time.Minute).Format(time.RFC3339) + `","boot":"b"}}` + "\n")
+	f.Close()
+	v := OpenHistory(d.Path, fixedNow.Add(-time.Hour), fixedNow.Add(time.Hour))
+	if v.Records != 1 || v.Skipped != 1 || v.Latest == nil || !v.Latest.Sample.Time.Equal(fixedNow) {
+		t.Fatalf("history = records %d skipped %d latest %+v", v.Records, v.Skipped, v.Latest)
+	}
+}

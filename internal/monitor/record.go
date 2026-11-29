@@ -3,6 +3,7 @@ package monitor
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"sort"
 	"time"
 
@@ -55,8 +56,7 @@ func LoadHistory(st *history.Store, since, now time.Time) HistoryView {
 	var recs []Record
 	for _, ln := range lines.Lines {
 		var r Record
-		if err := json.Unmarshal(ln, &r); err != nil || r.V != RecordVersion || r.Type != "sample" ||
-			r.Sample.Time.IsZero() || r.Sample.Time.After(now) || r.Boot != r.Sample.Boot {
+		if err := json.Unmarshal(ln, &r); err != nil || !validRecord(r) || r.Sample.Time.After(now) {
 			v.Skipped++
 			continue
 		}
@@ -89,6 +89,26 @@ func LoadHistory(st *history.Store, since, now time.Time) HistoryView {
 		}
 	}
 	return v
+}
+
+// validRecord checks the invariants of a recorded sample before it is
+// trusted (FR-027): version and type, consistent boot and time in sample and
+// state, a platform, a finite non-negative interval, a state map and valid
+// value availabilities.
+func validRecord(r Record) bool {
+	if r.V != RecordVersion || r.Type != "sample" || r.Sample.Time.IsZero() || r.Sample.Platform == "" ||
+		r.Boot != r.Sample.Boot || r.State.Boot != r.Boot || !r.State.Time.Equal(r.Sample.Time) ||
+		r.State.Subjects == nil || r.Interval < 0 || math.IsNaN(r.Interval) || math.IsInf(r.Interval, 0) {
+		return false
+	}
+	for _, m := range r.Sample.Metrics() {
+		switch m.Value.Avail {
+		case Avail, Unavailable, InsufficientHx, NotApplicable:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // OpenHistory opens history read-only for display; an absent directory is
