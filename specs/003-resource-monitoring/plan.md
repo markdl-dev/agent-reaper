@@ -186,11 +186,14 @@ the pruner are isolated in single files so the static guards can pin them.
 
 Constitution v1.1.0 permits one feature → parent issue #3 → several independently safe PRs.
 Every PR references #3 without a closing keyword, and needs required CI on its exact head plus an
-independent full review loop. Issue #3 closes only after aggregate acceptance. The tasks phase
-fills in the exact task IDs below.
+independent full review loop. Issue #3 closes only after aggregate acceptance.
+
+Exact task IDs from `tasks.md`: A = T001–T030, B = T031–T042, C = T043–T055, aggregate
+acceptance = T056.
 
 ### Increment A — Host metrics, alert state, history, `status` and `watch` (PR 1)
 
+- **Tasks**: T001–T030.
 - **Scope**:
   - The `[monitor]` core policy keys and thresholds, with the fingerprint regression test.
   - darwin and linux host collectors (load, CPU, memory, pressure, compressor, wired, swap,
@@ -236,6 +239,7 @@ fills in the exact task IDs below.
 
 ### Increment B — Agent-process resources and kernel-zone counter (PR 2)
 
+- **Tasks**: T031–T042.
 - **Scope**:
   - The agent view: per-harness totals, top lists, bounded open-file counts, runaway flags, the
     F02-aligned candidate and suggestion text, and persistent high CPU from history.
@@ -264,6 +268,7 @@ fills in the exact task IDs below.
 
 ### Increment C — Growth targets and the loopback OpenClaw probe (PR 3)
 
+- **Tasks**: T043–T055.
 - **Scope**:
   - Growth targets: policy keys, walker, measurement alongside `watch`, growth series, baselines,
     top growers, and display in `status`.
@@ -290,6 +295,8 @@ fills in the exact task IDs below.
   keys fail closed again.
 
 ### Aggregate whole-feature acceptance (closes issue #3)
+
+Task T056.
 
 After A, B and C are merged, run the following on the resulting `main`:
 
