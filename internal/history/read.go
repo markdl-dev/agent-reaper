@@ -1,0 +1,72 @@
+package history
+
+import (
+	"bytes"
+	"io"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// Lines is the result of reading history.
+type Lines struct {
+	Lines      [][]byte // complete lines, oldest first
+	Damaged    int      // incomplete or over-long lines that are not the in-progress tail
+	InProgress bool     // the newest segment ends with an incomplete line (a write in flight)
+	Refused    []string // segments that failed their safety checks and were not read
+}
+
+// Read returns the complete lines of series from segments whose UTC day is
+// on or after since's day. It takes no lock (status reads concurrently with
+// watch): an incomplete final line of the newest segment is reported as in
+// progress, any other incomplete line as damaged (FR-027). Segments failing
+// their checks are listed in Refused and not read.
+func (s *Store) Read(series byte, since time.Time) (Lines, error) {
+	var out Lines
+	segs, err := s.segments(series)
+	if err != nil {
+		return out, err
+	}
+	sinceDay := utcDay(since)
+	for i, sg := range segs {
+		if sg.day.Before(sinceDay) && i != len(segs)-1 {
+			continue
+		}
+		f, st, err := s.openSegment(sg.name, unix.O_RDONLY)
+		if err != nil {
+			if isNotExist(err) {
+				continue // pruned concurrently
+			}
+			out.Refused = append(out.Refused, sg.name)
+			continue
+		}
+		data, err := io.ReadAll(io.LimitReader(f, st.Size+MaxLine))
+		f.Close()
+		if err != nil {
+			out.Refused = append(out.Refused, sg.name)
+			continue
+		}
+		newest := i == len(segs)-1
+		for len(data) > 0 {
+			j := bytes.IndexByte(data, '\n')
+			if j < 0 {
+				if newest && len(data) <= MaxLine {
+					out.InProgress = true
+				} else {
+					out.Damaged++
+				}
+				break
+			}
+			ln := data[:j]
+			data = data[j+1:]
+			switch {
+			case len(ln) == 0:
+			case len(ln)+1 > MaxLine:
+				out.Damaged++
+			default:
+				out.Lines = append(out.Lines, ln)
+			}
+		}
+	}
+	return out, nil
+}
