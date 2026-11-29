@@ -9,12 +9,10 @@ authorized plan. `scan`, `explain`, `status`, `report`, `doctor`, and the dashbo
 actions enabled MUST NOT send signals, delete or move files, run Git commands that change
 state, fetch from remotes, or push. Read-only behaviour MUST be proven by tests, not by naming.
 
-Stopping a read-only helper process that a command itself started, when that helper exceeds its
-time limit or the command is interrupted, is not a signal to a host workload.
-
-**Monitoring-history exception.** `watch` is an explicit, foreground monitoring command. It may
-mutate the host filesystem in exactly one place: the dedicated monitoring-history directory
-inside the tool's private state directory. There it may:
+**Monitoring-history exception.** `watch` is an explicit, foreground monitoring command. Apart from
+creating the private state directory and its existing state-lock file when they are absent (as
+the plan workflow already does), it may mutate the host filesystem only in the dedicated
+monitoring-history directory inside the private state directory. There it may:
 
 - create that directory;
 - create history segment files and append complete records to them;
@@ -29,8 +27,8 @@ These writes and deletions are host filesystem mutations and MUST be treated as 
 - Recording is serialized by the state lock.
 
 `watch` MUST NOT delete, rename or truncate anything else. That covers the audit ledger, plans
-and any file outside that directory. It MUST NOT signal any process other than helpers it
-started itself.
+and any file outside that directory. Its signalling is restricted exactly as for the observe
+commands named above.
 
 Every other command, page and scheduled job remains bound by the rule above. Tests MUST prove
 that neighbouring files, plans, audit records and targets outside the directory cannot be
@@ -46,6 +44,16 @@ useful without unbounded disk growth, and the exception is kept narrow, explicit
 Every mutation MUST be the execution of a persisted plan that lists exact targets, identity
 snapshots, reasons, evidence and the policy digest, and that the operator authorized by plan
 identifier and digest. Execution MUST NOT add, broaden or substitute targets; it may only skip.
+
+Two kinds of write are not plan executions:
+
+- the bookkeeping that the plan workflow itself requires (persisting plans and writing audit
+  records);
+- the bounded monitoring-history maintenance permitted by Principle I.
+
+Apart from removing a temporary file that the same atomic write created moments earlier, the
+latter is the only deletion permitted outside plan execution. It never touches workloads, user
+data, plans, audit records or any file outside the monitoring-history directory.
 
 Rationale: a confirmation that differs from what runs is not consent.
 

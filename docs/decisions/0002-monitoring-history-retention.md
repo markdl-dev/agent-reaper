@@ -3,8 +3,8 @@
 - Status: accepted (2026-11-29)
 - Decider: project owner (Mark). He approved the recommended narrow amendment, which was
   presented with its alternatives.
-- Amends: constitution Principle I (v1.1.0 → v1.2.0, MINOR: it materially expands what one
-  command may do). Nothing else is changed.
+- Amends: constitution Principles I and II (v1.1.0 → v1.2.0, MINOR: it materially expands what
+  one command may do). Nothing else is changed.
 
 ## Context
 
@@ -25,10 +25,12 @@ writing the tool's own plan and ledger files.
 
 ## Decision
 
-1. `watch` may mutate the host filesystem in exactly one place: the dedicated
-   monitoring-history directory inside the private state directory. There it may create the
-   directory, create and append to its own segment files, and delete only its own segments that
-   have expired under retention or exceed the size cap.
+1. `watch` may mutate the host filesystem only in the dedicated monitoring-history directory
+   inside the private state directory. There it may create the directory, create and append to
+   its own segment files, and delete only its own segments that have expired under retention or
+   exceed the size cap. Beyond that, it may create the private state directory and its existing
+   lock file when they are absent, exactly as the plan workflow does. Recording needs the state
+   lock.
 2. This is treated as a host filesystem mutation, not explained away as "private state":
    - names and paths are allow-listed and bounded;
    - symbolic links, path escapes, unexpected owners and unexpected file types are refused;
@@ -39,8 +41,14 @@ writing the tool's own plan and ledger files.
    anything outside the history directory. Every other observe command remains non-writing.
 4. Tests must prove that neighbouring files, plans, audit records and outside targets cannot be
    deleted. Destructive tests use disposable fixtures only.
-5. The same amendment states something F01 already did: stopping a read-only helper that a
-   command itself started, on timeout or interrupt, is not a signal to a host workload.
+5. Principle II ("every mutation executes a persisted plan") now states two kinds of write that
+   are not plan executions:
+   - the bookkeeping the plan workflow requires (persisting plans, writing audit records);
+   - this monitoring-history maintenance.
+
+   Apart from removing a temporary file that the same atomic write just created, the latter is the
+   only deletion permitted outside plan execution. The product plan's safety
+   contract SC-2 is read accordingly; the constitution takes precedence.
 6. Whether a scheduled job may run `watch` is decided by the scheduler feature (F08), under this
    principle.
 

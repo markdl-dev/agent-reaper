@@ -29,12 +29,12 @@ resolution arguments live with each review.
 | DR-002 | 2026-11-28 | review workflow | Reviewer model for project reviews | Mark explicit | verified | cleared |
 | DR-003 | 2026-11-28 | F02 | Deliver F02 in three increments | Pre-delegation implementer choice (within DR-001) | verified | n/a |
 | DR-004 | 2026-11-29 | F02 acceptance | Close an SC-001 evidence gap with a test-only task (T067) | Pre-delegation implementer choice | verified | cleared |
-| DR-005 | 2026-11-29 | F03 / governance | `watch` may prune its own expired monitoring history (constitution v1.2.0) | Recommendation approved | approved; implementing | cleared on merge of the governance PR |
+| DR-005 | 2026-11-29 | F03 / governance | `watch` may prune its own expired monitoring history (constitution v1.2.0, Principles I and II) | Recommendation approved | approved; implementing | cleared on merge of the governance PR |
 | DR-006 | 2026-11-29 | F03 | `status` and `doctor` write nothing; only `watch` records | Delegated project choice | implementing | n/a |
 | DR-007 | 2026-11-29 | F03 | Generic, relative default alert thresholds | Delegated project choice | implementing | n/a |
 | DR-008 | 2026-11-29 | F03 | Deliver F03 in three increments (A host + history, B agents + kernel zone, C growth + probe) | Delegated project choice | implementing | n/a |
 | DR-009 | 2026-11-29 | F03 | Growth measurements in a separate, retention-only series | Delegated project choice | implementing | n/a |
-| DR-010 | 2026-11-29 | governance | State in Principle I that stopping a command's own timed-out helper is not a signal to a host workload | Delegated project choice (in the DR-005 amendment) | approved; implementing | n/a |
+| DR-010 | 2026-11-29 | governance | Proposal: state in Principle I that stopping a command's own timed-out helper is not a signal to a host workload | Needs Mark explicit (security policy is outside the delegation) | proposed; deferred to owner review | open (non-blocking) |
 
 ## Entries
 
@@ -109,8 +109,9 @@ resolution arguments live with each review.
 - **Trigger and evidence:** F03's bounded history (default 14 days, 64 MiB) needs retention.
   Principle I forbade deleting files outside plan execution. The independent analysis of the
   F03 artifacts (2026-11-29) rated relying on an interpretation as CRITICAL.
-- **Decision and rationale:** a narrow constitution amendment, v1.2.0. It is MINOR because it
-  expands what one command may do; see [ADR 0002](0002-monitoring-history-retention.md).
+- **Decision and rationale:** a narrow constitution amendment, v1.2.0, to Principles I and II. It
+  is MINOR because it expands what one command may do; see
+  [ADR 0002](0002-monitoring-history-retention.md).
   - Only `watch` may append its own history.
   - It may delete only its own expired or over-cap segments, inside the dedicated history
     directory.
@@ -186,14 +187,21 @@ resolution arguments live with each review.
   store).
 - **Revisit if:** growth history becomes large enough to need its own cap.
 
-### DR-010 — Stopping a command's own timed-out helper is not a signal to a host workload
+### DR-010 — Proposal: stopping a command's own timed-out helper is not a signal to a host workload
 
-- **Trigger:** the F03 analysis noted that bounded helpers (stopped on timeout since F01)
-  conflict with the letter of "MUST NOT send signals".
-- **Decision and rationale:** state this existing practice explicitly in Principle I, in the same
-  amendment as DR-005. It covers only helpers the command itself started.
-- **Alternatives:** leaving it implicit; rejected because the governance text would contradict
-  shipped behaviour.
-- **Authority:** delegated project choice.
-- **Status:** approved, in the governance PR.
-- **Revisit if:** any command needs to stop a process it did not start.
+- **Trigger:** the F03 analysis noted a conflict with the letter of "MUST NOT send signals":
+  every bounded read-only helper has been stopped on timeout since F01, through the trusted helper
+  runner's time limit.
+- **Proposal:** state this existing practice explicitly in Principle I. It would cover only
+  helpers the command itself started, on timeout or interrupt.
+- **Why it is not decided here:** changing binding security policy is outside the 2026-11-29
+  delegation. A draft was left out of the v1.2.0 amendment, at the independent review's
+  suggestion, so that amendment contains only what the owner approved.
+- **Current behaviour:** unchanged. Helpers keep their time limits, as accepted in the F01 and F02
+  reviews. F03 specifications describe this behaviour without relying on new governance text.
+- **Alternatives:**
+  - leaving the text implicit (the current state);
+  - removing helper time limits; rejected as unsafe, because a hung helper would hang the tool.
+- **Authority needed:** Mark explicit.
+- **Status:** proposed; deferred to owner review. The blocker is open but blocks nothing.
+- **Revisit:** at the owner's next governance review.
