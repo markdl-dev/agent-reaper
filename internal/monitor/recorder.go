@@ -31,13 +31,21 @@ type RecordResult struct {
 	State    alert.State
 	Events   []alert.Event
 	Prune    history.PruneResult
+	// View is the evaluation computed under the lock from the re-read
+	// history (set when recorded).
+	View *View
 }
+
+// Evaluator derives observations for a sample from history read under the
+// lock (so history-dependent values such as swap-out growth and fill rate
+// are never computed from a stale read).
+type Evaluator func(s Sample, hv HistoryView) View
 
 // Record takes the state lock without waiting, re-reads the latest recorded
 // alert state under it, evaluates obs, appends the record, prunes and
 // releases. A busy lock or a failed history check records nothing and
 // changes no state.
-func (r *Recorder) Record(s Sample, obs []alert.Observation) RecordResult {
+func (r *Recorder) Record(s Sample, eval Evaluator) RecordResult {
 	if s.Boot == "" {
 		// Without a boot identity, state could be carried across a reboot;
 		// such samples are shown but never recorded.
@@ -72,7 +80,8 @@ func (r *Recorder) Record(s Sample, obs []alert.Observation) RecordResult {
 		// older sample would regress state and history order.
 		return RecordResult{Reason: "a newer sample is already recorded (another watch is running, or the clock moved back)"}
 	}
-	next, events := alert.Evaluate(r.Params, view.LatestState(), obs, alert.Clock{Now: s.Time, Boot: s.Boot, Interval: r.Interval})
+	v := eval(s, view)
+	next, events := alert.Evaluate(r.Params, view.LatestState(), v.Observations, alert.Clock{Now: s.Time, Boot: s.Boot, Interval: r.Interval})
 	rec := Record{V: RecordVersion, Type: "sample", Interval: r.Interval.Seconds(), Boot: s.Boot, Sample: s, Events: events, State: next}
 	if rec.Events == nil {
 		rec.Events = []alert.Event{}
@@ -85,7 +94,8 @@ func (r *Recorder) Record(s Sample, obs []alert.Observation) RecordResult {
 		return RecordResult{Reason: err.Error()}
 	}
 	pr, err := st.Prune(s.Time, r.Retention, r.Cap)
-	res := RecordResult{Recorded: true, State: next, Events: events, Prune: pr}
+	v.State, v.Transitions, v.Overall = next, events, alert.Overall(next)
+	res := RecordResult{Recorded: true, State: next, Events: events, Prune: pr, View: &v}
 	if err != nil {
 		res.Reason = "recorded; pruning failed: " + err.Error()
 	}

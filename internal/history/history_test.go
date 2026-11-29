@@ -356,3 +356,17 @@ func TestOversizedSegmentNotRead(t *testing.T) {
 		t.Fatalf("oversized read = damaged %d lines %d", got.Damaged, len(got.Lines))
 	}
 }
+
+// Review pass 9: a failing segment outside the read window is still refused.
+func TestReadChecksSkippedSegments(t *testing.T) {
+	state, outside := stateDir(t)
+	s := mustWrite(t, state)
+	s.Append(SeriesSample, day0.Add(10*24*time.Hour), []byte(`{"a":1}`))
+	os.Symlink(outside, filepath.Join(state, DirName, "s-20261101-0001.jsonl"))
+	r, _ := Open(state)
+	defer r.Close()
+	got, _ := r.Read(SeriesSample, day0.Add(10*24*time.Hour))
+	if len(got.Refused) != 1 || got.Refused[0] != "s-20261101-0001.jsonl" || len(got.Lines) != 1 {
+		t.Fatalf("read = %+v", got)
+	}
+}

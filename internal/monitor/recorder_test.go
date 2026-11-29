@@ -48,11 +48,11 @@ func at(i int) Sample {
 func TestRecorderAppendsAndCarriesState(t *testing.T) {
 	d := privateState(t)
 	r := recorder(d)
-	res := r.Record(at(0), loadObs(2.5))
+	res := r.Record(at(0), fixed(loadObs(2.5)))
 	if !res.Recorded || len(res.Events) != 1 || res.Events[0].To != "warning" {
 		t.Fatalf("first = %+v", res)
 	}
-	res = r.Record(at(1), loadObs(2.5))
+	res = r.Record(at(1), fixed(loadObs(2.5)))
 	if !res.Recorded || len(res.Events) != 0 || res.State.Subjects[SubjLoad].Tier != alert.Warning {
 		t.Fatalf("second (state re-read from history) = %+v", res)
 	}
@@ -68,7 +68,7 @@ func TestRecorderLockBusyRecordsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res := recorder(d).Record(at(0), loadObs(2.5))
+	res := recorder(d).Record(at(0), fixed(loadObs(2.5)))
 	lock.Release()
 	if res.Recorded || !strings.Contains(res.Reason, "busy") {
 		t.Fatalf("busy = %+v", res)
@@ -87,7 +87,7 @@ func TestRecorderHistoryCheckFailureWritesNothing(t *testing.T) {
 	if err := os.Link(outside, filepath.Join(d.Path, history.DirName, name)); err != nil {
 		t.Fatal(err)
 	}
-	res := recorder(d).Record(at(0), loadObs(2.5))
+	res := recorder(d).Record(at(0), fixed(loadObs(2.5)))
 	if res.Recorded || !strings.Contains(res.Reason, "checks") {
 		t.Fatalf("hard-linked segment = %+v", res)
 	}
@@ -102,7 +102,7 @@ func TestRecorderHistoryCheckFailureWritesNothing(t *testing.T) {
 func TestConcurrentRecorders(t *testing.T) {
 	d := privateState(t)
 	r := recorder(d)
-	r.Record(at(0), loadObs(2.5)) // warning
+	r.Record(at(0), fixed(loadObs(2.5))) // warning
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	recorded, refused := 0, 0
@@ -111,7 +111,7 @@ func TestConcurrentRecorders(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for try := 0; try < 200; try++ {
-				res := r.Record(at(1), loadObs(2.5))
+				res := r.Record(at(1), fixed(loadObs(2.5)))
 				mu.Lock()
 				switch {
 				case res.Recorded:
@@ -142,10 +142,10 @@ func TestConcurrentRecorders(t *testing.T) {
 func TestRecorderRefusesOlderSample(t *testing.T) {
 	d := privateState(t)
 	r := recorder(d)
-	if res := r.Record(at(5), loadObs(1)); !res.Recorded {
+	if res := r.Record(at(5), fixed(loadObs(1))); !res.Recorded {
 		t.Fatal(res.Reason)
 	}
-	res := r.Record(at(4), loadObs(2.5))
+	res := r.Record(at(4), fixed(loadObs(2.5)))
 	if res.Recorded || !strings.Contains(res.Reason, "newer sample") {
 		t.Fatalf("older sample = %+v", res)
 	}
@@ -155,11 +155,11 @@ func TestRecorderRefusesOlderSample(t *testing.T) {
 func TestRecorderPreflightsGrowthSegments(t *testing.T) {
 	d := privateState(t)
 	r := recorder(d)
-	r.Record(at(0), loadObs(1))
+	r.Record(at(0), fixed(loadObs(1)))
 	outside := filepath.Join(t.TempDir(), "outside")
 	os.WriteFile(outside, []byte("x\n"), 0o600)
 	os.Symlink(outside, filepath.Join(d.Path, history.DirName, "g-20261101-0001.jsonl"))
-	res := r.Record(at(1), loadObs(1))
+	res := r.Record(at(1), fixed(loadObs(1)))
 	if res.Recorded || !strings.Contains(res.Reason, "g-20261101-0001.jsonl") {
 		t.Fatalf("unsafe growth segment = %+v", res)
 	}
@@ -175,7 +175,7 @@ func TestLoadHistoryBootReversalSkipped(t *testing.T) {
 	for i, boot := range []string{"A", "B", "A", "B"} {
 		s := at(i)
 		s.Boot = boot
-		if res := r.Record(s, loadObs(1)); !res.Recorded {
+		if res := r.Record(s, fixed(loadObs(1))); !res.Recorded {
 			t.Fatal(res.Reason)
 		}
 	}
@@ -189,7 +189,7 @@ func TestLoadHistoryBootReversalSkipped(t *testing.T) {
 // display, with the reason.
 func TestLoadHistoryRefusedIsUnavailable(t *testing.T) {
 	d := privateState(t)
-	recorder(d).Record(at(0), loadObs(1))
+	recorder(d).Record(at(0), fixed(loadObs(1)))
 	seg := filepath.Join(d.Path, history.DirName, "s-"+fixedNow.Format("20060102")+"-0001.jsonl")
 	os.Chmod(seg, 0o644)
 	v := OpenHistory(d.Path, fixedNow.Add(-time.Hour), fixedNow.Add(time.Hour))
@@ -211,10 +211,10 @@ func TestSamplePlatformIncludesArch(t *testing.T) {
 func TestRecorderSeesFarFutureRecords(t *testing.T) {
 	d := privateState(t)
 	r := recorder(d)
-	if res := r.Record(at(3*24*60), loadObs(1)); !res.Recorded {
+	if res := r.Record(at(3*24*60), fixed(loadObs(1))); !res.Recorded {
 		t.Fatal(res.Reason)
 	}
-	res := r.Record(at(0), loadObs(1))
+	res := r.Record(at(0), fixed(loadObs(1)))
 	if res.Recorded || !strings.Contains(res.Reason, "newer sample") {
 		t.Fatalf("older sample after a 3-day clock jump = %+v", res)
 	}
@@ -225,7 +225,7 @@ func TestRecorderSeesFarFutureRecords(t *testing.T) {
 func TestIncompleteRecordSkipped(t *testing.T) {
 	d := privateState(t)
 	r := recorder(d)
-	r.Record(at(0), loadObs(2.5))
+	r.Record(at(0), fixed(loadObs(2.5)))
 	seg := filepath.Join(d.Path, history.DirName, "s-"+fixedNow.Format("20060102")+"-0001.jsonl")
 	f, _ := os.OpenFile(seg, os.O_WRONLY|os.O_APPEND, 0)
 	f.WriteString(`{"v":1,"type":"sample","boot":"b","sample":{"time":"` + fixedNow.Add(time.Minute).Format(time.RFC3339) + `","boot":"b"}}` + "\n")
@@ -241,13 +241,13 @@ func TestIncompleteRecordSkipped(t *testing.T) {
 func TestRecorderRefusesEmptyBoot(t *testing.T) {
 	d := privateState(t)
 	r := recorder(d)
-	r.Record(at(0), loadObs(2.5))
+	r.Record(at(0), fixed(loadObs(2.5)))
 	s := at(1)
 	s.Boot = ""
-	if res := r.Record(s, loadObs(2.5)); res.Recorded || !strings.Contains(res.Reason, "boot identity") {
+	if res := r.Record(s, fixed(loadObs(2.5))); res.Recorded || !strings.Contains(res.Reason, "boot identity") {
 		t.Fatalf("empty boot = %+v", res)
 	}
-	if res := r.Record(at(2), loadObs(2.5)); !res.Recorded || len(res.Events) != 0 {
+	if res := r.Record(at(2), fixed(loadObs(2.5))); !res.Recorded || len(res.Events) != 0 {
 		t.Fatalf("after empty boot = %+v (state must continue)", res)
 	}
 }
@@ -298,5 +298,26 @@ func TestStateIntervalMismatchRejected(t *testing.T) {
 	r.State.Interval = 30 * 24 * time.Hour
 	if validRecord(r) {
 		t.Fatal("mismatched state interval accepted")
+	}
+}
+
+// fixed returns an evaluator that ignores history and yields obs.
+func fixed(obs []alert.Observation) Evaluator {
+	return func(s Sample, hv HistoryView) View { return View{Sample: s, Observations: obs} }
+}
+
+// Review pass 9: observations are computed from history re-read under the
+// lock, so a concurrent recorder's newer data is seen.
+func TestRecorderEvaluatesUnderLock(t *testing.T) {
+	d := privateState(t)
+	r := recorder(d)
+	r.Record(at(0), fixed(loadObs(1)))
+	var seen int
+	res := r.Record(at(1), func(s Sample, hv HistoryView) View {
+		seen = hv.Records
+		return View{Sample: s, Observations: loadObs(1)}
+	})
+	if !res.Recorded || seen != 1 || res.View == nil {
+		t.Fatalf("evaluator saw %d records; result %+v", seen, res)
 	}
 }

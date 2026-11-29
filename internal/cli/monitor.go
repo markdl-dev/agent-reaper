@@ -8,7 +8,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/markdl-dev/agent-reaper/internal/alert"
 	"github.com/markdl-dev/agent-reaper/internal/monitor"
 	"github.com/markdl-dev/agent-reaper/internal/policy"
 	"github.com/markdl-dev/agent-reaper/internal/report"
@@ -127,10 +126,14 @@ func watchOnce(ctx context.Context, pol *policy.Policy, c *monitor.HostCollector
 	if ctx.Err() != nil {
 		return v
 	}
-	res := rec.Record(s, v.Observations)
-	v.Recorded, v.RecordReason, v.CapUnmet = res.Recorded, res.Reason, res.Prune.CapUnmet
-	if res.Recorded {
-		v.State, v.Transitions, v.Overall = res.State, res.Events, alert.Overall(res.State)
+	res := rec.Record(s, func(s monitor.Sample, hv monitor.HistoryView) monitor.View {
+		return monitor.Evaluate(pol, s, hv, interval)
+	})
+	if res.Recorded && res.View != nil {
+		lv := *res.View
+		lv.History = hv // display the history read for this sample (recent events)
+		v = lv
 	}
+	v.Recorded, v.RecordReason, v.CapUnmet = res.Recorded, res.Reason, res.Prune.CapUnmet
 	return v
 }

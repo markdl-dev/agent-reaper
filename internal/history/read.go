@@ -30,6 +30,14 @@ func (s *Store) Read(series byte, since time.Time) (Lines, error) {
 	sinceDay := utcDay(since)
 	for i, sg := range segs {
 		if sg.day.Before(sinceDay) && i != len(segs)-1 {
+			// Outside the read window: not read, but still safety-checked so a
+			// failing segment is never hidden from status (FR-028).
+			var st unix.Stat_t
+			if err := unix.Fstatat(int(s.dir.Fd()), sg.name, &st, unix.AT_SYMLINK_NOFOLLOW); err == nil && s.checkFile(&st, sg.name) != nil {
+				out.Refused = append(out.Refused, sg.name)
+			} else if err != nil && !isNotExist(err) {
+				out.Refused = append(out.Refused, sg.name)
+			}
 			continue
 		}
 		f, st, err := s.openSegment(sg.name, unix.O_RDONLY)
