@@ -10,6 +10,8 @@ import (
 	"github.com/markdl-dev/agent-reaper/internal/state"
 )
 
+var farFuture = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
+
 // Recorder appends watch samples to history under the state lock (research
 // R9; spec FR-030). Only watch uses it.
 type Recorder struct {
@@ -54,7 +56,9 @@ func (r *Recorder) Record(s Sample, obs []alert.Observation) RecordResult {
 	} else if len(bad) > 0 {
 		return RecordResult{Reason: "history segment failed its checks: " + bad[0]}
 	}
-	view := LoadHistory(st, s.Time.Add(-r.Window), s.Time.Add(24*time.Hour))
+	// Read with an unbounded "now" so every later record (even after a large
+	// backwards clock jump) is seen when deciding whether s is the newest.
+	view := LoadHistory(st, s.Time.Add(-r.Window), farFuture)
 	if len(view.Refused) > 0 {
 		return RecordResult{Reason: "history segment failed its checks: " + view.Refused[0]}
 	}

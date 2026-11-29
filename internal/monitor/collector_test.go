@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"runtime"
 	"strings"
 	"testing"
@@ -297,5 +298,46 @@ func TestCollectRealHostSmoke(t *testing.T) {
 	s := c.Collect(context.Background())
 	if s.Boot == "" || !s.Load.M1.OK() || !s.Memory.Physical.OK() || !s.Filesystems[0].FreeShare.OK() || !s.OpenFiles.Share.OK() {
 		t.Fatalf("real sample missing core metrics: %+v", s)
+	}
+}
+
+// Review pass 4: a hung vm_stat never discards the sysctl memory values, and
+// a group cut by the budget is always reported as an overrun.
+func TestCollectVMStatHangKeepsSysctlValues(t *testing.T) {
+	src := darwinFake()
+	h := src.Helper
+	src.Helper = func(ctx context.Context, n string, d time.Duration, m int, a ...string) ([]byte, error) {
+		if n == "vm_stat" {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		return h(ctx, n, d, m, a...)
+	}
+	c := collector(src)
+	c.Budget = 300 * time.Millisecond
+	for i := 0; i < 20; i++ { // the result/deadline race must never hide the overrun
+		s := c.Collect(context.Background())
+		if !s.Memory.Physical.OK() || s.Memory.Pressure.Text != "normal" || !s.Swap.Total.OK() || !s.Swap.Used.OK() {
+			t.Fatalf("sysctl values lost: %+v %+v", s.Memory, s.Swap)
+		}
+		if s.Memory.Available.OK() || s.Memory.Available.Reason != reasonBudget || s.Memory.AvailableShare.OK() || s.Swap.Swapouts.OK() {
+			t.Fatalf("vm_stat values = %+v", s.Memory)
+		}
+		if !s.Overrun || len(s.BudgetReasons) != 1 || s.BudgetReasons[0] != "memory-vmstat" {
+			t.Fatalf("overrun %v reasons %v", s.Overrun, s.BudgetReasons)
+		}
+	}
+}
+
+func TestParseNonFiniteRejected(t *testing.T) {
+	if _, err := parseIOStat([]byte(" us sy id\n 1 1 98\n NaN 1 98\n")); err == nil {
+		t.Fatal("NaN accepted from iostat")
+	}
+	if _, err := parseProcLoadavg([]byte("Inf 1 1 1/1 1\n")); err == nil {
+		t.Fatal("Inf accepted from /proc/loadavg")
+	}
+	b, err := Num(math.Inf(1)).MarshalJSON()
+	if err != nil || !strings.Contains(string(b), "unavailable") {
+		t.Fatalf("non-finite value JSON = %s %v", b, err)
 	}
 }

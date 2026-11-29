@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -106,7 +107,7 @@ func parseIOStat(out []byte) (float64, error) {
 			return 0, errors.New("iostat: short report line")
 		}
 		v, err := strconv.ParseFloat(last[i], 64)
-		if err != nil || v < 0 {
+		if err != nil || v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
 			return 0, fmt.Errorf("iostat: bad %s value %q", k, last[i])
 		}
 		return v, nil
@@ -183,7 +184,7 @@ func parseProcLoadavg(b []byte) ([3]float64, error) {
 	}
 	for i := range l {
 		v, err := strconv.ParseFloat(f[i], 64)
-		if err != nil || v < 0 {
+		if err != nil || v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
 			return l, fmt.Errorf("/proc/loadavg: bad value %q", f[i])
 		}
 		l[i] = v

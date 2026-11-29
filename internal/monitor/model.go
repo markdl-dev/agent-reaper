@@ -3,6 +3,7 @@ package monitor
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -53,6 +54,9 @@ type valueJSON struct {
 
 // MarshalJSON encodes {"value", "availability", "reason"}.
 func (v Value) MarshalJSON() ([]byte, error) {
+	if v.OK() && v.Text == "" && (math.IsNaN(v.Num) || math.IsInf(v.Num, 0)) {
+		v = Missing("non-finite value") // never emit invalid JSON or a fake number
+	}
 	j := valueJSON{Avail: v.Avail, Reason: v.Reason}
 	if j.Avail == "" {
 		j.Avail = Unavailable

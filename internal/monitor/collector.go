@@ -69,8 +69,9 @@ func (c *HostCollector) Collect(ctx context.Context) Sample {
 	ctx, cancel := context.WithTimeout(ctx, c.Budget)
 	defer cancel()
 	type result struct {
-		i int
-		s Sample
+		i   int
+		s   Sample
+		cut bool // the budget expired before the group returned
 	}
 	done := make(chan result, len(groups))
 	for i, g := range groups {
@@ -78,7 +79,7 @@ func (c *HostCollector) Collect(ctx context.Context) Sample {
 			var part Sample
 			part.CPUs = s.CPUs
 			g.run(ctx, &part)
-			done <- result{i, part}
+			done <- result{i, part, ctx.Err() != nil}
 		}(i, g)
 	}
 	finished := make([]bool, len(groups))
@@ -86,7 +87,9 @@ func (c *HostCollector) Collect(ctx context.Context) Sample {
 	for n := 0; n < len(groups); n++ {
 		select {
 		case r := <-done:
-			finished[r.i] = true
+			// A group that returned only because the budget expired is not
+			// finished, whichever channel won the race (deterministic).
+			finished[r.i] = !r.cut
 			parts[r.i] = r.s
 		case <-ctx.Done():
 			n = len(groups)
@@ -101,7 +104,27 @@ func (c *HostCollector) Collect(ctx context.Context) Sample {
 		s.BudgetReasons = append(s.BudgetReasons, g.name)
 		g.miss(&s, reasonBudget)
 	}
+	finishShares(&s)
 	return s
+}
+
+// finishShares derives the darwin memory shares after the independently
+// collected groups are merged.
+func finishShares(s *Sample) {
+	m := &s.Memory
+	if m.AvailableShare.Avail != "" || m.Available.Avail == NotApplicable {
+		return // Linux sets its shares in its own group
+	}
+	share := func(v Value) Value {
+		switch {
+		case !v.OK():
+			return Missing(v.Reason)
+		case !m.Physical.OK() || m.Physical.Num <= 0:
+			return Missing("physical memory unavailable")
+		}
+		return Num(v.Num / m.Physical.Num)
+	}
+	m.AvailableShare, m.WiredShare = share(m.Available), share(m.Wired)
 }
 
 // merge copies the fields a group owns from its part into s.
@@ -114,8 +137,18 @@ func merge(s *Sample, p Sample, name string) {
 	case "cpu":
 		s.CPUUse = p.CPUUse
 	case "memory":
-		s.Memory = p.Memory
-		s.Swap = p.Swap
+		if p.Memory.AvailableShare.Avail != "" { // Linux: the whole memory section
+			s.Memory, s.Swap = p.Memory, p.Swap
+			return
+		}
+		s.Memory.Physical, s.Memory.Pressure = p.Memory.Physical, p.Memory.Pressure
+		s.Swap.Total, s.Swap.Used = p.Swap.Total, p.Swap.Used
+	case "memory-vmstat":
+		if p.Memory.Available.Avail == "" {
+			return // nothing collected (Linux reads memory in the "memory" group)
+		}
+		s.Memory.Available, s.Memory.Compressed, s.Memory.Wired = p.Memory.Available, p.Memory.Compressed, p.Memory.Wired
+		s.Swap.Swapouts = p.Swap.Swapouts
 	case "filesystems":
 		s.Filesystems = p.Filesystems
 	case "open_files":
@@ -145,14 +178,24 @@ func (c *HostCollector) groups() []group {
 			if linux {
 				s.Memory, s.Swap = c.memoryLinux()
 			} else {
-				s.Memory, s.Swap = c.memoryDarwin(ctx)
+				s.Memory, s.Swap = c.memorySysctl()
 			}
 		}, func(s *Sample, r string) {
 			m := &s.Memory
-			missAll(&m.Physical, &m.Available, &m.AvailableShare, &m.Pressure, &m.Compressed, &m.Wired, &m.WiredShare,
-				&s.Swap.Total, &s.Swap.Used, &s.Swap.Swapouts)(r)
 			if linux {
+				missAll(&m.Physical, &m.Available, &m.AvailableShare, &s.Swap.Total, &s.Swap.Used, &s.Swap.Swapouts)(r)
 				notApplicableLinux(m)
+				return
+			}
+			missAll(&m.Physical, &m.Pressure, &s.Swap.Total, &s.Swap.Used)(r)
+		}},
+		{"memory-vmstat", func(ctx context.Context, s *Sample) {
+			if !linux {
+				s.Memory, s.Swap = c.memoryVMStat(ctx)
+			}
+		}, func(s *Sample, r string) {
+			if !linux {
+				missAll(&s.Memory.Available, &s.Memory.Compressed, &s.Memory.Wired, &s.Swap.Swapouts)(r)
 			}
 		}},
 		{"filesystems", func(ctx context.Context, s *Sample) { s.Filesystems = c.filesystems() },
@@ -252,7 +295,8 @@ func (c *HostCollector) procStat() (cpuTicks, error) {
 	return parseProcStatCPU(b)
 }
 
-func (c *HostCollector) memoryDarwin(ctx context.Context) (Memory, Swap) {
+// memorySysctl reads the darwin memory values that come from sysctl.
+func (c *HostCollector) memorySysctl() (Memory, Swap) {
 	src := c.Src
 	var m Memory
 	var sw Swap
@@ -276,30 +320,6 @@ func (c *HostCollector) memoryDarwin(ctx context.Context) (Memory, Swap) {
 			m.Pressure = Missing(fmt.Sprintf("unknown pressure level %d", lvl))
 		}
 	}
-	out, err := src.Helper(ctx, "vm_stat", helperTimeout, helperMaxOut)
-	var vm vmStat
-	if err == nil {
-		vm, err = parseVMStat(out)
-	}
-	if err != nil {
-		r := reason(err)
-		m.Available, m.AvailableShare, m.Compressed, m.Wired, m.WiredShare = Missing(r), Missing(r), Missing(r), Missing(r), Missing(r)
-		sw.Swapouts = Missing(r)
-	} else {
-		ps := float64(vm.PageSize)
-		avail := float64(vm.Pages["free"]+vm.Pages["inactive"]+vm.Pages["speculative"]) * ps
-		wired := float64(vm.Pages["wired down"]) * ps
-		m.Available = Num(avail)
-		m.Compressed = Num(float64(vm.Pages["occupied by compressor"]) * ps)
-		m.Wired = Num(wired)
-		sw.Swapouts = Num(float64(vm.Swapouts))
-		if m.Physical.OK() {
-			m.AvailableShare = Num(avail / m.Physical.Num)
-			m.WiredShare = Num(wired / m.Physical.Num)
-		} else {
-			m.AvailableShare, m.WiredShare = Missing("physical memory unavailable"), Missing("physical memory unavailable")
-		}
-	}
 	b, err := src.SysctlRaw("vm.swapusage")
 	var total, used int64
 	if err == nil {
@@ -310,6 +330,30 @@ func (c *HostCollector) memoryDarwin(ctx context.Context) (Memory, Swap) {
 	} else {
 		sw.Total, sw.Used = Num(float64(total)), Num(float64(used))
 	}
+	return m, sw
+}
+
+// memoryVMStat reads the darwin page counts from the trusted vm_stat helper.
+// It is a separate budget group so a hung helper never discards the sysctl
+// values (FR-011).
+func (c *HostCollector) memoryVMStat(ctx context.Context) (Memory, Swap) {
+	var m Memory
+	var sw Swap
+	out, err := c.Src.Helper(ctx, "vm_stat", helperTimeout, helperMaxOut)
+	var vm vmStat
+	if err == nil {
+		vm, err = parseVMStat(out)
+	}
+	if err != nil {
+		r := reason(err)
+		m.Available, m.Compressed, m.Wired, sw.Swapouts = Missing(r), Missing(r), Missing(r), Missing(r)
+		return m, sw
+	}
+	ps := float64(vm.PageSize)
+	m.Available = Num(float64(vm.Pages["free"]+vm.Pages["inactive"]+vm.Pages["speculative"]) * ps)
+	m.Compressed = Num(float64(vm.Pages["occupied by compressor"]) * ps)
+	m.Wired = Num(float64(vm.Pages["wired down"]) * ps)
+	sw.Swapouts = Num(float64(vm.Swapouts))
 	return m, sw
 }
 

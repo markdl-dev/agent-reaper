@@ -203,3 +203,17 @@ func TestSamplePlatformIncludesArch(t *testing.T) {
 		t.Fatalf("platform = %q", s.Platform)
 	}
 }
+
+// Review pass 4: a record dated more than 24 h after the sample (large
+// backwards clock jump) still blocks appending the older sample.
+func TestRecorderSeesFarFutureRecords(t *testing.T) {
+	d := privateState(t)
+	r := recorder(d)
+	if res := r.Record(at(3*24*60), loadObs(1)); !res.Recorded {
+		t.Fatal(res.Reason)
+	}
+	res := r.Record(at(0), loadObs(1))
+	if res.Recorded || !strings.Contains(res.Reason, "newer sample") {
+		t.Fatalf("older sample after a 3-day clock jump = %+v", res)
+	}
+}
