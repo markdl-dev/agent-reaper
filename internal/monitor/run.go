@@ -1,0 +1,91 @@
+package monitor
+
+import (
+	"context"
+	"sort"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/alert"
+	"github.com/markdl-dev/agent-reaper/internal/policy"
+	"github.com/markdl-dev/agent-reaper/internal/redact"
+)
+
+// FSTargets returns the monitored filesystems: the home directory's ("~")
+// first, then the configured extras keyed by their redacted path (FR-007).
+func FSTargets(p *policy.Policy, home string) []FSTarget {
+	out := []FSTarget{{Key: "~", Path: home}}
+	r := redact.New(home)
+	for _, f := range p.Monitor.Filesystems {
+		out = append(out, FSTarget{Key: r.String(f.Path), Path: f.Path, FreeBytesWarning: f.FreeBytesWarning,
+			FreeBytesCritical: f.FreeBytesCritical, FillRateWarning: f.FillRateWarning})
+	}
+	return out
+}
+
+// Params returns the alert evaluation settings from policy.
+func Params(p *policy.Policy) alert.Params {
+	m := p.Monitor
+	return alert.Params{ClearSamples: m.ClearSamples, Cooldown: m.Cooldown, MaxGap: m.MaxGap}
+}
+
+// HistoryWindow is how far back status and watch read recorded history.
+func HistoryWindow(p *policy.Policy) time.Duration {
+	m := p.Monitor
+	w := m.RateWindow
+	for _, d := range []time.Duration{m.Persistence, m.MaxGap} {
+		if d > w {
+			w = d
+		}
+	}
+	return w + 5*time.Minute
+}
+
+// View is everything status and watch render for one sample.
+type View struct {
+	Sample       Sample
+	Derived      Derived
+	Observations []alert.Observation
+	State        alert.State   // evaluated state (recorded by watch, display-only for status)
+	Transitions  []alert.Event // transitions this sample produced
+	Overall      string
+	History      HistoryView
+	Stale        bool
+	Recorded     bool
+	RecordReason string
+	Settings     []string
+	CapUnmet     bool
+}
+
+// Evaluate derives, observes and evaluates a sample against recorded
+// history without writing anything (status, FR-023, FR-037).
+func Evaluate(p *policy.Policy, s Sample, hv HistoryView, interval time.Duration) View {
+	d := Derive(s, hv.Samples, p.Monitor.RateWindow)
+	d.Skipped += hv.Skipped
+	obs := Observe(s, d, p.Monitor.Thresholds, p.Monitor.RecoveryMargin)
+	prev := hv.LatestState()
+	stale := alert.IsStale(Params(p), prev, alert.Clock{Now: s.Time, Boot: s.Boot, Interval: interval})
+	st, ev := alert.Evaluate(Params(p), prev, obs, alert.Clock{Now: s.Time, Boot: s.Boot, Interval: interval})
+	return View{Sample: s, Derived: d, Observations: obs, State: st, Transitions: ev, Overall: alert.Overall(st),
+		History: hv, Stale: stale, Settings: p.Monitor.NonDefault()}
+}
+
+// Status runs one read-only status sample (FR-037). stateDir may be empty
+// when no state directory exists.
+func Status(ctx context.Context, p *policy.Policy, c *HostCollector, stateDir string) View {
+	s := c.Collect(ctx)
+	hv := HistoryView{Reason: "no state directory yet (history comes from `agent-reaper watch`)"}
+	if stateDir != "" {
+		hv = OpenHistory(stateDir, s.Time.Add(-HistoryWindow(p)), s.Time)
+	}
+	return Evaluate(p, s, hv, 0)
+}
+
+// RecentEvents returns up to n most recent recorded events, newest last.
+func RecentEvents(hv HistoryView, n int) []alert.Event {
+	ev := append([]alert.Event(nil), hv.Events...)
+	sort.SliceStable(ev, func(i, j int) bool { return ev[i].Time.Before(ev[j].Time) })
+	if len(ev) > n {
+		ev = ev[len(ev)-n:]
+	}
+	return ev
+}

@@ -73,6 +73,8 @@ Usage:
   agent-reaper scan [--all] [--sample <dur>] [--verdict <v>[,<v>...]] [--json]
   agent-reaper explain <pid> [--sample <dur>] [--json]
   agent-reaper doctor [--json]
+  agent-reaper status [--json]
+  agent-reaper watch [--interval <dur>] [--count <n>] [--json]
   agent-reaper plan [--only <pid>[,<pid>...]] [--runaway <pid>[,<pid>...]] [--json]
   agent-reaper plan --escalate <plan-id> [--json]
   agent-reaper plan list [--json]
@@ -92,8 +94,9 @@ Only apply signals processes, and only the revalidated members of one previewed 
 authorized by its id and full digest: a cleanup plan gets graceful stop requests (SIGTERM);
 forced termination (SIGKILL) happens only when applying a separately created and authorized
 escalation plan (plan --escalate) for survivors. scan,
-explain, doctor, plan list, plan show and audit change nothing; plan writes only its own plan
-file and audit records. Cleanup categories default to report mode (see the [cleanup] policy).
+explain, doctor, status, plan list, plan show and audit change nothing; plan writes only its own
+plan file and audit records; watch (foreground) only appends its own monitoring history and
+prunes its own expired history segments in the state directory. Cleanup categories default to report mode (see the [cleanup] policy).
 `
 
 // Collector is replaceable in tests.
@@ -117,6 +120,8 @@ type options struct {
 	outcomes   []string
 	digest     string
 	escalate   string
+	interval   *time.Duration
+	count      int
 	help       bool
 	version    bool
 	set        map[string]bool // flags given on the command line
@@ -131,12 +136,15 @@ var commandFlags = map[string]map[string]bool{
 	"plan":    {"policy": true, "json": true, "no-color": true, "only": true, "runaway": true, "state-dir": true, "escalate": true},
 	"audit":   {"json": true, "no-color": true, "plan": true, "since": true, "until": true, "outcome": true, "state-dir": true},
 	"apply":   {"policy": true, "json": true, "no-color": true, "digest": true, "state-dir": true},
+	"status":  {"policy": true, "json": true, "no-color": true, "state-dir": true},
+	"watch":   {"policy": true, "json": true, "no-color": true, "state-dir": true, "interval": true, "count": true},
 	"version": {},
 	"help":    {},
 }
 
 var valueFlags = map[string]bool{"policy": true, "sample": true, "verdict": true, "only": true, "runaway": true,
-	"state-dir": true, "plan": true, "since": true, "until": true, "outcome": true, "digest": true, "escalate": true}
+	"state-dir": true, "plan": true, "since": true, "until": true, "outcome": true, "digest": true, "escalate": true,
+	"interval": true, "count": true}
 var boolFlags = map[string]bool{"json": true, "no-color": true, "all": true, "help": true, "h": true, "version": true}
 
 func parse(args []string) (*options, error) {
@@ -210,6 +218,18 @@ func parse(args []string) (*options, error) {
 				o.escalate = val
 			case "digest":
 				o.digest = val // empty or missing digests are refused (and recorded) by apply
+			case "interval":
+				d, err := time.ParseDuration(val)
+				if err != nil || d < 10*time.Second || d > time.Hour {
+					return nil, errors.New("--interval must be a duration between 10s and 1h")
+				}
+				o.interval = &d
+			case "count":
+				n, err := strconv.Atoi(val)
+				if err != nil || n < 1 || n > 1000000 {
+					return nil, errors.New("--count must be between 1 and 1000000")
+				}
+				o.count = n
 			case "since", "until":
 				t, err := time.Parse(time.RFC3339, val)
 				if err != nil {
@@ -302,7 +322,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	// when the default policy path cannot be resolved.
 	pid := 0
 	switch o.cmd {
-	case "scan", "doctor":
+	case "scan", "doctor", "status", "watch":
 		if len(o.positional) > 0 {
 			return usageErr(stderr, o.cmd+" takes no arguments")
 		}
@@ -369,6 +389,10 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		return runAudit(o, stdout, stderr)
 	case "apply":
 		return runApply(o, o.positional[0], stdout, stderr)
+	case "status":
+		return runStatus(o, stdout, stderr)
+	case "watch":
+		return runWatch(o, stdout, stderr)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
