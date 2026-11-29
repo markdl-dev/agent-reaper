@@ -44,7 +44,9 @@ The "sampling-window rule" is F01's: each sample window must be at least
 
 - Modes are set only here. No command-line flag can raise a mode.
 - The tool never changes this file.
-- Any change to any setting changes the policy fingerprint, which invalidates every outstanding
-  plan (`apply` refuses with exit code 5).
+- Any change to a cleanup, protection, sampling, classification or override setting changes the
+  policy fingerprint, which invalidates every outstanding plan (`apply` refuses with exit code 5).
+  Monitoring settings (`[monitor]`, F03) affect neither eligibility nor action and are not part
+  of the fingerprint.
 - Categories not listed default to `mode = "report"` and `escalation = false`.
 - Unknown category names are an error.

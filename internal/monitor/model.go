@@ -1,0 +1,165 @@
+package monitor
+
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+)
+
+// Availability of a value (data-model.md Value.availability).
+type Availability string
+
+// Availabilities.
+const (
+	Avail          Availability = "ok"
+	Unavailable    Availability = "unavailable"
+	InsufficientHx Availability = "insufficient_history"
+	NotApplicable  Availability = "not_applicable"
+)
+
+// Value is a metric reading: a number or a category, or a reason why there
+// is none (data-model.md Value.value, Value.availability, Value.reason).
+type Value struct {
+	Num    float64
+	Text   string // categorical values (e.g. pressure level)
+	Avail  Availability
+	Reason string
+}
+
+// Num returns an available numeric value.
+func Num(v float64) Value { return Value{Num: v, Avail: Avail} }
+
+// Cat returns an available categorical value.
+func Cat(s string) Value { return Value{Text: s, Avail: Avail} }
+
+// Missing returns a value that could not be obtained (FR-011).
+func Missing(reason string) Value { return Value{Avail: Unavailable, Reason: reason} }
+
+// NA returns a value that does not exist on this platform or is not
+// configured.
+func NA(reason string) Value { return Value{Avail: NotApplicable, Reason: reason} }
+
+// NoHistory returns a derived value lacking history.
+func NoHistory(reason string) Value { return Value{Avail: InsufficientHx, Reason: reason} }
+
+// OK reports whether the value is available.
+func (v Value) OK() bool { return v.Avail == Avail }
+
+type valueJSON struct {
+	Value  any          `json:"value,omitempty"`
+	Avail  Availability `json:"availability"`
+	Reason string       `json:"reason,omitempty"`
+}
+
+// MarshalJSON encodes {"value", "availability", "reason"}.
+func (v Value) MarshalJSON() ([]byte, error) {
+	j := valueJSON{Avail: v.Avail, Reason: v.Reason}
+	if j.Avail == "" {
+		j.Avail = Unavailable
+		j.Reason = "not collected"
+	}
+	if v.OK() {
+		if v.Text != "" {
+			j.Value = v.Text
+		} else {
+			j.Value = v.Num
+		}
+	}
+	b, err := json.Marshal(j)
+	if err == nil && v.OK() && v.Text == "" && v.Num == 0 {
+		// omitempty drops a numeric zero; keep it explicit.
+		b, err = json.Marshal(struct {
+			Value  float64      `json:"value"`
+			Avail  Availability `json:"availability"`
+			Reason string       `json:"reason,omitempty"`
+		}{0, v.Avail, v.Reason})
+	}
+	return b, err
+}
+
+// UnmarshalJSON decodes the MarshalJSON form.
+func (v *Value) UnmarshalJSON(b []byte) error {
+	var j struct {
+		Value  json.RawMessage `json:"value"`
+		Avail  Availability    `json:"availability"`
+		Reason string          `json:"reason"`
+	}
+	if err := json.Unmarshal(b, &j); err != nil {
+		return err
+	}
+	*v = Value{Avail: j.Avail, Reason: j.Reason}
+	if len(j.Value) == 0 {
+		return nil
+	}
+	if j.Value[0] == '"' {
+		return json.Unmarshal(j.Value, &v.Text)
+	}
+	if err := json.Unmarshal(j.Value, &v.Num); err != nil {
+		return fmt.Errorf("value: %w", err)
+	}
+	return nil
+}
+
+// Load is the load average (FR-005).
+type Load struct {
+	M1  Value `json:"m1"`
+	M5  Value `json:"m5"`
+	M15 Value `json:"m15"`
+}
+
+// Memory metrics (FR-006). Pressure is categorical: normal, warning,
+// critical.
+type Memory struct {
+	Physical       Value `json:"physical"`
+	Available      Value `json:"available"`
+	AvailableShare Value `json:"available_share"`
+	Pressure       Value `json:"pressure"`
+	Compressed     Value `json:"compressed"`
+	Wired          Value `json:"wired"`
+	WiredShare     Value `json:"wired_share"`
+}
+
+// Swap metrics (FR-006). Swapouts is the cumulative count.
+type Swap struct {
+	Total    Value `json:"total"`
+	Used     Value `json:"used"`
+	Swapouts Value `json:"swapouts"`
+}
+
+// Filesystem is one monitored filesystem (FR-007). Key identifies it across
+// samples; Path is redacted for display by the renderers.
+type Filesystem struct {
+	Key       string `json:"key"`
+	Path      string `json:"path"`
+	Total     Value  `json:"total"`
+	Free      Value  `json:"free"`
+	Available Value  `json:"available"`
+	FreeShare Value  `json:"free_share"`
+	// Absolute thresholds configured for this filesystem (bytes, bytes/h).
+	FreeBytesWarning  *int64 `json:"-"`
+	FreeBytesCritical *int64 `json:"-"`
+	FillRateWarning   *int64 `json:"-"`
+}
+
+// OpenFiles is host-wide open-file usage (FR-008).
+type OpenFiles struct {
+	Used  Value `json:"used"`
+	Limit Value `json:"limit"`
+	Share Value `json:"share"`
+}
+
+// Sample is one observation (data-model.md Sample).
+type Sample struct {
+	Time          time.Time    `json:"time"`
+	Boot          string       `json:"boot"`
+	Platform      string       `json:"platform"`
+	CPUs          int          `json:"cpus"`
+	Load          Load         `json:"load"`
+	CPUUse        Value        `json:"cpu_use"`
+	Memory        Memory       `json:"memory"`
+	Swap          Swap         `json:"swap"`
+	Filesystems   []Filesystem `json:"filesystems"`
+	OpenFiles     OpenFiles    `json:"open_files"`
+	Overrun       bool         `json:"overrun,omitempty"`
+	BudgetReasons []string     `json:"budget_reasons,omitempty"`
+}

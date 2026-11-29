@@ -74,6 +74,7 @@ type Policy struct {
 	Protect        []Rule
 	Overrides      []Override
 	Cleanup        Cleanup
+	Monitor        Monitor // [monitor]; not part of Fingerprint (F03 FR-043)
 	Source         string
 }
 
@@ -85,6 +86,7 @@ func Default() *Policy {
 		IdleCPUPercent: 1.0,
 		GracePeriod:    10 * time.Minute,
 		Cleanup:        defaultCleanup(),
+		Monitor:        defaultMonitor(),
 		Source:         "defaults",
 	}
 }
@@ -122,6 +124,7 @@ type file struct {
 	Protect   []Rule       `toml:"protect"`
 	Overrides []Override   `toml:"override"`
 	Cleanup   fileCleanup  `toml:"cleanup"`
+	Monitor   fileMonitor  `toml:"monitor"`
 }
 
 // Load reads the policy at path. When explicit is false and the file does not
@@ -145,13 +148,20 @@ func Load(path string, explicit bool) (*Policy, error) {
 	return p, nil
 }
 
-// ExpandHome rewrites "~/" executable rules to absolute paths so they match the
-// raw executable paths the collector records.
+// ExpandHome rewrites "~/" executable rules and monitored paths to absolute
+// paths so they match the raw paths the collectors use.
 func (p *Policy) ExpandHome(home string) {
-	for i := range p.Protect {
-		if rest, ok := strings.CutPrefix(p.Protect[i].Executable, "~/"); ok && home != "" {
-			p.Protect[i].Executable = strings.TrimRight(home, "/") + "/" + rest
+	expand := func(s string) string {
+		if rest, ok := strings.CutPrefix(s, "~/"); ok && home != "" {
+			return strings.TrimRight(home, "/") + "/" + rest
 		}
+		return s
+	}
+	for i := range p.Protect {
+		p.Protect[i].Executable = expand(p.Protect[i].Executable)
+	}
+	for i := range p.Monitor.Filesystems {
+		p.Monitor.Filesystems[i].Path = expand(p.Monitor.Filesystems[i].Path)
 	}
 }
 
@@ -191,6 +201,9 @@ func Parse(b []byte) (*Policy, error) {
 		return nil, err
 	}
 	if err := p.applyCleanup(f.Cleanup); err != nil {
+		return nil, err
+	}
+	if err := p.applyMonitor(f.Monitor); err != nil {
 		return nil, err
 	}
 	if f.Classify.GracePeriod != nil {

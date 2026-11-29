@@ -23,6 +23,9 @@ var trustedHelpers = map[string]string{
 	"ps":        "/bin/ps",
 	"launchctl": "/bin/launchctl",
 	"lsof":      "/usr/sbin/lsof",
+	// Monitoring (spec 003 research R1, R2): read-only host statistics.
+	"vm_stat": "/usr/bin/vm_stat",
+	"iostat":  "/usr/sbin/iostat",
 }
 
 func runHelper(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -71,4 +74,55 @@ func runHelperAllowStatus(ctx context.Context, name string, okStatus int, args .
 func TrustedHelper(name string) (string, bool) {
 	p, ok := trustedHelpers[name]
 	return p, ok
+}
+
+// capWriter collects output up to max bytes; beyond that it records the
+// overflow and stops the helper.
+type capWriter struct {
+	buf      bytes.Buffer
+	max      int
+	overflow bool
+	stop     context.CancelFunc
+}
+
+func (w *capWriter) Write(p []byte) (int, error) {
+	if w.buf.Len()+len(p) > w.max {
+		w.overflow = true
+		w.stop()
+		return 0, errors.New("output too large")
+	}
+	return w.buf.Write(p)
+}
+
+// RunTrustedHelper runs an allowlisted read-only helper from its fixed path
+// with the C locale, a per-call time limit and an output cap (spec 003
+// FR-011). On timeout or overflow only this helper child is stopped.
+func RunTrustedHelper(ctx context.Context, name string, timeout time.Duration, maxOutput int, args ...string) ([]byte, error) {
+	bin, ok := trustedHelpers[name]
+	if !ok {
+		return nil, fmt.Errorf("helper %q is not allowlisted", name)
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	out := &capWriter{max: maxOutput, stop: cancel}
+	var stderr bytes.Buffer
+	cmd.Stdout = out
+	cmd.Stderr = &stderr
+	cmd.WaitDelay = time.Second
+	err := cmd.Run()
+	switch {
+	case out.overflow:
+		return nil, fmt.Errorf("%s: output too large (over %d bytes)", name, maxOutput)
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return nil, fmt.Errorf("%s: time limit %s exceeded", name, timeout)
+	case err != nil:
+		msg := strings.TrimSpace(stderr.String())
+		if len(msg) > 200 {
+			msg = msg[:200]
+		}
+		return nil, fmt.Errorf("%s: %w (%s)", name, err, msg)
+	}
+	return out.buf.Bytes(), nil
 }

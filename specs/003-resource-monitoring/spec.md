@@ -481,8 +481,8 @@ rate. Text and JSON carry the unverified-hypothesis label. No output recommends 
   - **Categorical**: the category is better than the tier's trigger.
   - **Compound**: the compound condition is false, with each numeric component's margin applied.
 
-  A `critical` subject that recovers moves to `warning` if the warning condition still holds,
-  and otherwise to `ok`.
+  A `critical` subject that recovers moves to `warning`, unless its value also meets the warning
+  recovery condition, in which case it moves to `ok`.
 - **FR-021**: An unreadable subject MUST show `unknown` while keeping its last tier for
   hysteresis. Becoming unreadable records one availability event, and becoming readable again
   records another. An availability event is suppressed when an unsuppressed availability event of
@@ -495,9 +495,11 @@ rate. Text and JSON carry the unverified-hypothesis label. No output recommends 
   - value and threshold;
   - a suppressed flag.
 
-  An event is suppressed when, within the cooldown (default 1 hour), an unsuppressed event for
-  the same subject already reported the same or a higher tier. Events that report a tier higher
-  than any reported within the cooldown are never suppressed.
+  A move to a worse tier is suppressed when, within the cooldown (default 1 hour), an unsuppressed
+  event for the same subject already reported the same or a higher tier. A move to a tier higher
+  than any reported within the cooldown is never suppressed. A move to a better tier is suppressed
+  exactly when the event that entered the tier being left was suppressed, so entries and
+  recoveries stay paired for a notifier.
 - **FR-023**: The alert state (per subject: tier, time entered, consecutive recovery count, last
   unsuppressed tier and time) MUST be carried in each recorded record. The latest recorded record
   is the current alert state. Alert state changes only when `watch` records a sample. `status`
