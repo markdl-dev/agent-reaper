@@ -72,8 +72,8 @@ func (r *Recorder) Record(s Sample, eval Evaluator) RecordResult {
 	// Read with an unbounded "now" so every later record (even after a large
 	// backwards clock jump) is seen when deciding whether s is the newest.
 	view := LoadHistory(st, s.Time.Add(-r.Window), farFuture)
-	if len(view.Refused) > 0 {
-		return RecordResult{Reason: "history segment failed its checks: " + view.Refused[0]}
+	if reason, ok := recordable(view); !ok {
+		return RecordResult{Reason: reason}
 	}
 	if view.Latest != nil && !view.Latest.Sample.Time.Before(s.Time) {
 		// Another watch recorded a newer (or simultaneous) sample first; an
@@ -102,4 +102,17 @@ func (r *Recorder) Record(s Sample, eval Evaluator) RecordResult {
 		res.Reason = "recorded; pruning failed: " + err.Error()
 	}
 	return res
+}
+
+// recordable reports whether a history view read under the lock is safe to
+// append after: no refused segment, and the read itself succeeded (an I/O
+// error would otherwise look like empty history and reset alert continuity).
+func recordable(view HistoryView) (string, bool) {
+	if len(view.Refused) > 0 {
+		return "history segment failed its checks: " + view.Refused[0], false
+	}
+	if !view.Available {
+		return "history unavailable: " + view.Reason, false
+	}
+	return "", true
 }

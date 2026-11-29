@@ -413,3 +413,17 @@ func TestRecordedViewHistoryIsFresh(t *testing.T) {
 		t.Fatalf("view history after first record = %+v", res.View)
 	}
 }
+
+// Review pass 17: an unreadable history (read error) refuses recording, as
+// does a refused segment; a readable empty history is recordable.
+func TestRecordableGuard(t *testing.T) {
+	if r, ok := recordable(HistoryView{Reason: "read samples: input/output error"}); ok || !strings.Contains(r, "history unavailable") {
+		t.Fatalf("read error = %q %v", r, ok)
+	}
+	if r, ok := recordable(HistoryView{Available: true, Refused: []string{"s-x"}}); ok || !strings.Contains(r, "failed its checks") {
+		t.Fatalf("refused = %q %v", r, ok)
+	}
+	if _, ok := recordable(HistoryView{Available: true}); !ok {
+		t.Fatal("empty readable history refused")
+	}
+}
