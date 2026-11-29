@@ -15,9 +15,10 @@ import (
 	"testing"
 )
 
-// signalAllowed lists files (repo-relative) that may call a kill function.
-// Increment A has no signalling code path outside the test fixtures.
-var signalAllowed = map[string]bool{}
+// signalAllowed lists files (repo-relative) that may call a kill function:
+// only the graceful-stop signaller, which itself refuses pids <= 1 and any
+// signal other than SIGTERM in this build.
+var signalAllowed = map[string]bool{"internal/execute/signal_unix.go": true}
 
 // execAllowed lists files that may use os/exec, with the selectors they may use
 // ("*" = any). Product code runs external programs only through the trusted
@@ -207,4 +208,19 @@ func keys(m map[string]bool) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// The one allowed signaller never passes a computed or non-positive pid
+// without its guard: check that it still refuses pid <= 1 before calling kill.
+func TestSignallerGuardPresent(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(repoRoot(t), "internal/execute/signal_unix.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	guard := strings.Index(src, "if pid <= 1")
+	kill := strings.Index(src, "unix.Kill(")
+	if guard < 0 || kill < 0 || guard > kill || !strings.Contains(src, "sig != syscall.SIGTERM") {
+		t.Fatal("signal_unix.go must check pid <= 1 and SIGTERM before unix.Kill")
+	}
 }

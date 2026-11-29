@@ -175,8 +175,8 @@ func TestPlanOnlyOrphansDecoysExcluded(t *testing.T) {
 			t.Errorf("decoy %s (%d) not excluded with a reason: %q", name, f.PID, why)
 		}
 	}
-	if d.ApplyCommand != "" || !strings.Contains(d.ApplyNote, "not available") {
-		t.Errorf("increment A offered apply: %q / %q", d.ApplyCommand, d.ApplyNote)
+	if d.ApplyCommand != "" || !strings.Contains(d.ApplyNote, "apply mode") {
+		t.Errorf("plan-mode preview must not offer apply and must say why: %q / %q", d.ApplyCommand, d.ApplyNote)
 	}
 	time.Sleep(300 * time.Millisecond)
 	assertNoSignals(t, map[string]string{"orphan": lg("orphan"), "text": lg("text")})

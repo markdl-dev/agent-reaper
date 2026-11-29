@@ -2,13 +2,17 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/audit"
+	"github.com/markdl-dev/agent-reaper/internal/execute"
 	"github.com/markdl-dev/agent-reaper/internal/proc"
 	"github.com/markdl-dev/agent-reaper/internal/state"
 )
@@ -58,8 +62,12 @@ func TestPlanCreateListShowAudit(t *testing.T) {
 	if err := json.Unmarshal([]byte(so), &doc); err != nil || doc.Plan == nil || len(doc.Plan.Digest) != 64 {
 		t.Fatalf("plan json: %v\n%s", err, so)
 	}
-	if doc.ApplyCommand != "" || !strings.Contains(doc.ApplyNote, "not available") {
-		t.Fatalf("increment A must not offer apply: %+v", doc)
+	if runtime.GOOS == "darwin" {
+		if doc.ApplyCommand != "agent-reaper apply "+doc.Plan.ID+" --digest "+doc.Plan.Digest {
+			t.Fatalf("apply-mode plan must print the exact apply command: %+v", doc)
+		}
+	} else if doc.ApplyCommand != "" || !strings.Contains(doc.ApplyNote, "unavailable") {
+		t.Fatalf("apply must be reported unavailable on %s: %+v", runtime.GOOS, doc)
 	}
 	code, so, _ = run("plan", "list", "--state-dir", sd)
 	if code != ExitOK || !strings.Contains(so, doc.Plan.ID) || !strings.Contains(so, "pending") {
@@ -407,5 +415,170 @@ func TestPlanShowWithholdsWhenLedgerDamaged(t *testing.T) {
 	code, so, _ := run("plan", "show", doc.Plan.ID, "--json", "--state-dir", sd)
 	if code != ExitLedger || strings.Contains(so, "detached idle worker") || !strings.Contains(so, "unverified") {
 		t.Fatalf("damaged ledger: exit %d\n%s", code, so)
+	}
+}
+
+// ---- apply (increment B) with fakes: no real process is ever signalled ----
+
+type cliWatcher struct{ exits []int }
+
+func (w *cliWatcher) Add(int) error                     { return nil }
+func (w *cliWatcher) Pending() ([]execute.Event, error) { return nil, nil }
+func (w *cliWatcher) Wait(time.Duration) ([]execute.Event, error) {
+	var evs []execute.Event
+	for _, pid := range w.exits {
+		evs = append(evs, execute.Event{PID: pid, Kind: execute.EventExit})
+	}
+	w.exits = nil
+	return evs, nil
+}
+func (w *cliWatcher) Close() error { return nil }
+
+type cliProber struct{ snap *proc.Snapshot }
+
+func (p cliProber) Identity(pid int) (*proc.LiveIdentity, error) {
+	q := p.snap.Processes[pid]
+	if q == nil {
+		return nil, proc.ErrGone
+	}
+	return &proc.LiveIdentity{PID: q.PID, PPID: q.PPID, PGID: q.PGID, UID: q.UID, StartTime: q.StartTime, Exe: q.Executable, Comm: q.Comm, State: q.State}, nil
+}
+func (p cliProber) Table() (map[int]proc.LiveIdentity, error) {
+	out := map[int]proc.LiveIdentity{}
+	for pid := range p.snap.Processes {
+		id, _ := p.Identity(pid)
+		out[pid] = *id
+	}
+	return out, nil
+}
+
+type cliSigner struct {
+	sent []int
+	w    *cliWatcher
+}
+
+func (s *cliSigner) Signal(pid int, _ syscall.Signal) error {
+	s.sent = append(s.sent, pid)
+	s.w.exits = append(s.w.exits, pid)
+	return nil
+}
+
+func withApplyFakes(t *testing.T, snap *proc.Snapshot, watchErr error) *cliSigner {
+	t.Helper()
+	withFake(t, snap, nil)
+	w := &cliWatcher{}
+	s := &cliSigner{w: w}
+	ow, op, os_ := newWatcher, newProber, newSigner
+	t.Cleanup(func() { newWatcher, newProber, newSigner = ow, op, os_ })
+	newWatcher = func() (execute.Watcher, error) {
+		if watchErr != nil {
+			return nil, watchErr
+		}
+		return w, nil
+	}
+	newProber = func() execute.Prober { return cliProber{snap: snap} }
+	newSigner = func() execute.Signaller { return s }
+	return s
+}
+
+const applyPolicyTOML = "version = 1\n[sampling]\nidle_cpu_percent = 5.0\n[cleanup]\nstability_window = \"1s\"\nstability_samples = 2\napply_window = \"1s\"\napply_samples = 2\nwait = \"1s\"\n[cleanup.category.orphans]\nmode = \"apply\"\n"
+
+func createdPlan(t *testing.T, sd, pol string) (string, string) {
+	t.Helper()
+	code, so, se := run("plan", "--json", "--policy", pol, "--state-dir", sd)
+	var doc struct {
+		Plan struct {
+			ID     string `json:"id"`
+			Digest string `json:"digest"`
+		} `json:"plan"`
+	}
+	if err := json.Unmarshal([]byte(so), &doc); code != ExitOK || err != nil || doc.Plan.ID == "" {
+		t.Fatalf("plan: %d %v %s", code, err, se)
+	}
+	return doc.Plan.ID, doc.Plan.Digest
+}
+
+func TestApplyCommand(t *testing.T) {
+	snap := orphanSnapshot()
+	s := withApplyFakes(t, snap, nil)
+	sd, pol := privateStateDir(t), writePolicy(t, applyPolicyTOML)
+	id, digest := createdPlan(t, sd, pol)
+	code, so, se := run("apply", id, "--digest", digest, "--json", "--policy", pol, "--state-dir", sd)
+	if code != ExitOK || fmt.Sprint(s.sent) != "[100]" || !strings.Contains(so, `"outcome": "done"`) {
+		t.Fatalf("apply: %d sent=%v\n%s\n%s", code, s.sent, so, se)
+	}
+	if code, so, _ := run("apply", id, "--digest", digest, "--policy", pol, "--state-dir", sd); code != ExitRefused || !strings.Contains(so, "already applied") {
+		t.Fatalf("second apply: %d %s", code, so)
+	}
+	if len(s.sent) != 1 {
+		t.Fatalf("refused apply signalled: %v", s.sent)
+	}
+	_, so, _ = run("audit", "--state-dir", sd, "--json")
+	if !strings.Contains(so, `"plan-refused"`) || !strings.Contains(so, `"intent"`) {
+		t.Fatalf("audit: %s", so)
+	}
+}
+
+func TestApplyRefusalsCLI(t *testing.T) {
+	snap := orphanSnapshot()
+	s := withApplyFakes(t, snap, nil)
+	sd, pol := privateStateDir(t), writePolicy(t, applyPolicyTOML)
+	id, _ := createdPlan(t, sd, pol)
+	for name, args := range map[string][]string{
+		"missing digest": {"apply", id},
+		"empty digest":   {"apply", id, "--digest", ""},
+		"wrong digest":   {"apply", id, "--digest", strings.Repeat("0", 64)},
+		"unknown plan":   {"apply", "20261129T120000Z-0123456789abcdef", "--digest", strings.Repeat("0", 64)},
+		"malformed id":   {"apply", "../../etc", "--digest", "x"},
+	} {
+		code, so, _ := run(append(args, "--policy", pol, "--state-dir", sd)...)
+		if code != ExitRefused || !strings.Contains(so, "refused:") {
+			t.Errorf("%s: exit %d\n%s", name, code, so)
+		}
+	}
+	if len(s.sent) != 0 {
+		t.Fatalf("refusals signalled: %v", s.sent)
+	}
+	_, so, _ := run("audit", "--state-dir", sd, "--json")
+	if n := strings.Count(so, `"plan-refused"`); n != 5 {
+		t.Fatalf("refusal records = %d, want 5\n%s", n, so)
+	}
+	if code, _, _ := run("apply", "--policy", pol, "--state-dir", sd); code != ExitUsage {
+		t.Fatalf("apply without id: %d", code)
+	}
+}
+
+func TestApplyCapabilityAndLockAndLedger(t *testing.T) {
+	snap := orphanSnapshot()
+	unsupported := withApplyFakes(t, snap, execute.ErrUnsupported)
+	sd, pol := privateStateDir(t), writePolicy(t, applyPolicyTOML)
+	id, digest := createdPlan(t, sd, pol)
+	if code, so, _ := run("apply", id, "--digest", digest, "--policy", pol, "--state-dir", sd); code != ExitRefused || !strings.Contains(so, "unavailable") {
+		t.Fatalf("no watcher: %d %s", code, so)
+	}
+	if len(unsupported.sent) != 0 {
+		t.Fatalf("capability refusal signalled: %v", unsupported.sent)
+	}
+	s := withApplyFakes(t, snap, nil)
+	st, err := state.Open(sd, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := st.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := run("apply", id, "--digest", digest, "--policy", pol, "--state-dir", sd); code != ExitBusy {
+		t.Fatalf("locked: %d", code)
+	}
+	_ = lock.Release()
+	f, _ := os.OpenFile(filepath.Join(sd, "audit.jsonl"), os.O_WRONLY|os.O_APPEND, 0o600)
+	_, _ = f.WriteString("{broken\n")
+	_ = f.Close()
+	if code, _, _ := run("apply", id, "--digest", digest, "--policy", pol, "--state-dir", sd); code != ExitLedger {
+		t.Fatalf("damaged ledger: %d", code)
+	}
+	if len(s.sent) != 0 {
+		t.Fatalf("signals sent: %v", s.sent)
 	}
 }

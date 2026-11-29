@@ -76,6 +76,7 @@ Usage:
   agent-reaper plan [--only <pid>[,<pid>...]] [--runaway <pid>[,<pid>...]] [--json]
   agent-reaper plan list [--json]
   agent-reaper plan show <plan-id> [--json]
+  agent-reaper apply <plan-id> --digest <digest> [--json]
   agent-reaper audit [--plan <plan-id>] [--since <RFC3339>] [--until <RFC3339>] [--outcome <o>[,<o>...]] [--json]
   agent-reaper version
 
@@ -86,9 +87,10 @@ Global flags:
   --json            machine-readable output
   --no-color        plain output (output is always plain in this version)
 
-No command signals a process. scan, explain, doctor, plan list, plan show and audit change
-nothing; plan writes only its own plan file and audit records in the state directory.
-Cleanup categories default to report mode; see the [cleanup] policy section.
+Only apply signals processes: it sends graceful stop requests (never forced termination) to
+the revalidated members of one previewed plan authorized by its id and full digest. scan,
+explain, doctor, plan list, plan show and audit change nothing; plan writes only its own plan
+file and audit records. Cleanup categories default to report mode (see the [cleanup] policy).
 `
 
 // Collector is replaceable in tests.
@@ -110,6 +112,7 @@ type options struct {
 	since      *time.Time
 	until      *time.Time
 	outcomes   []string
+	digest     string
 	help       bool
 	version    bool
 	set        map[string]bool // flags given on the command line
@@ -123,12 +126,13 @@ var commandFlags = map[string]map[string]bool{
 	"doctor":  {"policy": true, "json": true, "no-color": true, "state-dir": true},
 	"plan":    {"policy": true, "json": true, "no-color": true, "only": true, "runaway": true, "state-dir": true},
 	"audit":   {"json": true, "no-color": true, "plan": true, "since": true, "until": true, "outcome": true, "state-dir": true},
+	"apply":   {"policy": true, "json": true, "no-color": true, "digest": true, "state-dir": true},
 	"version": {},
 	"help":    {},
 }
 
 var valueFlags = map[string]bool{"policy": true, "sample": true, "verdict": true, "only": true, "runaway": true,
-	"state-dir": true, "plan": true, "since": true, "until": true, "outcome": true}
+	"state-dir": true, "plan": true, "since": true, "until": true, "outcome": true, "digest": true}
 var boolFlags = map[string]bool{"json": true, "no-color": true, "all": true, "help": true, "h": true, "version": true}
 
 func parse(args []string) (*options, error) {
@@ -195,6 +199,8 @@ func parse(args []string) (*options, error) {
 				o.stateDir = val
 			case "plan":
 				o.planFilter = val
+			case "digest":
+				o.digest = val // empty or missing digests are refused (and recorded) by apply
 			case "since", "until":
 				t, err := time.Parse(time.RFC3339, val)
 				if err != nil {
@@ -306,6 +312,10 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		if len(o.positional) > 0 {
 			return usageErr(stderr, "audit takes no arguments")
 		}
+	case "apply":
+		if len(o.positional) != 1 {
+			return usageErr(stderr, "apply needs exactly one <plan-id>")
+		}
 	case "explain":
 		if len(o.positional) != 1 {
 			return usageErr(stderr, "explain needs exactly one <pid>")
@@ -343,6 +353,8 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		}
 	case "audit":
 		return runAudit(o, stdout, stderr)
+	case "apply":
+		return runApply(o, o.positional[0], stdout, stderr)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()

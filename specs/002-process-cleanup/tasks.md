@@ -226,20 +226,20 @@ safety controls must land together with it (constitution: no safety half-measure
 
 **Independent Test**: AP-2 apply on fixtures (orphans `done`, decoy signal logs empty) and AP-3 (exec-in-place → `identity_mismatch`, no signal).
 
-- [ ] T033 [P] Add fixture modes. All of them also support `--siglog`. File: internal/testfixture/fixture/main.go
+- [x] T033 [P] Add fixture modes. All of them also support `--siglog`. File: internal/testfixture/fixture/main.go
   - `exec-on --trigger <file> --exec-as <path>`: replaces its own program in place when the
     trigger file appears;
   - `fork-on --trigger <file>`: spawns a `sleep` child when the trigger file appears;
   - `ignore-term`: logs and ignores SIGTERM.
   - `tree --children <n>`: spawns n `sleep` children (default 1, the existing behaviour).
-- [ ] T034 [P] [US2] Write `proc.ReadIdentity` tests: a fixture's identity matches its snapshot; an exec-in-place fixture changes exe/comm with the same pid and start time; an exited pid returns not-found; an unreadable exe returns an error, never a partial identity. File: internal/proc/identity_test.go
-- [ ] T035 [US2] Implement `proc.ReadIdentity(pid)`. Files: internal/proc/identity_darwin.go (`kern.proc.pid` and `kern.procargs2`), internal/proc/identity_linux.go
-- [ ] T036 [P] [US2] Write watcher tests. File: internal/execute/watcher_darwin_test.go (darwin build tag) and internal/execute/watcher_other_test.go. Cover:
+- [x] T034 [P] [US2] Write `proc.ReadIdentity` tests: a fixture's identity matches its snapshot; an exec-in-place fixture changes exe/comm with the same pid and start time; an exited pid returns not-found; an unreadable exe returns an error, never a partial identity. File: internal/proc/identity_test.go
+- [x] T035 [US2] Implement `proc.ReadIdentity(pid)`. Files: internal/proc/identity_darwin.go (`kern.proc.pid` and `kern.procargs2`), internal/proc/identity_linux.go
+- [x] T036 [P] [US2] Write watcher tests. File: internal/execute/watcher_darwin_test.go (darwin build tag) and internal/execute/watcher_other_test.go. Cover:
   - real kqueue on fixtures delivers exit, exec (exec-on) and fork (fork-on) events;
   - registering an exited pid reports gone;
   - non-darwin `NewWatcher` returns `ErrUnsupported`.
-- [ ] T037 [US2] Implement the `Watcher` interface. Files: internal/execute/watcher.go, internal/execute/watcher_darwin.go (`EVFILT_PROC`, `NOTE_EXIT|NOTE_EXEC|NOTE_FORK`), internal/execute/watcher_other.go
-- [ ] T038 [P] [US2] Write authorization tests (H24, FR-020/021). Each of these cases yields exactly one `plan-refused` record with its reason, exit 5, and zero fake signals:
+- [x] T037 [US2] Implement the `Watcher` interface. Files: internal/execute/watcher.go, internal/execute/watcher_darwin.go (`EVFILT_PROC`, `NOTE_EXIT|NOTE_EXEC|NOTE_FORK`), internal/execute/watcher_other.go
+- [x] T038 [P] [US2] Write authorization tests (H24, FR-020/021). Each of these cases yields exactly one `plan-refused` record with its reason, exit 5, and zero fake signals:
   - unknown id;
   - current time before created, or after expiry;
   - already applied; interrupted;
@@ -251,8 +251,8 @@ safety controls must land together with it (constitution: no safety half-measure
   - a category not in apply mode;
   - watcher unavailable.
   File: internal/execute/authorize_test.go
-- [ ] T039 [US2] Implement authorization. File: internal/execute/authorize.go
-- [ ] T040 [P] [US2] Write engine tests with fake Collector, Prober, Watcher, Signaller and Ledger. File: internal/execute/engine_test.go. Cover:
+- [x] T039 [US2] Implement authorization. File: internal/execute/authorize.go
+- [x] T040 [P] [US2] Write engine tests with fake Collector, Prober, Watcher, Signaller and Ledger. File: internal/execute/engine_test.go. Cover:
   - `apply-started` is stored before any revalidation;
   - PID reuse via the injected prober → `identity_mismatch`, and no member of that tree is
     signalled (AP-3, H06);
@@ -272,7 +272,7 @@ safety controls must land together with it (constitution: no safety half-measure
   - randomized event sequences never signal a non-member, never use pid ≤ 0, and never send
     KILL (SC-003);
   - summary counts.
-- [ ] T041 [US2] Implement the engine:
+- [x] T041 [US2] Implement the engine:
   - re-observation over apply samples;
   - whole-tree pre-check and re-qualification;
   - watch registration before the table re-check;
@@ -282,13 +282,13 @@ safety controls must land together with it (constitution: no safety half-measure
   - outcomes and `apply-ended`.
 
   Also implement the signaller with `unix.Kill(pid>0, SIGTERM)` only. Files: internal/execute/engine.go, internal/execute/requal.go, internal/execute/signal_unix.go
-- [ ] T042 [US2] Update the signalling-surface guard so that, outside internal/testfixture, only internal/execute/signal_unix.go may call a kill function, and only with a positive pid. File: test/lint/nosignal_test.go
-- [ ] T043 [P] [US2] Write tests and implement the apply renderer (table and `agent-reaper/apply-result/v1` JSON, refusal form, redacted). Files: internal/report/apply.go, internal/report/apply_test.go
-- [ ] T044 [US2] Write tests and implement CLI `apply <id> --digest <hex64>`: a missing or empty `--digest` is a refusal (a `plan-refused` record, exit 5, per FR-021), not a usage error; exit codes 0/5/6/7; on non-darwin, a capability refusal recorded in the ledger. In the `plan` preview, the "apply is not available" line is replaced by the exact apply command, shown only when every category is in apply mode. Files: internal/cli/cleanup.go, internal/cli/cli_test.go, internal/report/plan.go
-- [ ] T045 [US2] Implement the e2e plan-content guard `mustBeFixtureOnlyPlan(t, stateDir, planID, fixturePIDs)`. It parses the plan file and fails the test before any apply if any member pid is not a fixture started by this test, or if the state dir is outside the test's temporary directory. Every apply e2e test calls it. File: test/e2e/guard_test.go
-- [ ] T046 [US2] Write e2e `TestApplyOrphansDecoysUntouched` (darwin; AP-2): fixture orphan tree plus decoys with `--siglog`; plan; guard; apply. Assert: orphans `done` and gone; every decoy signal log empty and every decoy alive. File: test/e2e/apply_test.go
-- [ ] T047 [US2] Write e2e `TestApplyExecInPlaceMismatch` (darwin; AP-3): plan an `exec-on` fixture, trigger the exec, guard, apply. Assert `identity_mismatch`, an empty signal log for the new image, and the process alive. File: test/e2e/apply_test.go
-- [ ] T048 [US2] Write e2e `TestApplyRefusals` (SC-005). Each of these yields exit 5 (or 7 for a ledger problem), zero signals in fixture logs, and a refusal record where the ledger is readable:
+- [x] T042 [US2] Update the signalling-surface guard so that, outside internal/testfixture, only internal/execute/signal_unix.go may call a kill function, and only with a positive pid. File: test/lint/nosignal_test.go
+- [x] T043 [P] [US2] Write tests and implement the apply renderer (table and `agent-reaper/apply-result/v1` JSON, refusal form, redacted). Files: internal/report/apply.go, internal/report/apply_test.go
+- [x] T044 [US2] Write tests and implement CLI `apply <id> --digest <hex64>`: a missing or empty `--digest` is a refusal (a `plan-refused` record, exit 5, per FR-021), not a usage error; exit codes 0/5/6/7; on non-darwin, a capability refusal recorded in the ledger. In the `plan` preview, the "apply is not available" line is replaced by the exact apply command, shown only when every category is in apply mode. Files: internal/cli/cleanup.go, internal/cli/cli_test.go, internal/report/plan.go
+- [x] T045 [US2] Implement the e2e plan-content guard `mustBeFixtureOnlyPlan(t, stateDir, planID, fixturePIDs)`. It parses the plan file and fails the test before any apply if any member pid is not a fixture started by this test, or if the state dir is outside the test's temporary directory. Every apply e2e test calls it. File: test/e2e/guard_test.go
+- [x] T046 [US2] Write e2e `TestApplyOrphansDecoysUntouched` (darwin; AP-2): fixture orphan tree plus decoys with `--siglog`; plan; guard; apply. Assert: orphans `done` and gone; every decoy signal log empty and every decoy alive. File: test/e2e/apply_test.go
+- [x] T047 [US2] Write e2e `TestApplyExecInPlaceMismatch` (darwin; AP-3): plan an `exec-on` fixture, trigger the exec, guard, apply. Assert `identity_mismatch`, an empty signal log for the new image, and the process alive. File: test/e2e/apply_test.go
+- [x] T048 [US2] Write e2e `TestApplyRefusals` (SC-005). Each of these yields exit 5 (or 7 for a ledger problem), zero signals in fixture logs, and a refusal record where the ledger is readable:
   - altered plan file;
   - expired plan (short expiry in the test policy);
   - wrong digest;
@@ -296,26 +296,26 @@ safety controls must land together with it (constitution: no safety half-measure
   - byte-flipped ledger; deleted ledger;
   - second apply.
   File: test/e2e/apply_test.go
-- [ ] T049 [US2] Write e2e `TestConcurrentApplyOneProceeds` (SC-007): two `apply` processes are started together on one state dir; exactly one gets exit 6. File: test/e2e/apply_test.go
-- [ ] T050 [US2] Write e2e `TestApplyKilledThenInterrupted` (SC-006): an `ignore-term` fixture with a long wait; the test SIGKILLs its own `agent-reaper apply` child mid-wait; the next `plan` writes `interrupted`; the fixture log shows exactly one TERM. File: test/e2e/apply_test.go
-- [ ] T051 [US2] Write e2e `TestApplyIgnoreTermSurvives`: an `ignore-term` fixture → `survived`, still alive, no KILL received. Also write `TestApplyFiftyMembersTiming` (SC-010 apply half): a 50-member fixture tree (`tree --children 49`), plan, guard, apply; elapsed time must be ≤ apply window + wait + 10 s. File: test/e2e/apply_test.go
-- [ ] T052 [US2] Write e2e `TestApplyRefusedOnLinux` (linux build tag): apply exits 5 with the capability reason; a `plan-refused` record exists; `doctor` reports apply as unavailable. File: test/e2e/apply_linux_test.go
+- [x] T049 [US2] Write e2e `TestConcurrentApplyOneProceeds` (SC-007): two `apply` processes are started together on one state dir; exactly one gets exit 6. File: test/e2e/apply_test.go
+- [x] T050 [US2] Write e2e `TestApplyKilledThenInterrupted` (SC-006): an `ignore-term` fixture with a long wait; the test SIGKILLs its own `agent-reaper apply` child mid-wait; the next `plan` writes `interrupted`; the fixture log shows exactly one TERM. File: test/e2e/apply_test.go
+- [x] T051 [US2] Write e2e `TestApplyIgnoreTermSurvives`: an `ignore-term` fixture → `survived`, still alive, no KILL received. Also write `TestApplyFiftyMembersTiming` (SC-010 apply half): a 50-member fixture tree (`tree --children 49`), plan, guard, apply; elapsed time must be ≤ apply window + wait + 10 s. File: test/e2e/apply_test.go
+- [x] T052 [US2] Write e2e `TestApplyRefusedOnLinux` (linux build tag): apply exits 5 with the capability reason; a `plan-refused` record exists; `doctor` reports apply as unavailable. File: test/e2e/apply_linux_test.go
 
 ## Phase 9: User Story 6 (apply part) — Runaway re-qualification (Priority: P3)
 
-- [ ] T053 [P] [US6] Write engine tests: a runaway root re-qualifies on its threshold in every apply sample, not on idleness; below every threshold → `skipped`; its descendants still meet FR-010 except idleness. File: internal/execute/engine_test.go
-- [ ] T054 [US6] Implement runaway re-qualification. File: internal/execute/requal.go
-- [ ] T055 [US6] Write e2e `TestApplyRunaway` (darwin): a `hog` fixture with a lowered threshold; plan with `--runaway`; guard; apply → `done`. File: test/e2e/apply_test.go
+- [x] T053 [P] [US6] Write engine tests: a runaway root re-qualifies on its threshold in every apply sample, not on idleness; below every threshold → `skipped`; its descendants still meet FR-010 except idleness. File: internal/execute/engine_test.go
+- [x] T054 [US6] Implement runaway re-qualification. File: internal/execute/requal.go
+- [x] T055 [US6] Write e2e `TestApplyRunaway` (darwin): a `hog` fixture with a lowered threshold; plan with `--runaway`; guard; apply → `done`. File: test/e2e/apply_test.go
 
 ## Phase 10: User Story 3 (apply part) — Audit of applies (Priority: P2)
 
-- [ ] T056 [US3] Write e2e `TestAuditAfterApply` (SC-004). The ledger reads in this order: `plan-created`, `apply-started`, one `intent` before each signal, exactly one `outcome` per member, `apply-ended` with counts. Every record names the invoking user and passes integrity checks. File: test/e2e/apply_test.go
+- [x] T056 [US3] Write e2e `TestAuditAfterApply` (SC-004). The ledger reads in this order: `plan-created`, `apply-started`, one `intent` before each signal, exactly one `outcome` per member, `apply-ended` with counts. Every record names the invoking user and passes integrity checks. File: test/e2e/apply_test.go
 
 ## Phase 11: Polish for increment B
 
-- [ ] T057 [P] Write tests and implement `doctor` apply capabilities: a watcher probe on its own pid, the signalling scope (own processes, individually), and on Linux "program-replacement watching unavailable". Files: internal/doctor/doctor.go, internal/doctor/doctor_test.go
-- [ ] T058 [P] Write the residual identity race explanation (FR-047; research R8) and reference it from `doctor` output and from the README apply section. Files: docs/safety/process-identity.md, README.md
-- [ ] T059 Run the full verification and record the results under "Increment B", including macOS e2e evidence. File: specs/002-process-cleanup/verification.md
+- [x] T057 [P] Write tests and implement `doctor` apply capabilities: a watcher probe on its own pid, the signalling scope (own processes, individually), and on Linux "program-replacement watching unavailable". Files: internal/doctor/doctor.go, internal/doctor/doctor_test.go
+- [x] T058 [P] Write the residual identity race explanation (FR-047; research R8) and reference it from `doctor` output and from the README apply section. Files: docs/safety/process-identity.md, README.md
+- [x] T059 Run the full verification and record the results under "Increment B", including macOS e2e evidence. File: specs/002-process-cleanup/verification.md
 
 **Increment B checkpoint**: PR 2 is complete. Graceful apply only; there is no KILL path anywhere.
 

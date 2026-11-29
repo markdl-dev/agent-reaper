@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/markdl-dev/agent-reaper/internal/execute"
 	"github.com/markdl-dev/agent-reaper/internal/paths"
 	"github.com/markdl-dev/agent-reaper/internal/policy"
 	"github.com/markdl-dev/agent-reaper/internal/proc"
@@ -49,6 +50,8 @@ type Probes struct {
 	OpenReadOnly func(string) error
 	// StateDir, when set (--state-dir), replaces the default state location.
 	StateDir string
+	// NewWatcher opens the apply watcher (probed on doctor's own pid).
+	NewWatcher func() (execute.Watcher, error)
 }
 
 // System returns real probes.
@@ -58,8 +61,9 @@ func System(goos, policyPath string, explicit bool) Probes {
 		Collect: func(ctx context.Context, opt proc.Options) (*proc.Snapshot, error) {
 			return proc.NewCollector().Collect(ctx, opt)
 		},
-		Stat:     os.Stat,
-		LookPath: exec.LookPath,
+		Stat:       os.Stat,
+		LookPath:   exec.LookPath,
+		NewWatcher: execute.NewWatcher,
 		OpenReadOnly: func(p string) error {
 			f, err := os.Open(p)
 			if err != nil {
@@ -169,6 +173,9 @@ func Run(ctx context.Context, pr Probes) []Capability {
 			dirCapability(pr, add, "state-dir", d)
 		}
 		cleanupCapabilities(add, d, pr.StateDir != "")
+	}
+	if pr.NewWatcher != nil {
+		applyCapabilities(add, pr.NewWatcher)
 	}
 
 	for _, h := range Helpers {

@@ -2,6 +2,9 @@ package testfixture
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -74,4 +77,73 @@ func TestOrphanWithPassesChildArgs(t *testing.T) {
 	if got := SignalLog(t, log); len(got) != 1 || got[0] != "TERM" {
 		t.Fatalf("child signal log = %v, want [TERM]", got)
 	}
+}
+
+func procOf(t *testing.T, pid int) *proc.Process {
+	t.Helper()
+	s, err := proc.NewCollector().Collect(context.Background(), proc.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.Processes[pid]
+}
+
+// exec-on replaces its program in place: same pid and start time, new image.
+func TestExecOnReplacesImage(t *testing.T) {
+	dir := t.TempDir()
+	exe := CopyAs(t, dir, "fixture-a")
+	other := CopyAs(t, dir, "fixture-b")
+	trig := filepath.Join(dir, "go")
+	f := Start(t, exe, CleanEnv(), "exec-on", "--trigger", trig, "--exec-as", other, "--ttl", "60s")
+	before := procOf(t, f.PID)
+	if before == nil || !strings.HasSuffix(before.Executable, "fixture-a") {
+		t.Fatalf("before = %+v", before)
+	}
+	if err := os.WriteFile(trig, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	var after *proc.Process
+	for time.Now().Before(deadline) {
+		if after = procOf(t, f.PID); after != nil && strings.HasSuffix(after.Executable, "fixture-b") {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if after == nil || !strings.HasSuffix(after.Executable, "fixture-b") || !after.StartTime.Equal(before.StartTime) {
+		t.Fatalf("exec-in-place: before=%v after=%v", before.Identity, after)
+	}
+}
+
+func TestIgnoreTermSurvives(t *testing.T) {
+	exe := Binary(t)
+	log := filepath.Join(t.TempDir(), "sig.log")
+	f := Start(t, exe, CleanEnv(), "ignore-term", "--siglog", log, "--ttl", "60s")
+	time.Sleep(200 * time.Millisecond)
+	f.term(t)
+	time.Sleep(300 * time.Millisecond)
+	if !live(t, f) {
+		t.Fatal("ignore-term fixture exited on TERM")
+	}
+	if got := SignalLog(t, log); len(got) != 1 || got[0] != "TERM" {
+		t.Fatalf("log = %v", got)
+	}
+}
+
+func TestForkOnSpawnsChild(t *testing.T) {
+	exe := Binary(t)
+	trig := filepath.Join(t.TempDir(), "go")
+	f := Start(t, exe, CleanEnv(), "fork-on", "--trigger", trig, "--ttl", "60s")
+	if err := os.WriteFile(trig, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		s, _ := proc.NewCollector().Collect(context.Background(), proc.Options{})
+		if len(s.Children(f.PID)) > 0 {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("fork-on did not spawn a child")
 }
