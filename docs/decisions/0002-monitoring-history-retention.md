@@ -45,12 +45,14 @@ writing the tool's own plan and ledger files.
    disposable fixtures only.
 5. Principle II ("every mutation executes a persisted plan") now states two kinds of write that
    are not plan executions:
-   - the bookkeeping the plan workflow requires (persisting plans, writing audit records);
+   - the plan workflow's bookkeeping: persisting plans, appending audit records, and atomically
+     writing or replacing the tool's own integrity metadata (such as the audit anchor);
    - this monitoring-history maintenance.
 
-   Apart from removing a temporary file that the same atomic write just created, the latter is the
-   only deletion permitted outside plan execution. The product plan's safety contracts SC-1 and SC-2 and the roadmap's
-   CC-1 and CC-2 are updated in the same change to state this exception.
+   Neither may touch workloads, user data or files the tool does not own. Outside plan
+   execution, plans and audit records are never deleted, and history segments are the only
+   recorded data that may be deleted. The product plan's §2 value loop, its safety contracts
+   SC-1 and SC-2, and the roadmap's CC-1 and CC-2 are updated in the same change.
 6. Whether a scheduled job may run `watch` is decided by the scheduler feature (F08), under this
    principle.
 

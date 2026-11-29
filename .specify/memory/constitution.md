@@ -49,13 +49,14 @@ identifier and digest. Execution MUST NOT add, broaden or substitute targets; it
 
 Two kinds of write are not plan executions:
 
-- the bookkeeping that the plan workflow itself requires (persisting plans and writing audit
-  records);
+- the bookkeeping that the plan workflow itself requires: persisting plans, appending audit
+  records, and atomically writing or replacing the tool's own integrity metadata (such as the
+  audit anchor), including removing a temporary file that the same write just created;
 - the bounded monitoring-history maintenance permitted by Principle I.
 
-Apart from removing a temporary file that the same atomic write created moments earlier, the
-latter is the only deletion permitted outside plan execution. It never touches workloads, user
-data, plans, audit records or any file outside the monitoring-history directory.
+Neither may touch workloads, user data or any file the tool does not own. Outside plan execution,
+plans and audit records are never deleted. Monitoring-history segments are the only recorded data
+that may be deleted, and only under Principle I's exception.
 
 Rationale: a confirmation that differs from what runs is not consent.
 
