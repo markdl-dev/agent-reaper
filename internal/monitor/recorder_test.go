@@ -269,7 +269,7 @@ func TestOKValueWithoutValueRejected(t *testing.T) {
 func TestFutureCooldownTimestampRejected(t *testing.T) {
 	r := Record{V: RecordVersion, Type: "sample", Boot: "b", Interval: 60,
 		Sample: Sample{Time: fixedNow, Boot: "b", Platform: "darwin/arm64"},
-		State:  alert.State{Time: fixedNow, Boot: "b", Subjects: map[string]alert.SubjectState{"load": {ReportedAt: fixedNow.Add(time.Hour)}}}}
+		State:  alert.State{Time: fixedNow, Boot: "b", Interval: time.Minute, Subjects: map[string]alert.SubjectState{"load": {ReportedAt: fixedNow.Add(time.Hour)}}}}
 	if validRecord(r) {
 		t.Fatal("future reported_at accepted")
 	}
@@ -284,5 +284,19 @@ func TestFutureCooldownTimestampRejected(t *testing.T) {
 func TestFSTargetsRootHome(t *testing.T) {
 	if ts := FSTargets(policy.Default(), "/"); ts[0].Path != "/" {
 		t.Fatalf("root home target = %q", ts[0].Path)
+	}
+}
+
+// Review pass 8: a nested state interval that disagrees with the record's
+// interval makes the record invalid.
+func TestStateIntervalMismatchRejected(t *testing.T) {
+	r := Record{V: RecordVersion, Type: "sample", Boot: "b", Interval: 60, Sample: healthy(),
+		State: alert.State{Time: fixedNow, Boot: "b", Interval: time.Minute, Subjects: map[string]alert.SubjectState{}}}
+	if !validRecord(r) {
+		t.Fatal("consistent record rejected")
+	}
+	r.State.Interval = 30 * 24 * time.Hour
+	if validRecord(r) {
+		t.Fatal("mismatched state interval accepted")
 	}
 }

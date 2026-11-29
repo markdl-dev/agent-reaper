@@ -98,7 +98,8 @@ func LoadHistory(st *history.Store, since, now time.Time) HistoryView {
 func validRecord(r Record) bool {
 	if r.V != RecordVersion || r.Type != "sample" || r.Sample.Time.IsZero() || r.Sample.Platform == "" || r.Boot == "" ||
 		r.Boot != r.Sample.Boot || r.State.Boot != r.Boot || !r.State.Time.Equal(r.Sample.Time) ||
-		r.State.Subjects == nil || r.Interval < 0 || math.IsNaN(r.Interval) || math.IsInf(r.Interval, 0) {
+		r.State.Subjects == nil || r.Interval < 0 || math.IsNaN(r.Interval) || math.IsInf(r.Interval, 0) ||
+		math.Abs(r.State.Interval.Seconds()-r.Interval) > 1e-6 {
 		return false
 	}
 	for _, st := range r.State.Subjects {

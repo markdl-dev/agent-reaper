@@ -188,3 +188,15 @@ func TestMonitorAliasesAfterExpansionRejected(t *testing.T) {
 		t.Fatalf("aliases accepted: %v", err)
 	}
 }
+
+// Review pass 8: "~" and "~/x" expand correctly when home is "/".
+func TestExpandHomeRoot(t *testing.T) {
+	p, err := parseMon(t, "[[monitor.filesystem]]\npath = \"~/\"\n[[monitor.filesystem]]\npath = \"~/data\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.ExpandHome("/")
+	if fs := p.Monitor.Filesystems; fs[0].Path != "/" || fs[1].Path != "/data" {
+		t.Fatalf("expanded = %q, %q", fs[0].Path, fs[1].Path)
+	}
+}

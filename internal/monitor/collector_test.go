@@ -297,8 +297,21 @@ func TestCollectRealHostSmoke(t *testing.T) {
 	}
 	c := &HostCollector{Src: DefaultSources(), Budget: 10 * time.Second, Filesystems: []FSTarget{{Key: "tmp", Path: t.TempDir()}}}
 	s := c.Collect(context.Background())
-	if s.Boot == "" || !s.Load.M1.OK() || !s.Memory.Physical.OK() || !s.Filesystems[0].FreeShare.OK() || !s.OpenFiles.Share.OK() {
-		t.Fatalf("real sample missing core metrics: %+v", s)
+	// Restricted hosts may deny some sources; those must be unavailable with
+	// a reason (FR-011), never zero or silently missing.
+	for _, m := range s.Metrics() {
+		switch m.Value.Avail {
+		case Avail:
+		case Unavailable, NotApplicable:
+			if m.Value.Reason == "" {
+				t.Errorf("%s is %s without a reason", m.Name, m.Value.Avail)
+			}
+		default:
+			t.Errorf("%s has availability %q", m.Name, m.Value.Avail)
+		}
+	}
+	if !s.Filesystems[0].FreeShare.OK() {
+		t.Errorf("a test-owned temporary directory must be measurable: %+v", s.Filesystems[0])
 	}
 }
 

@@ -154,12 +154,19 @@ func Load(path string, explicit bool) (*Policy, error) {
 // ExpandHome rewrites "~/" executable rules and monitored paths to absolute
 // paths so they match the raw paths the collectors use.
 func (p *Policy) ExpandHome(home string) {
+	base := strings.TrimRight(home, "/") // "" when home is "/"
 	expand := func(s string) string {
-		if s == "~" && home != "" {
-			return strings.TrimRight(home, "/")
+		if home == "" {
+			return s
 		}
-		if rest, ok := strings.CutPrefix(s, "~/"); ok && home != "" {
-			return strings.TrimRight(home, "/") + "/" + rest
+		if s == "~" {
+			if base == "" {
+				return "/"
+			}
+			return base
+		}
+		if rest, ok := strings.CutPrefix(s, "~/"); ok {
+			return base + "/" + rest
 		}
 		return s
 	}
