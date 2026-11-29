@@ -8,12 +8,31 @@ import (
 	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/audit"
+	"github.com/markdl-dev/agent-reaper/internal/execute"
 	"github.com/markdl-dev/agent-reaper/internal/state"
 )
 
 // cleanupCapabilities reports what plan/apply need from the state directory
 // (spec FR-044): privacy, durable storage, ledger integrity, file system and
 // lock. Every probe is read-only; nothing is created. Run redacts the text.
+// applyCapabilities reports whether apply can run here (spec FR-042, FR-045,
+// FR-047): exit and program-replacement watching, probed on doctor's own pid.
+func applyCapabilities(add func(string, string, string), newWatcher func() (execute.Watcher, error)) {
+	w, err := newWatcher()
+	if err != nil {
+		add("apply", Unavailable, err.Error()+"; apply refuses (plan, plan list, plan show and audit still work)")
+		return
+	}
+	defer w.Close()
+	if err := w.Add(os.Getpid()); err != nil {
+		add("apply", Unavailable, "exit/exec watching probe failed: "+err.Error()+"; apply refuses")
+		return
+	}
+	add("apply", Available, "exit/exec/fork watching available; graceful stop requests only, to the invoking user's own processes, one process at a time (never groups, never forced)")
+	add("identity-check", Partial, "pid, start time, owner, executable and command name are re-checked after watching starts and just before each signal; "+
+		"a small residual window remains between the last check and the signal (no exact process handle without private APIs) — see docs/safety/process-identity.md")
+}
+
 func cleanupCapabilities(add func(string, string, string), dir string, explicit bool) {
 	add("durable-storage", Available, state.DurableMethod()+" flush before every plan file and audit record")
 	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {

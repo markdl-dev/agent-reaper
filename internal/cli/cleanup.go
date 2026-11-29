@@ -13,6 +13,7 @@ import (
 
 	"github.com/markdl-dev/agent-reaper/internal/audit"
 	"github.com/markdl-dev/agent-reaper/internal/display"
+	"github.com/markdl-dev/agent-reaper/internal/execute"
 	"github.com/markdl-dev/agent-reaper/internal/paths"
 	"github.com/markdl-dev/agent-reaper/internal/plan"
 	"github.com/markdl-dev/agent-reaper/internal/policy"
@@ -21,10 +22,63 @@ import (
 	"github.com/markdl-dev/agent-reaper/internal/state"
 )
 
-// applyAvailability reports whether this build can apply plans. Increment A
-// ships previews only: there is no apply command and no signalling code.
+// applyAvailability reports whether this host can apply plans: apply needs
+// exit and program-replacement watching (unavailable on Linux, research R9).
 func applyAvailability() report.ApplyAvailability {
-	return report.ApplyAvailability{Available: false, Reason: "this build creates previews only; apply arrives in a later release"}
+	if err := execute.ProbeWatch(newWatcher); err != nil {
+		return report.ApplyAvailability{Available: false, Reason: err.Error()}
+	}
+	return report.ApplyAvailability{Available: true}
+}
+
+// Replaceable in tests.
+var (
+	newWatcher                          = execute.NewWatcher
+	newProber  func() execute.Prober    = func() execute.Prober { return execute.SystemProber{} }
+	newSigner  func() execute.Signaller = func() execute.Signaller { return execute.UnixSignaller{} }
+)
+
+func runApply(o *options, id string, stdout, stderr io.Writer) int {
+	pol, err := policy.Load(o.policy, o.policySet)
+	if err != nil {
+		errOut(stderr, err)
+		return ExitPolicy
+	}
+	// Like plan, apply creates the default state directory so that every
+	// refusal is recorded (an explicit --state-dir is never created).
+	sd, err := openStateDir(o, true)
+	if err != nil {
+		return cleanupExit(stderr, err)
+	}
+	home, _ := os.UserHomeDir()
+	cfg := execute.Config{State: sd, Ledger: audit.New(sd), Policy: pol, Collector: newCollector(), Home: home,
+		UID: os.Getuid(), Now: time.Now, NewWatcher: newWatcher, Prober: newProber(), Signaller: newSigner(), OpenFiles: proc.OpenFiles}
+	ctx, cancel := context.WithTimeout(context.Background(), pol.Cleanup.ApplyWindow+pol.Cleanup.Wait+2*time.Minute)
+	defer cancel()
+	res, err := execute.Run(ctx, cfg, execute.Request{PlanID: id, Digest: o.digest})
+	var refusal *execute.Refusal
+	var le *plan.LedgerError
+	switch {
+	case errors.As(err, &refusal):
+		if werr := report.WriteRefusal(stdout, id, refusal.Reason, o.json); werr != nil {
+			fmt.Fprintf(stderr, "agent-reaper: %v\n", werr)
+			return ExitRuntime // the refusal is recorded, but its output was not delivered
+		}
+		return ExitRefused
+	case errors.As(err, &le):
+		if res != nil {
+			_ = report.WriteApply(stdout, res, false, o.json)
+		}
+		errOut(stderr, err)
+		return ExitLedger
+	case err != nil:
+		return cleanupExit(stderr, err)
+	}
+	if err := report.WriteApply(stdout, res, true, o.json); err != nil {
+		fmt.Fprintf(stderr, "agent-reaper: %v\n", err)
+		return ExitRuntime
+	}
+	return ExitOK
 }
 
 // openStateDir resolves and validates the state directory. Read-only callers

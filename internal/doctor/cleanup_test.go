@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/audit"
+	"github.com/markdl-dev/agent-reaper/internal/execute"
 	"github.com/markdl-dev/agent-reaper/internal/paths"
 	"github.com/markdl-dev/agent-reaper/internal/state"
 )
@@ -131,5 +132,30 @@ func TestDoctorTransientLedgerInProgress(t *testing.T) {
 	caps := Run(context.Background(), pr)
 	if c := capByName(caps, "audit-ledger"); c == nil || c.Status != Partial || !strings.Contains(c.Reason, "in progress") {
 		t.Fatalf("audit-ledger = %+v", c)
+	}
+}
+
+type okWatcher struct{}
+
+func (okWatcher) Add(int) error                               { return nil }
+func (okWatcher) Pending() ([]execute.Event, error)           { return nil, nil }
+func (okWatcher) Wait(time.Duration) ([]execute.Event, error) { return nil, nil }
+func (okWatcher) Close() error                                { return nil }
+
+// T057 / FR-042, FR-045, FR-047: apply capability and the residual race note.
+func TestDoctorApplyCapabilities(t *testing.T) {
+	pr, _ := stateProbes(t)
+	pr.NewWatcher = func() (execute.Watcher, error) { return okWatcher{}, nil }
+	caps := Run(context.Background(), pr)
+	if c := capByName(caps, "apply"); c == nil || c.Status != Available || !strings.Contains(c.Reason, "never forced") {
+		t.Fatalf("apply = %+v", c)
+	}
+	if c := capByName(caps, "identity-check"); c == nil || c.Status != Partial || !strings.Contains(c.Reason, "process-identity.md") {
+		t.Fatalf("identity-check = %+v", c)
+	}
+	pr.NewWatcher = func() (execute.Watcher, error) { return nil, execute.ErrUnsupported }
+	caps = Run(context.Background(), pr)
+	if c := capByName(caps, "apply"); c == nil || c.Status != Unavailable || !strings.Contains(c.Reason, "unavailable") {
+		t.Fatalf("unsupported apply = %+v", c)
 	}
 }

@@ -9,6 +9,11 @@
 //	hog              hold --rss-mib MiB of resident memory, then sleep (--spin: spin instead)
 //	log-signals      sleep; requires --siglog
 //	tree             spawn --children `sleep` children (default 1), then sleep
+//	ignore-term      sleep; TERM is logged (with --siglog) and ignored
+//	exec-on          sleep until --trigger exists, then exec --exec-as in place
+//	                 (same pid and start time, different program) running
+//	                 log-signals with the same --siglog
+//	fork-on          sleep until --trigger exists, then spawn one `sleep` child
 //	orphan           spawn a child (--child mode), write its pid to --pidfile, exit
 //	parent           spawn a child (--child mode), write its pid to --pidfile, stay alive
 //
@@ -25,6 +30,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -54,21 +60,50 @@ func main() {
 	rssMiB := fs.Int("rss-mib", 64, "resident memory to hold in hog mode")
 	children := fs.Int("children", 1, "number of children in tree mode")
 	spinHog := fs.Bool("spin", false, "hog mode: also spin a CPU core")
+	trigger := fs.String("trigger", "", "exec-on/fork-on: act when this file exists")
+	execAs := fs.String("exec-as", "", "exec-on: program to exec in place")
 	var childArgs multi
 	fs.Var(&childArgs, "child-arg", "extra flag for the child (repeatable)")
 	_ = fs.Parse(os.Args[2:])
 	deadline := time.Now().Add(*ttl)
 
 	if *siglog != "" {
-		startSignalLog(*siglog)
+		startSignalLog(*siglog, mode == "ignore-term")
 	} else if mode == "log-signals" {
 		fmt.Fprintln(os.Stderr, "log-signals requires --siglog")
 		os.Exit(2)
 	}
+	if mode == "ignore-term" && *siglog == "" {
+		signal.Ignore(syscall.SIGTERM)
+	}
 
 	switch mode {
-	case "sleep", "log-signals":
+	case "sleep", "log-signals", "ignore-term":
 		time.Sleep(time.Until(deadline))
+	case "exec-on", "fork-on":
+		if *trigger == "" {
+			fmt.Fprintln(os.Stderr, mode, "requires --trigger")
+			os.Exit(2)
+		}
+		for time.Now().Before(deadline) {
+			if _, err := os.Stat(*trigger); err == nil {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if mode == "exec-on" {
+			args := []string{filepath.Base(*execAs), "sleep", "--ttl", time.Until(deadline).String()}
+			if *siglog != "" {
+				args = []string{filepath.Base(*execAs), "log-signals", "--ttl", time.Until(deadline).String(), "--siglog", *siglog}
+			}
+			if err := syscall.Exec(*execAs, args, os.Environ()); err != nil {
+				fmt.Fprintln(os.Stderr, "exec:", err)
+				os.Exit(1)
+			}
+		}
+		c := spawnExe("", "sleep", time.Until(deadline), nil)
+		time.Sleep(time.Until(deadline))
+		_ = c.Process.Kill()
 	case "busy":
 		spin(deadline)
 	case "flip":
@@ -143,8 +178,9 @@ func minDur(a, b time.Duration) time.Duration {
 	return b
 }
 
-// startSignalLog records each catchable signal before acting on it.
-func startSignalLog(path string) {
+// startSignalLog records each catchable signal before acting on it; with
+// ignoreTerm, TERM is recorded but does not end the process.
+func startSignalLog(path string, ignoreTerm bool) {
 	ch := make(chan os.Signal, 8)
 	signal.Notify(ch, catchable...)
 	go func() {
@@ -159,7 +195,11 @@ func startSignalLog(path string) {
 				_ = f.Close()
 			}
 			switch s {
-			case syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP, syscall.SIGQUIT:
+			case syscall.SIGTERM:
+				if !ignoreTerm {
+					os.Exit(0)
+				}
+			case syscall.SIGINT, syscall.SIGHUP, syscall.SIGQUIT:
 				os.Exit(0)
 			}
 		}

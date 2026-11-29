@@ -53,25 +53,13 @@ func Create(ctx context.Context, sd *state.Dir, l *audit.Ledger, b *Builder, req
 		return nil, &LedgerError{Err: err}
 	}
 	if !lg.Intact() {
-		return nil, &LedgerError{Problems: problemsOf(lg)}
+		return nil, &LedgerError{Problems: ProblemsOf(lg)}
 	}
 	store, err := OpenStore(sd)
 	if err != nil {
 		return nil, err
 	}
-	recorded := lg.Plans()
-	n, err := l.Reconcile(lg, func(id string) ([]int, error) {
-		p, raw, err := store.Load(id)
-		if err != nil {
-			return nil, err
-		}
-		if pi := recorded[id]; pi == nil || Digest(raw) != pi.Digest {
-			// An altered plan file must not define the interrupted members;
-			// reconciliation falls back to the recorded intents.
-			return nil, fmt.Errorf("plan %s differs from its recorded digest", id)
-		}
-		return p.MemberPIDs(), nil
-	})
+	n, err := l.Reconcile(lg, MembersFunc(lg, store))
 	if err != nil {
 		return nil, &LedgerError{Err: err}
 	}
@@ -96,8 +84,25 @@ func Create(ctx context.Context, sd *state.Dir, l *audit.Ledger, b *Builder, req
 	return out, nil
 }
 
-// problemsOf lists a damaged ledger's problems, including a partial tail.
-func problemsOf(lg *audit.Log) []audit.Problem {
+// MembersFunc returns the member lookup used by reconciliation: a plan's
+// members only when its file matches the recorded digest; otherwise an error,
+// so reconciliation falls back to the recorded intents.
+func MembersFunc(lg *audit.Log, store *Store) func(string) ([]int, error) {
+	recorded := lg.Plans()
+	return func(id string) ([]int, error) {
+		p, raw, err := store.Load(id)
+		if err != nil {
+			return nil, err
+		}
+		if pi := recorded[id]; pi == nil || Digest(raw) != pi.Digest {
+			return nil, fmt.Errorf("plan %s differs from its recorded digest", id)
+		}
+		return p.MemberPIDs(), nil
+	}
+}
+
+// ProblemsOf lists a damaged ledger's problems, including a partial tail.
+func ProblemsOf(lg *audit.Log) []audit.Problem {
 	ps := append([]audit.Problem{}, lg.Problems...)
 	if lg.PartialTail {
 		ps = append(ps, audit.Problem{Line: lg.TailLine, Msg: "incomplete record (truncated write)"})

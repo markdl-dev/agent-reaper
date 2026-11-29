@@ -73,3 +73,68 @@ A read-only `plan --json` ran on the development host:
 
 FR-020, FR-021, FR-024…FR-034, FR-045, FR-047 and SC-002…SC-007 depend on the apply and
 escalation paths. They are delivered and verified in increments B and C.
+
+## Increment B — revalidated graceful apply (T033–T059)
+
+Date: 2026-11-29. Host: macOS 26 (Darwin 25.5.0, arm64), Go 1.25. Base: `main` @ `eaf9bed`
+(increment A merged as PR #16).
+
+### Commands and results
+
+| Check | Result |
+| --- | --- |
+| `gofmt -l .` | no output |
+| `go vet ./...` (native and all three cross targets) | ok |
+| `staticcheck ./...` (v0.7.0) | ok |
+| `go test -race -count=1 ./...` | all 15 packages ok (`internal/execute` 19.7 s, `test/e2e` 224.8 s) |
+| Cross builds darwin/arm64, darwin/amd64, linux/amd64 (`CGO_ENABLED=0`) | ok |
+
+### Safety evidence
+
+- **Single signalling surface**:
+  - `test/lint` allows only `internal/execute/signal_unix.go`.
+  - `TestSignallerGuardPresent` checks that this file refuses pid ≤ 1 and any signal other
+    than SIGTERM before `unix.Kill`.
+  - `TestUnixSignallerRefusals` covers the same refusals at run time.
+- **Order of operations (FR-027)**: `TestApplyHappyPathOrder` asserts apply-started →
+  watch (all members) → per member: intent → final-identity → events → signal → apply-ended.
+- **AP-3 / H06**:
+  - `TestPIDReuseIdentityMismatch` (unit, injected prober): mutation-checked; it fails when
+    the final identity check is removed.
+  - e2e `TestApplyExecInPlaceMismatch`: a real exec-in-place keeps the pid and start time;
+    apply records `identity_mismatch`; the new image logs no signal and keeps running.
+- **AP-2 / SC-001 / SC-003** (e2e `TestApplyOrphansDecoysUntouched`):
+  - The orphan receives exactly one TERM and is recorded `done`.
+  - Four decoys stay alive and log nothing.
+  - Every e2e apply passes the plan-content guard first (`mustBeFixtureOnlyPlan`).
+- **SC-003 (randomized)**: `TestRandomSequencesNeverSignalNonMembers` runs 100 random sequences
+  of exits, execs, forks, identity changes and permission errors. No non-member, no pid ≤ 1
+  and no signal other than SIGTERM is ever sent, and every member gets an outcome.
+- **SC-004** (e2e): the ledger reads plan-created, apply-started, intent, outcome,
+  apply-ended. Every record names the invoking uid, and the ledger verifies as intact.
+- **SC-005** (e2e `TestApplyRefusals`):
+  - These are refused with exit 5 and no signal: wrong digest, prefix digest, altered plan
+    file, changed policy, and a deleted ledger together with its anchor.
+  - These exit 7: a damaged ledger, and a deleted ledger whose anchor remains.
+  - Expiry and the rest of the refusal matrix are covered at unit level by
+    `TestAuthorizeRefusals` (16 cases).
+- **SC-006** (e2e `TestApplyKilledThenInterrupted`): the apply is SIGKILLed mid-wait. The next
+  `plan` records `interrupted`, a resume attempt is refused, and the fixture logged exactly
+  one TERM and still runs.
+- **SC-007** (e2e `TestConcurrentApplyOneProceeds`): the second apply exits 6, and the fixture
+  received exactly one TERM.
+- **No forced termination**:
+  - e2e `TestApplyIgnoreTermSurvives`: a TERM-ignoring fixture is recorded `survived` and
+    keeps running.
+  - `TestWaitOutcomes` (unit) asserts SIGTERM only.
+- **Runaway re-qualification**: `TestRunawayRequalification` (unit) and e2e `TestApplyRunaway`
+  (a busy 160 MiB hog over a 64 MiB threshold is stopped).
+- **SC-010 (apply half)**: e2e `TestApplyFiftyMembersTiming`, 50 members in 2.3 s; the limit is
+  apply window 1 s + wait 3 s + 10 s.
+- **Linux (FR-045)**:
+  - `TestApplyRefusedOnLinux` (linux build tag) asserts the exit 5 capability refusal, the
+    refusal record and doctor's `apply` unavailable.
+  - It is compiled and vetted locally with `GOOS=linux`. It executes on the ubuntu CI job,
+    which is part of the exact-head CI gate before merge.
+- **FR-047**: `docs/safety/process-identity.md`; doctor reports `identity-check` (partial),
+  and `TestDoctorApplyCapabilities` covers it.

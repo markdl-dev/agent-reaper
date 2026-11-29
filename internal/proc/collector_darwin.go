@@ -42,34 +42,38 @@ func readTable() (map[int]tableEntry, error) {
 	}
 	out := make(map[int]tableEntry, len(kps))
 	for i := range kps {
-		k := &kps[i]
-		pid := int(k.Proc.P_pid)
-		if pid < 0 {
+		e := entryFromKinfo(&kps[i])
+		if e.pid < 0 {
 			continue
 		}
-		st := StateUnknown
-		switch k.Proc.P_stat {
-		case sRUN, sIDL:
-			st = StateRunning
-		case sSLP:
-			st = StateSleeping
-		case sSTOP:
-			st = StateStopped
-		case sZOMB:
-			st = StateZombie
-		}
-		out[pid] = tableEntry{
-			pid:   pid,
-			ppid:  int(k.Eproc.Ppid),
-			pgid:  int(k.Eproc.Pgid),
-			uid:   int(k.Eproc.Ucred.Uid),
-			start: time.Unix(int64(k.Proc.P_starttime.Sec), int64(k.Proc.P_starttime.Usec)*1000),
-			comm:  unix.ByteSliceToString(k.Proc.P_comm[:]),
-			tty:   k.Eproc.Tdev != -1,
-			state: st,
-		}
+		out[e.pid] = e
 	}
 	return out, nil
+}
+
+// entryFromKinfo converts one kinfo_proc record.
+func entryFromKinfo(k *unix.KinfoProc) tableEntry {
+	st := StateUnknown
+	switch k.Proc.P_stat {
+	case sRUN, sIDL:
+		st = StateRunning
+	case sSLP:
+		st = StateSleeping
+	case sSTOP:
+		st = StateStopped
+	case sZOMB:
+		st = StateZombie
+	}
+	return tableEntry{
+		pid:   int(k.Proc.P_pid),
+		ppid:  int(k.Eproc.Ppid),
+		pgid:  int(k.Eproc.Pgid),
+		uid:   int(k.Eproc.Ucred.Uid),
+		start: time.Unix(int64(k.Proc.P_starttime.Sec), int64(k.Proc.P_starttime.Usec)*1000),
+		comm:  unix.ByteSliceToString(k.Proc.P_comm[:]),
+		tty:   k.Eproc.Tdev != -1,
+		state: st,
+	}
 }
 
 func (darwinCollector) Collect(ctx context.Context, opt Options) (*Snapshot, error) {

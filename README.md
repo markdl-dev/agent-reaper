@@ -43,7 +43,7 @@ Optional policy file (`~/.config/agent-reaper/policy.toml`, or `--policy`): see
 `specs/001-process-inventory/contracts/policy.md`. A malformed policy stops the command
 (exit 4) instead of being ignored.
 
-## Cleanup plans (preview)
+## Cleanup plans
 
 ```sh
 agent-reaper plan [--only <pid>,...] [--runaway <pid>,...]   # build and save a cleanup plan
@@ -65,10 +65,40 @@ its identity snapshot, reason and evidence. The preview also lists:
 Every plan has an id, a full SHA-256 digest and an expiry, and is recorded in the audit
 ledger.
 
-**This build creates previews only. It has no apply command and never signals a process.**
-`plan` writes only its plan file and audit records under the private state directory:
-`~/Library/Application Support/agent-reaper` on macOS, or `--state-dir`. The directory is
-mode 0700, and its files are 0600.
+`plan` itself never signals anything. It writes only its plan file and audit records under
+the private state directory: `~/Library/Application Support/agent-reaper` on macOS, or
+`--state-dir`. The directory is mode 0700, and its files are 0600.
+
+## Applying a plan
+
+```sh
+agent-reaper apply <plan-id> --digest <digest>    # the exact command is printed by `plan`
+```
+
+`apply` refuses the whole plan, records why, and signals nothing in any of these cases:
+
+- the digest is missing, abbreviated or wrong;
+- the plan is expired, already applied or interrupted;
+- the plan file was altered, or was created by another user;
+- the policy changed since the plan was created;
+- a category in the plan is not in `apply` mode;
+- the audit ledger is damaged;
+- the host cannot watch processes for exit and program replacement (Linux).
+
+Otherwise `apply` observes the host again and handles each tree as follows:
+
+- A tree is stopped only if every member is still the same process (same pid, start time,
+  owner, executable and command name) and still eligible.
+- Each member is watched for exit, program replacement and new children before its final
+  check.
+- Each member receives one graceful stop request (SIGTERM), never a group signal.
+- After one bounded wait, members are recorded `done`, `survived` (still running; never
+  forcibly killed) or `raced`.
+
+Every intent and outcome is durably recorded before the next step. A crashed apply is recorded
+as `interrupted` by the next `plan` or `apply` and is never resumed. The residual identity race
+that remains on macOS is explained in `docs/safety/process-identity.md`; `doctor` reports it as
+`identity-check`.
 
 Each category has a mode in the policy file's `[cleanup]` section: `off`, `report`, `plan`
 or `apply`. Every category defaults to `report`, so out of the box no plan is ever saved.
@@ -78,8 +108,8 @@ Exit codes:
 
 | Code | Meaning |
 | --- | --- |
-| 5 | Refused, for example an unsafe state directory |
-| 6 | Another `plan` holds the state lock |
+| 5 | Refused: an unsafe state directory, or a refused `apply` (recorded in the ledger) |
+| 6 | Another `plan` or `apply` holds the state lock |
 | 7 | The audit ledger is damaged or could not be stored durably |
 
 `audit` reports every malformed, truncated, reordered or edited record. `agent-reaper doctor`
