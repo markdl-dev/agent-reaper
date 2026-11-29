@@ -3,6 +3,7 @@ package monitor
 import (
 	"encoding/json"
 	"errors"
+	"sort"
 	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/alert"
@@ -51,12 +52,31 @@ func LoadHistory(st *history.Store, since, now time.Time) HistoryView {
 		// A segment failed its safety checks: history is not trusted (FR-028).
 		return HistoryView{Reason: "history segment failed its checks: " + lines.Refused[0], Refused: lines.Refused}
 	}
+	var recs []Record
 	for _, ln := range lines.Lines {
 		var r Record
 		if err := json.Unmarshal(ln, &r); err != nil || r.V != RecordVersion || r.Type != "sample" ||
 			r.Sample.Time.IsZero() || r.Sample.Time.After(now) || r.Boot != r.Sample.Boot {
 			v.Skipped++
 			continue
+		}
+		recs = append(recs, r)
+	}
+	// Boot consistency (FR-027): in time order, a boot identity that was
+	// already left behind cannot reappear (A, B, A); such records are skipped.
+	sort.SliceStable(recs, func(i, j int) bool { return recs[i].Sample.Time.Before(recs[j].Sample.Time) })
+	left := map[string]bool{}
+	current := ""
+	for _, r := range recs {
+		if r.Boot != current {
+			if left[r.Boot] {
+				v.Skipped++
+				continue
+			}
+			if current != "" {
+				left[current] = true
+			}
+			current = r.Boot
 		}
 		v.Records++
 		if !r.Sample.Time.Before(since) {

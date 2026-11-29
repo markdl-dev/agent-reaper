@@ -49,9 +49,19 @@ func (r *Recorder) Record(s Sample, obs []alert.Observation) RecordResult {
 		return RecordResult{Reason: err.Error()}
 	}
 	defer st.Close()
-	view := LoadHistory(st, s.Time.Add(-r.Window), s.Time)
+	if bad, err := st.Verify(); err != nil {
+		return RecordResult{Reason: err.Error()}
+	} else if len(bad) > 0 {
+		return RecordResult{Reason: "history segment failed its checks: " + bad[0]}
+	}
+	view := LoadHistory(st, s.Time.Add(-r.Window), s.Time.Add(24*time.Hour))
 	if len(view.Refused) > 0 {
 		return RecordResult{Reason: "history segment failed its checks: " + view.Refused[0]}
+	}
+	if view.Latest != nil && !view.Latest.Sample.Time.Before(s.Time) {
+		// Another watch recorded a newer (or simultaneous) sample first; an
+		// older sample would regress state and history order.
+		return RecordResult{Reason: "a newer sample is already recorded (another watch is running, or the clock moved back)"}
 	}
 	next, events := alert.Evaluate(r.Params, view.LatestState(), obs, alert.Clock{Now: s.Time, Boot: s.Boot, Interval: r.Interval})
 	rec := Record{V: RecordVersion, Type: "sample", Interval: r.Interval.Seconds(), Boot: s.Boot, Sample: s, Events: events, State: next}

@@ -181,3 +181,11 @@ func TestParseLinuxProc(t *testing.T) {
 		t.Fatal("short file-nr accepted")
 	}
 }
+
+// Review pass 2: guest and guest_nice are already in user and nice.
+func TestProcStatExcludesGuest(t *testing.T) {
+	a, err := parseProcStatCPU([]byte("cpu 100 0 0 900 0 0 0 0 500 500\n"))
+	if err != nil || a.total != 1000 || a.idle != 900 {
+		t.Fatalf("ticks = %+v %v", a, err)
+	}
+}

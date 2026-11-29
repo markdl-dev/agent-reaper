@@ -202,7 +202,11 @@ func parseProcStatCPU(b []byte) (cpuTicks, error) {
 			continue
 		}
 		var t cpuTicks
-		for i, s := range f[1:] {
+		fields := f[1:]
+		if len(fields) > 8 {
+			fields = fields[:8] // guest and guest_nice are already included in user and nice
+		}
+		for i, s := range fields {
 			v, err := strconv.ParseUint(s, 10, 64)
 			if err != nil {
 				return cpuTicks{}, fmt.Errorf("/proc/stat: bad value %q", s)

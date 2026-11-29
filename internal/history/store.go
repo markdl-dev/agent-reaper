@@ -241,3 +241,29 @@ func (s *Store) openSegment(name string, flags int) (*os.File, *unix.Stat_t, err
 
 // isNotExist reports a missing entry.
 func isNotExist(err error) bool { return errors.Is(err, unix.ENOENT) || errors.Is(err, fs.ErrNotExist) }
+
+// Verify checks every segment of every series (fstatat, no-follow) and
+// returns the names that fail the safety checks. The recorder refuses to
+// write while any segment fails (constitution v1.2.0 Principle I: damaged
+// state stops recording).
+func (s *Store) Verify() ([]string, error) {
+	segs, err := s.segments(0)
+	if err != nil {
+		return nil, err
+	}
+	var bad []string
+	for _, sg := range segs {
+		var st unix.Stat_t
+		if err := unix.Fstatat(int(s.dir.Fd()), sg.name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			if isNotExist(err) {
+				continue
+			}
+			bad = append(bad, sg.name)
+			continue
+		}
+		if s.checkFile(&st, sg.name) != nil {
+			bad = append(bad, sg.name)
+		}
+	}
+	return bad, nil
+}

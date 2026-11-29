@@ -94,38 +94,92 @@ func TestRecorderHistoryCheckFailureWritesNothing(t *testing.T) {
 	}
 }
 
-// Concurrent recorders on one state directory never duplicate events or lose
-// recovery counts: transitions are computed from the state re-read under the
-// lock.
+// Concurrent recorders on one state directory never duplicate events or
+// regress history: transitions are computed from the state re-read under the
+// lock, and a sample not newer than the latest record is refused.
 func TestConcurrentRecorders(t *testing.T) {
 	d := privateState(t)
 	r := recorder(d)
 	r.Record(at(0), loadObs(2.5)) // warning
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	recorded := 0
+	recorded, refused := 0, 0
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
-		go func(i int) {
+		go func() {
 			defer wg.Done()
 			for try := 0; try < 200; try++ {
-				if res := r.Record(at(1), loadObs(2.5)); res.Recorded {
-					mu.Lock()
+				res := r.Record(at(1), loadObs(2.5))
+				mu.Lock()
+				switch {
+				case res.Recorded:
 					recorded++
+				case strings.Contains(res.Reason, "newer sample"):
+					refused++
+				default:
 					mu.Unlock()
-					return
+					time.Sleep(5 * time.Millisecond) // lock busy: retry
+					continue
 				}
-				time.Sleep(5 * time.Millisecond)
+				mu.Unlock()
+				return
 			}
-		}(i)
+		}()
 	}
 	wg.Wait()
 	v := OpenHistory(d.Path, fixedNow.Add(-time.Hour), fixedNow.Add(time.Hour))
-	if recorded != 8 || v.Records != 9 {
-		t.Fatalf("recorded %d, history records %d", recorded, v.Records)
+	if recorded != 1 || refused != 7 || v.Records != 2 {
+		t.Fatalf("recorded %d refused %d, history records %d", recorded, refused, v.Records)
 	}
 	if len(v.Events) != 1 {
 		t.Fatalf("events = %+v, want only the initial warning", v.Events)
+	}
+}
+
+// Review pass 2: an older sample (overlapping watch) is refused under the lock.
+func TestRecorderRefusesOlderSample(t *testing.T) {
+	d := privateState(t)
+	r := recorder(d)
+	if res := r.Record(at(5), loadObs(1)); !res.Recorded {
+		t.Fatal(res.Reason)
+	}
+	res := r.Record(at(4), loadObs(2.5))
+	if res.Recorded || !strings.Contains(res.Reason, "newer sample") {
+		t.Fatalf("older sample = %+v", res)
+	}
+}
+
+// Review pass 2: an unsafe growth segment also stops recording.
+func TestRecorderPreflightsGrowthSegments(t *testing.T) {
+	d := privateState(t)
+	r := recorder(d)
+	r.Record(at(0), loadObs(1))
+	outside := filepath.Join(t.TempDir(), "outside")
+	os.WriteFile(outside, []byte("x\n"), 0o600)
+	os.Symlink(outside, filepath.Join(d.Path, history.DirName, "g-20261101-0001.jsonl"))
+	res := r.Record(at(1), loadObs(1))
+	if res.Recorded || !strings.Contains(res.Reason, "g-20261101-0001.jsonl") {
+		t.Fatalf("unsafe growth segment = %+v", res)
+	}
+	if v := OpenHistory(d.Path, fixedNow.Add(-time.Hour), fixedNow.Add(time.Hour)); v.Records != 1 {
+		t.Fatalf("records = %d", v.Records)
+	}
+}
+
+// Review pass 2: boot identities cannot reappear after being left (A, B, A).
+func TestLoadHistoryBootReversalSkipped(t *testing.T) {
+	d := privateState(t)
+	r := recorder(d)
+	for i, boot := range []string{"A", "B", "A", "B"} {
+		s := at(i)
+		s.Boot = boot
+		if res := r.Record(s, loadObs(1)); !res.Recorded {
+			t.Fatal(res.Reason)
+		}
+	}
+	v := OpenHistory(d.Path, fixedNow.Add(-time.Hour), fixedNow.Add(time.Hour))
+	if v.Records != 3 || v.Skipped != 1 {
+		t.Fatalf("records %d skipped %d, want 3 and 1", v.Records, v.Skipped)
 	}
 }
 

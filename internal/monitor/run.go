@@ -3,6 +3,7 @@ package monitor
 import (
 	"context"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/alert"
@@ -15,8 +16,30 @@ import (
 func FSTargets(p *policy.Policy, home string) []FSTarget {
 	out := []FSTarget{{Key: "~", Path: home}}
 	r := redact.New(home)
+	seen := map[string]int{"~": 0}
 	for _, f := range p.Monitor.Filesystems {
-		out = append(out, FSTarget{Key: r.String(f.Path), Path: f.Path, FreeBytesWarning: f.FreeBytesWarning,
+		key := r.String(f.Path)
+		if f.Path == strings.TrimRight(home, "/") {
+			key = "~"
+		}
+		if i, dup := seen[key]; dup {
+			// The same filesystem path configured again (for example the home
+			// directory): merge its absolute thresholds into the one target so a
+			// subject is observed once per sample.
+			t := &out[i]
+			if f.FreeBytesWarning != nil {
+				t.FreeBytesWarning = f.FreeBytesWarning
+			}
+			if f.FreeBytesCritical != nil {
+				t.FreeBytesCritical = f.FreeBytesCritical
+			}
+			if f.FillRateWarning != nil {
+				t.FillRateWarning = f.FillRateWarning
+			}
+			continue
+		}
+		seen[key] = len(out)
+		out = append(out, FSTarget{Key: key, Path: f.Path, FreeBytesWarning: f.FreeBytesWarning,
 			FreeBytesCritical: f.FreeBytesCritical, FillRateWarning: f.FillRateWarning})
 	}
 	return out

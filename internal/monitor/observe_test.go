@@ -149,3 +149,16 @@ func TestObserveLinuxNotApplicable(t *testing.T) {
 		t.Fatalf("overall on Linux = %s", got)
 	}
 }
+
+// Review pass 2: a configured filesystem equal to home merges into "~".
+func TestFSTargetsHomeMerged(t *testing.T) {
+	pol, err := policy.Parse([]byte("version = 1\n[[monitor.filesystem]]\npath = \"~/\"\nfree_bytes_warning = 2097152\n[[monitor.filesystem]]\npath = \"/Volumes/X\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol.ExpandHome("/Users/u")
+	ts := FSTargets(pol, "/Users/u")
+	if len(ts) != 2 || ts[0].Key != "~" || ts[0].FreeBytesWarning == nil || *ts[0].FreeBytesWarning != 2097152 || ts[1].Key != "/Volumes/X" {
+		t.Fatalf("targets = %+v", ts)
+	}
+}
