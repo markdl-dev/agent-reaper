@@ -3,6 +3,7 @@ package plan
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -188,6 +189,7 @@ func Escalate(sd *state.Dir, l *audit.Ledger, req EscalateRequest) (*Created, er
 		}
 		return refuse("no survivors eligible for escalation (" + strings.Join(reasons, "; ") + ")")
 	}
+	sort.Slice(trees, func(i, j int) bool { return trees[i].Root < trees[j].Root }) // data-model.md: trees sorted by root pid
 	now := req.Now().UTC()
 	p := &Plan{
 		V: 1, ID: NewID(now), Kind: KindEscalation, SourcePlan: src.ID, Created: now, Expires: now.Add(req.Policy.Cleanup.PlanExpiry),

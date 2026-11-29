@@ -273,3 +273,56 @@ func TestEscalateOmittedDescendantExitedIsNotBlocking(t *testing.T) {
 		t.Fatalf("c=%v err=%v", c, err)
 	}
 }
+
+// Pass-5 finding (increment C): escalation trees are sorted by root pid even
+// when re-rooting promotes a higher-pid survivor.
+func TestEscalateTreesSortedByRoot(t *testing.T) {
+	d := filepath.Join(t.TempDir(), "state")
+	if err := os.Mkdir(d, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sd, _ := state.Open(d, false)
+	store, _ := OpenStore(sd)
+	start := time.Unix(1_700_000_000, 0)
+	mk := func(pid, ppid int) Member {
+		return Member{Identity: NewIdentity(pid, start, 501, "/x/n", "/x/n", ppid, pid, "/x/n", "/x/n"), Category: policy.CategoryOrphans}
+	}
+	src := &Plan{V: 1, ID: NewID(escNow.Add(-time.Hour)), Kind: KindCleanup, Created: escNow.Add(-time.Hour), Expires: escNow.Add(-50 * time.Minute),
+		User: audit.User{UID: 501}, Action: ActionGracefulStop, Wait: Duration(time.Second), Trees: []Tree{
+			{Category: policy.CategoryOrphans, Root: 100, Members: []Member{mk(100, 1), mk(500, 100)}},
+			{Category: policy.CategoryOrphans, Root: 200, Members: []Member{mk(200, 1)}}}}
+	src.Trees[0].Members[1].Identity.PGID = 500
+	_, digest, _ := store.Save(src)
+	l := audit.New(sd)
+	lg, _ := l.Read()
+	exp := src.Expires
+	m := func(pid int) *audit.Member { return &audit.Member{PID: pid, Category: "orphans"} }
+	for _, r := range []audit.Record{{Type: audit.TypePlanCreated, Plan: src.ID, Digest: digest, Kind: KindCleanup, Expires: &exp},
+		{Type: audit.TypeApplyStarted, Plan: src.ID},
+		{Type: audit.TypeOutcome, Plan: src.ID, Member: m(100), Outcome: audit.OutcomeDone},
+		{Type: audit.TypeOutcome, Plan: src.ID, Member: m(500), Outcome: audit.OutcomeSurvived},
+		{Type: audit.TypeOutcome, Plan: src.ID, Member: m(200), Outcome: audit.OutcomeSurvived},
+		{Type: audit.TypeApplyEnded, Plan: src.ID}} {
+		if err := l.Append(lg, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	live := map[int]*proc.LiveIdentity{
+		500: {PID: 500, PPID: 1, PGID: 500, UID: 501, StartTime: start, Exe: "/x/n", Comm: "/x/n", State: proc.StateSleeping},
+		200: {PID: 200, PPID: 1, PGID: 200, UID: 501, StartTime: start, Exe: "/x/n", Comm: "/x/n", State: proc.StateSleeping},
+	}
+	c, err := Escalate(sd, l, EscalateRequest{SourceID: src.ID, Policy: escPolicy(t, true), Now: func() time.Time { return escNow },
+		Identity: func(pid int) (*proc.LiveIdentity, error) {
+			if li := live[pid]; li != nil {
+				cp := *li
+				return &cp, nil
+			}
+			return nil, proc.ErrGone
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Plan.Trees) != 2 || c.Plan.Trees[0].Root != 200 || c.Plan.Trees[1].Root != 500 {
+		t.Fatalf("roots = %v", []int{c.Plan.Trees[0].Root, c.Plan.Trees[1].Root})
+	}
+}
