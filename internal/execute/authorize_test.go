@@ -148,14 +148,66 @@ func (f *authFixture) forceFingerprint(t *testing.T, pol *policy.Policy) {
 	f.p, f.digest = &p, digest
 }
 
-func TestAuthorizeRefusesEscalationInThisBuild(t *testing.T) {
-	f := newAuthFixture(t)
+// escalationOf saves an escalation plan for f.p and returns it with its digest.
+func escalationOf(t *testing.T, f *authFixture) (*plan.Plan, string) {
+	t.Helper()
 	p := *f.p
 	p.ID, p.Kind, p.Action, p.SourcePlan = plan.NewID(authNow.Add(-time.Minute)), plan.KindEscalation, plan.ActionForcedStop, f.p.ID
-	_, digest, _ := f.store.Save(&p)
+	_, digest, err := f.store.Save(&p)
+	if err != nil {
+		t.Fatal(err)
+	}
 	exp := p.Expires
-	_ = f.l.Append(f.lg, audit.Record{Type: audit.TypeEscalationCreated, Plan: p.ID, Digest: digest, Kind: p.Kind, Expires: &exp, SourcePlan: f.p.ID})
-	if a, reason := Authorize(f.lg, f.store, Request{PlanID: p.ID, Digest: digest}, f.env()); a != nil || !strings.Contains(reason, "escalation") {
-		t.Fatalf("escalation authorized: %q", reason)
+	if err := f.l.Append(f.lg, audit.Record{Type: audit.TypeEscalationCreated, Plan: p.ID, Digest: digest, Kind: p.Kind, Expires: &exp, SourcePlan: f.p.ID}); err != nil {
+		t.Fatal(err)
+	}
+	return &p, digest
+}
+
+func escPolicyFor(t *testing.T, escalation string) *policy.Policy {
+	t.Helper()
+	p, err := policy.Parse([]byte("version = 1\n[sampling]\nidle_cpu_percent = 5.0\n[cleanup]\napply_window = \"1s\"\napply_samples = 2\nwait = \"2s\"\n[cleanup.category.orphans]\nmode = \"apply\"\nescalation = " + escalation + "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// FR-033/FR-034: an escalation plan is authorized only when its source plan
+// completed an apply and every category permits escalation.
+func TestAuthorizeEscalation(t *testing.T) {
+	// Source still pending (no completed apply): refused.
+	f := newAuthFixture(t)
+	f.pol = escPolicyFor(t, "true")
+	f.forceFingerprint(t, f.pol)
+	e, digest := escalationOf(t, f)
+	if a, reason := Authorize(f.lg, f.store, Request{PlanID: e.ID, Digest: digest}, f.env()); a != nil || !strings.Contains(reason, "no completed apply") {
+		t.Fatalf("pending source: a=%v reason=%q", a != nil, reason)
+	}
+	// Source applied: authorized.
+	_ = f.l.Append(f.lg, audit.Record{Type: audit.TypeApplyStarted, Plan: f.p.ID})
+	_ = f.l.Append(f.lg, audit.Record{Type: audit.TypeApplyEnded, Plan: f.p.ID})
+	if a, reason := Authorize(f.lg, f.store, Request{PlanID: e.ID, Digest: digest}, f.env()); a == nil || reason != "" {
+		t.Fatalf("applied source: reason=%q", reason)
+	}
+	// Escalation not permitted for the category: refused.
+	g := newAuthFixture(t)
+	g.pol = escPolicyFor(t, "false")
+	g.forceFingerprint(t, g.pol)
+	_ = g.l.Append(g.lg, audit.Record{Type: audit.TypeApplyStarted, Plan: g.p.ID})
+	_ = g.l.Append(g.lg, audit.Record{Type: audit.TypeApplyEnded, Plan: g.p.ID})
+	e2, d2 := escalationOf(t, g)
+	if a, reason := Authorize(g.lg, g.store, Request{PlanID: e2.ID, Digest: d2}, g.env()); a != nil || !strings.Contains(reason, "not permitted") {
+		t.Fatalf("not permitted: a=%v reason=%q", a != nil, reason)
+	}
+	// A cleanup plan can never carry a forced action.
+	h := newAuthFixture(t)
+	p := *h.p
+	p.ID, p.Action = plan.NewID(authNow.Add(-time.Minute)), plan.ActionForcedStop
+	_, d3, _ := h.store.Save(&p)
+	exp := p.Expires
+	_ = h.l.Append(h.lg, audit.Record{Type: audit.TypePlanCreated, Plan: p.ID, Digest: d3, Kind: p.Kind, Expires: &exp})
+	if a, reason := Authorize(h.lg, h.store, Request{PlanID: p.ID, Digest: d3}, h.env()); a != nil || !strings.Contains(reason, "graceful") {
+		t.Fatalf("forced cleanup: a=%v reason=%q", a != nil, reason)
 	}
 }

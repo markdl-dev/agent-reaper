@@ -1,0 +1,157 @@
+package plan
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/audit"
+	"github.com/markdl-dev/agent-reaper/internal/policy"
+	"github.com/markdl-dev/agent-reaper/internal/proc"
+	"github.com/markdl-dev/agent-reaper/internal/state"
+)
+
+var escNow = time.Date(2026, 11, 29, 12, 30, 0, 0, time.UTC)
+
+type escFixture struct {
+	sd   *state.Dir
+	l    *audit.Ledger
+	src  *Plan
+	live map[int]*proc.LiveIdentity
+}
+
+func escPolicy(t *testing.T, escalation bool) *policy.Policy {
+	t.Helper()
+	e := "false"
+	if escalation {
+		e = "true"
+	}
+	p, err := policy.Parse([]byte("version = 1\n[cleanup.category.orphans]\nmode = \"apply\"\nescalation = " + e + "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// newEscFixture saves an applied cleanup plan with members 100 (root) and
+// 101; outcomes are recorded as given.
+func newEscFixture(t *testing.T, outcomes map[int]string, ended bool) *escFixture {
+	t.Helper()
+	d := filepath.Join(t.TempDir(), "state")
+	if err := os.Mkdir(d, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sd, _ := state.Open(d, false)
+	store, _ := OpenStore(sd)
+	start := time.Unix(1_700_000_000, 0)
+	mk := func(pid, ppid int, exe string) Member {
+		return Member{Identity: NewIdentity(pid, start, 501, exe, exe, ppid, 100, exe, exe), Category: policy.CategoryOrphans}
+	}
+	src := &Plan{V: 1, ID: NewID(escNow.Add(-time.Hour)), Kind: KindCleanup, Created: escNow.Add(-time.Hour), Expires: escNow.Add(-45 * time.Minute),
+		User: audit.User{UID: 501}, Action: ActionGracefulStop, Wait: Duration(time.Second),
+		Trees: []Tree{{Category: policy.CategoryOrphans, Root: 100, Members: []Member{mk(100, 1, "/x/node"), mk(101, 100, "/bin/sleep")}}}}
+	_, digest, err := store.Save(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := audit.New(sd)
+	lg, _ := l.Read()
+	exp := src.Expires
+	recs := []audit.Record{{Type: audit.TypePlanCreated, Plan: src.ID, Digest: digest, Kind: KindCleanup, Expires: &exp},
+		{Type: audit.TypeApplyStarted, Plan: src.ID}}
+	for _, m := range src.Trees[0].Members {
+		if o, ok := outcomes[m.Identity.PID]; ok {
+			recs = append(recs, audit.Record{Type: audit.TypeOutcome, Plan: src.ID, Member: &audit.Member{PID: m.Identity.PID, Category: "orphans"}, Outcome: o})
+		}
+	}
+	if ended {
+		recs = append(recs, audit.Record{Type: audit.TypeApplyEnded, Plan: src.ID})
+	}
+	for _, r := range recs {
+		if err := l.Append(lg, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	live := map[int]*proc.LiveIdentity{
+		100: {PID: 100, PPID: 1, PGID: 100, UID: 501, StartTime: start, Exe: "/x/node", Comm: "/x/node", State: proc.StateSleeping},
+		101: {PID: 101, PPID: 100, PGID: 100, UID: 501, StartTime: start, Exe: "/bin/sleep", Comm: "/bin/sleep", State: proc.StateSleeping},
+	}
+	return &escFixture{sd: sd, l: l, src: src, live: live}
+}
+
+func (f *escFixture) escalate(pol *policy.Policy, id string) (*Created, error) {
+	return Escalate(f.sd, f.l, EscalateRequest{SourceID: id, Policy: pol, Now: func() time.Time { return escNow }, User: audit.User{UID: 501},
+		Identity: func(pid int) (*proc.LiveIdentity, error) {
+			if li := f.live[pid]; li != nil {
+				c := *li
+				return &c, nil
+			}
+			return nil, proc.ErrGone
+		}})
+}
+
+func TestEscalateSurvivorsOnly(t *testing.T) {
+	f := newEscFixture(t, map[int]string{100: audit.OutcomeSurvived, 101: audit.OutcomeDone}, true)
+	c, err := f.escalate(escPolicy(t, true), f.src.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := c.Plan
+	if p.Kind != KindEscalation || p.Action != ActionForcedStop || p.SourcePlan != f.src.ID || p.ID == f.src.ID || c.Digest == "" {
+		t.Fatalf("escalation plan header = %+v", p)
+	}
+	if got := p.MemberPIDs(); len(got) != 1 || got[0] != 100 {
+		t.Fatalf("members = %v, want [100]", got)
+	}
+	lg, _ := f.l.Read()
+	if pi := lg.Plans()[p.ID]; pi == nil || pi.Kind != KindEscalation || pi.SourcePlan != f.src.ID || pi.Digest != c.Digest {
+		t.Fatalf("ledger record = %+v", pi)
+	}
+}
+
+func TestEscalateRefusals(t *testing.T) {
+	refused := func(name string, f *escFixture, pol *policy.Policy, id, want string) {
+		t.Helper()
+		c, err := f.escalate(pol, id)
+		var er *EscalateRefused
+		if c != nil || !errors.As(err, &er) || !strings.Contains(er.Reason, want) {
+			t.Errorf("%s: c=%v err=%v, want refusal containing %q", name, c != nil, err, want)
+			return
+		}
+		lg, _ := f.l.Read()
+		last := lg.Records[len(lg.Records)-1]
+		if last.Type != audit.TypePlanRefused || !strings.Contains(last.Reason, "escalation refused") {
+			t.Errorf("%s: refusal not recorded: %+v", name, last)
+		}
+	}
+	survived := map[int]string{100: audit.OutcomeSurvived, 101: audit.OutcomeDone}
+	f := newEscFixture(t, survived, true)
+	refused("not permitted (default)", f, escPolicy(t, false), f.src.ID, "not permitted")
+	f = newEscFixture(t, survived, false)
+	refused("interrupted/incomplete source", f, escPolicy(t, true), f.src.ID, "no completed apply")
+	f = newEscFixture(t, map[int]string{100: audit.OutcomeSurvived, 101: audit.OutcomeRaced}, true)
+	refused("raced tree", f, escPolicy(t, true), f.src.ID, "recorded raced")
+	f = newEscFixture(t, map[int]string{100: audit.OutcomeSurvived, 101: audit.OutcomeIdentityMismatch}, true)
+	refused("identity_mismatch tree", f, escPolicy(t, true), f.src.ID, "recorded identity_mismatch")
+	f = newEscFixture(t, survived, true)
+	f.live[100].StartTime = f.live[100].StartTime.Add(time.Second)
+	refused("identity changed", f, escPolicy(t, true), f.src.ID, "identity changed")
+	f = newEscFixture(t, survived, true)
+	delete(f.live, 100)
+	refused("survivor exited", f, escPolicy(t, true), f.src.ID, "exited")
+	f = newEscFixture(t, map[int]string{100: audit.OutcomeDone, 101: audit.OutcomeDone}, true)
+	refused("no survivors", f, escPolicy(t, true), f.src.ID, "no survivors")
+	f = newEscFixture(t, survived, true)
+	refused("unknown id", f, escPolicy(t, true), NewID(escNow), "no creation record")
+	refused("invalid id", f, escPolicy(t, true), "../x", "invalid plan id")
+	// An escalation plan cannot itself be escalated.
+	f = newEscFixture(t, survived, true)
+	c, err := f.escalate(escPolicy(t, true), f.src.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused("escalate an escalation", f, escPolicy(t, true), c.Plan.ID, "cannot itself be escalated")
+}

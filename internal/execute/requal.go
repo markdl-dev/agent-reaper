@@ -3,6 +3,7 @@ package execute
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/classify"
 	"github.com/markdl-dev/agent-reaper/internal/plan"
@@ -20,37 +21,24 @@ type sample struct {
 }
 
 // sameIdentity compares a live observation with the plan snapshot (spec
-// FR-025): pid, start time, owner, executable, command name and process
-// group. Ancestry is checked separately (FR-028).
-func sameIdentity(want plan.Identity, pid, uid, pgid int, startEq bool, exe, comm string) (bool, string) {
-	switch {
-	case pid != want.PID:
-		return false, "process id differs"
-	case !startEq:
-		return false, "start time differs (process id reused)"
-	case uid != want.UID:
-		return false, "owner differs"
-	case exe == "" || !want.MatchesExe(exe):
-		return false, "executable differs or cannot be read"
-	case !want.MatchesComm(comm):
-		return false, "command name differs (program replaced)"
-	case pgid != want.PGID:
-		return false, "process group differs"
-	}
-	return true, ""
+// FR-025); see plan.Identity.Match.
+func sameIdentity(want plan.Identity, pid, uid, pgid int, start time.Time, exe, comm string) (bool, string) {
+	return want.Match(pid, uid, pgid, start, exe, comm)
 }
 
 // requalify checks a member against current policy in one sample (FR-026):
 // still an orphan candidate (activity ignored only for a runaway tree), and
 // every category of the tree and member in apply mode.
-func requalify(pol *policy.Policy, t plan.Tree, m plan.Member, s sample) string {
+func requalify(pol *policy.Policy, t plan.Tree, m plan.Member, s sample, escalation bool) string {
 	for _, c := range []policy.Category{t.Category, m.Category} {
 		if mode := pol.CategoryPolicy(c).Mode; mode != policy.ModeApply {
 			return fmt.Sprintf("category %s is now in %s mode", c, mode)
 		}
 	}
 	r := s.normal
-	if t.Runaway {
+	if t.Runaway || escalation {
+		// Runaways are busy by definition; a survivor handling its stop
+		// request may be busy too (FR-034). Every other condition holds.
 		r = s.ignore
 	}
 	it := r.Items[m.Identity.PID]

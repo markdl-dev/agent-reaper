@@ -74,6 +74,7 @@ Usage:
   agent-reaper explain <pid> [--sample <dur>] [--json]
   agent-reaper doctor [--json]
   agent-reaper plan [--only <pid>[,<pid>...]] [--runaway <pid>[,<pid>...]] [--json]
+  agent-reaper plan --escalate <plan-id> [--json]
   agent-reaper plan list [--json]
   agent-reaper plan show <plan-id> [--json]
   agent-reaper apply <plan-id> --digest <digest> [--json]
@@ -113,6 +114,7 @@ type options struct {
 	until      *time.Time
 	outcomes   []string
 	digest     string
+	escalate   string
 	help       bool
 	version    bool
 	set        map[string]bool // flags given on the command line
@@ -124,7 +126,7 @@ var commandFlags = map[string]map[string]bool{
 	"scan":    {"policy": true, "json": true, "no-color": true, "all": true, "sample": true, "verdict": true},
 	"explain": {"policy": true, "json": true, "no-color": true, "sample": true},
 	"doctor":  {"policy": true, "json": true, "no-color": true, "state-dir": true},
-	"plan":    {"policy": true, "json": true, "no-color": true, "only": true, "runaway": true, "state-dir": true},
+	"plan":    {"policy": true, "json": true, "no-color": true, "only": true, "runaway": true, "state-dir": true, "escalate": true},
 	"audit":   {"json": true, "no-color": true, "plan": true, "since": true, "until": true, "outcome": true, "state-dir": true},
 	"apply":   {"policy": true, "json": true, "no-color": true, "digest": true, "state-dir": true},
 	"version": {},
@@ -132,7 +134,7 @@ var commandFlags = map[string]map[string]bool{
 }
 
 var valueFlags = map[string]bool{"policy": true, "sample": true, "verdict": true, "only": true, "runaway": true,
-	"state-dir": true, "plan": true, "since": true, "until": true, "outcome": true, "digest": true}
+	"state-dir": true, "plan": true, "since": true, "until": true, "outcome": true, "digest": true, "escalate": true}
 var boolFlags = map[string]bool{"json": true, "no-color": true, "all": true, "help": true, "h": true, "version": true}
 
 func parse(args []string) (*options, error) {
@@ -199,6 +201,11 @@ func parse(args []string) (*options, error) {
 				o.stateDir = val
 			case "plan":
 				o.planFilter = val
+			case "escalate":
+				if val == "" {
+					return nil, errors.New("--escalate needs a plan id")
+				}
+				o.escalate = val
 			case "digest":
 				o.digest = val // empty or missing digests are refused (and recorded) by apply
 			case "since", "until":
@@ -305,8 +312,11 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		default:
 			return usageErr(stderr, "plan takes no arguments, or `list`, or `show <plan-id>`")
 		}
-		if len(o.positional) > 0 && (len(o.only) > 0 || len(o.runaway) > 0 || o.set["policy"]) {
-			return usageErr(stderr, "--only, --runaway and --policy apply only to plan creation")
+		if len(o.positional) > 0 && (len(o.only) > 0 || len(o.runaway) > 0 || o.set["policy"] || o.escalate != "") {
+			return usageErr(stderr, "--only, --runaway, --escalate and --policy apply only to plan creation")
+		}
+		if o.escalate != "" && (len(o.only) > 0 || len(o.runaway) > 0) {
+			return usageErr(stderr, "--escalate cannot be combined with --only or --runaway")
 		}
 	case "audit":
 		if len(o.positional) > 0 {
@@ -344,6 +354,8 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	switch o.cmd {
 	case "plan":
 		switch {
+		case len(o.positional) == 0 && o.escalate != "":
+			return runPlanEscalate(o, stdout, stderr)
 		case len(o.positional) == 0:
 			return runPlanCreate(o, stdout, stderr)
 		case o.positional[0] == "list":

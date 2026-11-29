@@ -220,7 +220,8 @@ func TestSignallerGuardPresent(t *testing.T) {
 	src := string(b)
 	guard := strings.Index(src, "if pid <= 1")
 	kill := strings.Index(src, "unix.Kill(")
-	if guard < 0 || kill < 0 || guard > kill || !strings.Contains(src, "sig != syscall.SIGTERM") {
-		t.Fatal("signal_unix.go must check pid <= 1 and SIGTERM before unix.Kill")
+	allow := strings.Index(src, "sig != syscall.SIGTERM && sig != syscall.SIGKILL")
+	if guard < 0 || kill < 0 || guard > kill || allow < 0 || allow > kill {
+		t.Fatal("signal_unix.go must refuse pid <= 1 and any signal other than SIGTERM/SIGKILL before unix.Kill")
 	}
 }

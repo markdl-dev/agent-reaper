@@ -93,10 +93,28 @@ Otherwise `apply` observes the host again and handles each tree as follows:
   check.
 - Each member receives one graceful stop request (SIGTERM), never a group signal.
 - After one bounded wait, members are recorded `done`, `survived` (still running; never
-  forcibly killed) or `raced`.
+  forcibly killed by this apply) or `raced`.
 
 Every intent and outcome is durably recorded before the next step. A crashed apply is recorded
-as `interrupted` by the next `plan` or `apply` and is never resumed. The residual identity race
+as `interrupted` by the next `plan` or `apply` and is never resumed.
+
+### Escalating survivors
+
+```sh
+agent-reaper plan --escalate <applied-plan-id>   # separate plan: forced termination of survivors
+agent-reaper apply <escalation-plan-id> --digest <its digest>
+```
+
+Forced termination (SIGKILL) only ever happens through a separate escalation plan, authorized with
+its own id and digest. Escalation is refused unless all of these hold:
+
+- the source plan completed an apply;
+- every category involved has `escalation = true` in the policy (the default is `false`).
+
+It includes only members recorded `survived` whose identity is unchanged and whose tree had no
+`raced` or `identity_mismatch` outcome. Applying it re-checks every member exactly like a normal
+apply. Re-qualification is relaxed only for activity, because a process handling a stop request
+may be busy. An escalation plan cannot itself be escalated. The residual identity race
 that remains on macOS is explained in `docs/safety/process-identity.md`; `doctor` reports it as
 `identity-check`.
 

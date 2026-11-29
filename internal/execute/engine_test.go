@@ -609,8 +609,15 @@ func TestUnixSignallerRefusals(t *testing.T) {
 			t.Fatalf("pid %d accepted", pid)
 		}
 	}
-	if err := s.Signal(os.Getpid(), syscall.SIGKILL); err == nil {
-		t.Fatal("SIGKILL accepted in this build")
+	// Never a deliverable target: a pid that cannot exist, so even a broken
+	// guard could not signal anything. Only SIGTERM and SIGKILL pass the guard.
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGHUP, syscall.SIGUSR1, syscall.SIGSTOP} {
+		if err := s.Signal(99999999, sig); err == nil || !strings.Contains(err.Error(), "refusing signal") {
+			t.Fatalf("%v: err = %v, want refusal by the guard", sig, err)
+		}
+	}
+	if err := s.Signal(99999999, syscall.SIGKILL); err == nil || strings.Contains(err.Error(), "refusing signal") {
+		t.Fatalf("SIGKILL must pass the guard (kill then reports ESRCH): %v", err)
 	}
 }
 
@@ -799,5 +806,80 @@ func TestForkDuringWaitIsRaced(t *testing.T) {
 	}
 	if got := h.outcomes()[100]; got != audit.OutcomeRaced {
 		t.Fatalf("outcome %s, want raced", got)
+	}
+}
+
+// ---- increment C: forced termination for escalation plans -----------------
+
+func escalationHarness(t *testing.T, gen func(int) []*proc.Process, trees ...plan.Tree) *harness {
+	h := newHarness(t, ePolicy(t, "escalation = true\n"), gen, trees...)
+	h.plan.Kind, h.plan.Action, h.plan.SourcePlan = plan.KindEscalation, plan.ActionForcedStop, plan.NewID(time.Now())
+	return h
+}
+
+// T062: only escalation plans send SIGKILL; the intent records KILL.
+func TestEscalationSendsKillOnly(t *testing.T) {
+	r := root(100)
+	h := escalationHarness(t, stable(r), treeOf(r))
+	h.exitOnSignal()
+	if _, err := h.apply(); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.sig.sent) != 1 || h.sig.sent[0].sig != syscall.SIGKILL || h.outcomes()[100] != audit.OutcomeDone {
+		t.Fatalf("sent=%v outcomes=%v", h.sig.sent, h.outcomes())
+	}
+	lg, _ := h.l.Read()
+	for _, rec := range lg.Records {
+		if rec.Type == audit.TypeIntent && rec.Signal != audit.SignalKill {
+			t.Fatalf("intent signal %q, want KILL", rec.Signal)
+		}
+	}
+	// A cleanup plan never sends KILL (control).
+	h = newHarness(t, ePolicy(t, ""), stable(r), treeOf(r))
+	h.exitOnSignal()
+	_, _ = h.apply()
+	if len(h.sig.sent) != 1 || h.sig.sent[0].sig != syscall.SIGTERM {
+		t.Fatalf("cleanup plan sent %v", h.sig.sent)
+	}
+}
+
+// T062: re-qualification is relaxed only for activity; protection, identity
+// and category rules still apply to escalation plans.
+func TestEscalationRequalification(t *testing.T) {
+	busy := func(int) []*proc.Process {
+		p := root(100)
+		v := 60.0
+		p.CPUPercent = &v // handling its stop request
+		return []*proc.Process{p}
+	}
+	h := escalationHarness(t, busy, treeOf(root(100)))
+	h.exitOnSignal()
+	if _, err := h.apply(); err != nil {
+		t.Fatal(err)
+	}
+	if h.outcomes()[100] != audit.OutcomeDone {
+		t.Fatalf("busy survivor: %v", h.outcomes())
+	}
+	protected := func(int) []*proc.Process {
+		p := root(100)
+		p.ServiceLabel = "com.example.job"
+		return []*proc.Process{p}
+	}
+	h = escalationHarness(t, protected, treeOf(root(100)))
+	if _, err := h.apply(); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.sig.sent) != 0 || h.outcomes()[100] != audit.OutcomeSkipped {
+		t.Fatalf("protected survivor: sent=%v outcomes=%v", h.sig.sent, h.outcomes())
+	}
+	h = escalationHarness(t, stable(root(100)), treeOf(root(100)))
+	reused := liveOf(root(100))
+	reused.StartTime = reused.StartTime.Add(time.Minute)
+	h.prb.ids[100] = reused
+	if _, err := h.apply(); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.sig.sent) != 0 || h.outcomes()[100] != audit.OutcomeIdentityMismatch {
+		t.Fatalf("reused pid: sent=%v outcomes=%v", h.sig.sent, h.outcomes())
 	}
 }

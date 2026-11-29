@@ -96,6 +96,27 @@ func (i Identity) MatchesExe(rawExe string) bool { return hashString(rawExe) == 
 // MatchesComm reports whether rawComm is the snapshot's command name.
 func (i Identity) MatchesComm(rawComm string) bool { return hashString(rawComm) == i.CommHash }
 
+// Match compares a live observation with the snapshot (spec FR-025): pid,
+// start time, owner, executable, command name and process group. Ancestry is
+// checked separately. It returns false and the first difference.
+func (i Identity) Match(pid, uid, pgid int, start time.Time, exe, comm string) (bool, string) {
+	switch {
+	case pid != i.PID:
+		return false, "process id differs"
+	case !start.Equal(i.Start):
+		return false, "start time differs (process id reused)"
+	case uid != i.UID:
+		return false, "owner differs"
+	case exe == "" || !i.MatchesExe(exe):
+		return false, "executable differs or cannot be read"
+	case !i.MatchesComm(comm):
+		return false, "command name differs (program replaced)"
+	case pgid != i.PGID:
+		return false, "process group differs"
+	}
+	return true, ""
+}
+
 // Member is one process in a target tree (data-model.md Member.*).
 type Member struct {
 	Identity Identity            `json:"identity"`

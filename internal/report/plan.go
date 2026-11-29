@@ -183,6 +183,9 @@ func WritePlanPreview(out io.Writer, c *plan.Created, pol *policy.Policy, av App
 		fmt.Fprintf(w, "  expires: %s (%s UTC)\n", p.Expires.Local().Format(time.RFC3339), p.Expires.UTC().Format("2006-01-02 15:04:05"))
 		fmt.Fprintf(w, "  policy:  %s (fingerprint %s…)\n", displayPath(pol.Source), p.PolicyFingerprint[:12])
 		fmt.Fprintf(w, "  action:  %s, wait up to %s; %d stability samples\n", p.Action, time.Duration(p.Wait), r.Samples)
+		if p.SourcePlan != "" {
+			fmt.Fprintf(w, "  source:  %s (escalation: forced termination of its survivors)\n", p.SourcePlan)
+		}
 		writeTrees(w, p.Trees)
 	}
 	var unselected []plan.RunawayCandidate

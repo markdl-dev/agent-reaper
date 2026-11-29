@@ -99,6 +99,10 @@ func TestPlanUsageErrors(t *testing.T) {
 		{"audit", "--outcome", "vaporised"},
 		{"audit", "--since", "yesterday"},
 		{"plan", "--verdict", "unknown"},
+		{"plan", "--escalate", "x", "--only", "5"},
+		{"plan", "--escalate", "x", "--runaway", "5"},
+		{"plan", "list", "--escalate", "x"},
+		{"plan", "--escalate="},
 	} {
 		if code, _, _ := run(args...); code != ExitUsage {
 			t.Errorf("%v: exit %d, want usage", args, code)

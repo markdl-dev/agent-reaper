@@ -66,8 +66,25 @@ func Authorize(lg *audit.Log, store *plan.Store, req Request, env Env) (*Authori
 		return nil, "plan was created by a different user"
 	case p.PolicyFingerprint != env.Policy.Fingerprint():
 		return nil, "policy changed since the plan was created"
-	case p.Kind != plan.KindCleanup || p.Action != plan.ActionGracefulStop:
-		return nil, "escalation plans are not supported in this build"
+	case p.Kind == plan.KindCleanup && p.Action != plan.ActionGracefulStop:
+		return nil, "a cleanup plan may only request graceful stops"
+	case p.Kind == plan.KindEscalation && p.Action != plan.ActionForcedStop:
+		return nil, "an escalation plan must request forced termination"
+	case p.Kind != plan.KindCleanup && p.Kind != plan.KindEscalation:
+		return nil, "unknown plan kind"
+	}
+	if p.Kind == plan.KindEscalation {
+		// FR-033/FR-034: forced termination only for survivors of a completed
+		// apply, in categories that permit escalation.
+		src := lg.Plans()[p.SourcePlan]
+		if src == nil || src.Kind != plan.KindCleanup || src.Interrupted || !src.Ended || pi.SourcePlan != p.SourcePlan {
+			return nil, "the escalation's source plan has no completed apply recorded"
+		}
+		for _, c := range p.Categories() {
+			if !env.Policy.CategoryPolicy(c).Escalation {
+				return nil, fmt.Sprintf("escalation is not permitted for category %s", c)
+			}
+		}
 	}
 	for _, c := range p.Categories() {
 		if m := env.Policy.CategoryPolicy(c).Mode; m != policy.ModeApply {
