@@ -88,8 +88,10 @@ Global flags:
   --json            machine-readable output
   --no-color        plain output (output is always plain in this version)
 
-Only apply signals processes: it sends graceful stop requests (never forced termination) to
-the revalidated members of one previewed plan authorized by its id and full digest. scan,
+Only apply signals processes, and only the revalidated members of one previewed plan
+authorized by its id and full digest: a cleanup plan gets graceful stop requests (SIGTERM);
+forced termination (SIGKILL) happens only when applying a separately created and authorized
+escalation plan (plan --escalate) for survivors. scan,
 explain, doctor, plan list, plan show and audit change nothing; plan writes only its own plan
 file and audit records. Cleanup categories default to report mode (see the [cleanup] policy).
 `

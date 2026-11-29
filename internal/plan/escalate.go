@@ -103,12 +103,10 @@ func Escalate(sd *state.Dir, l *audit.Ledger, req EscalateRequest) (*Created, er
 	}
 	var trees []Tree
 	var excluded []Candidate
-	// gone reports whether a source member has really exited (recorded done
-	// or gone, and no longer the same live process).
+	// gone reports whether a source member has really exited: decided by a
+	// live identity probe (absent, zombie, or no longer the same process),
+	// whatever outcome was recorded for it.
 	gone := func(pm Member) bool {
-		if o := pi.Outcomes[pm.Identity.PID].Outcome; o != audit.OutcomeDone && o != audit.OutcomeGone {
-			return false
-		}
 		li, err := req.Identity(pm.Identity.PID)
 		if errors.Is(err, proc.ErrGone) || (err == nil && li.State == proc.StateZombie) {
 			return true

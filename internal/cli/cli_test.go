@@ -76,7 +76,7 @@ func TestParse(t *testing.T) {
 			t.Errorf("expected error for %v", bad)
 		}
 	}
-	if code, so, _ := run("--help"); code != ExitOK || !strings.Contains(so, "Only apply signals processes") {
+	if code, so, _ := run("--help"); code != ExitOK || !strings.Contains(so, "Only apply signals processes") || !strings.Contains(so, "forced termination (SIGKILL) happens only when applying a separately created") {
 		t.Errorf("help: %d", code)
 	}
 	if code, _, _ := run(); code != ExitUsage {

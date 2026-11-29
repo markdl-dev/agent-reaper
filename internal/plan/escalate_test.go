@@ -262,3 +262,14 @@ func TestEscalateExcludesSurvivorWithLiveOmittedDescendant(t *testing.T) {
 		t.Fatalf("control: c=%v err=%v", c, err)
 	}
 }
+
+// Pass-4 finding (increment C): an omitted descendant recorded denied that
+// has actually exited does not block its surviving ancestor.
+func TestEscalateOmittedDescendantExitedIsNotBlocking(t *testing.T) {
+	f := newEscFixture(t, map[int]string{100: audit.OutcomeSurvived, 101: audit.OutcomeDenied}, true)
+	delete(f.live, 101) // the denied child has since exited
+	c, err := f.escalate(escPolicy(t, true), f.src.ID)
+	if err != nil || len(c.Plan.MemberPIDs()) != 1 || c.Plan.MemberPIDs()[0] != 100 {
+		t.Fatalf("c=%v err=%v", c, err)
+	}
+}
