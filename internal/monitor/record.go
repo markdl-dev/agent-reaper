@@ -96,6 +96,10 @@ func LoadHistory(st *history.Store, since, now time.Time) HistoryView {
 	return v
 }
 
+// maxClearSamples is the policy bound on clear_samples; a persisted recovery
+// streak is always below it.
+const maxClearSamples = 10
+
 // validRecord checks the invariants of a recorded sample before it is
 // trusted (FR-027): version and type, consistent boot and time in sample and
 // state, a platform, a finite non-negative interval, a state map and valid
@@ -113,8 +117,8 @@ func validRecord(r Record) bool {
 		}
 	}
 	for _, st := range r.State.Subjects {
-		if st.Recovery < 0 {
-			return false
+		if st.Recovery < 0 || st.Recovery > maxClearSamples {
+			return false // a legitimate streak never reaches the clear_samples bound
 		}
 		for _, ts := range []time.Time{st.Since, st.ReportedAt, st.UnreadableAt, st.ReadableAt} {
 			if ts.After(r.Sample.Time) {

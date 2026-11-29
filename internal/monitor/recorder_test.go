@@ -390,3 +390,16 @@ func TestNegativeRecoveryRejected(t *testing.T) {
 		t.Fatal("negative recovery accepted")
 	}
 }
+
+// Review pass 13: recovery counters above the clear_samples bound are invalid.
+func TestOversizedRecoveryRejected(t *testing.T) {
+	r := Record{V: RecordVersion, Type: "sample", Boot: "b", Interval: 60, Sample: healthy(),
+		State: alert.State{Time: fixedNow, Boot: "b", Interval: time.Minute, Subjects: map[string]alert.SubjectState{"load": {Recovery: 1 << 62}}}}
+	if validRecord(r) {
+		t.Fatal("oversized recovery accepted")
+	}
+	r.State.Subjects["load"] = alert.SubjectState{Recovery: 1}
+	if !validRecord(r) {
+		t.Fatal("legitimate recovery rejected")
+	}
+}

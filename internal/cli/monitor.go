@@ -102,8 +102,9 @@ func runWatch(o *options, stdout, stderr io.Writer) int {
 			return ExitOK
 		}
 		v := watchOnce(ctx, pol, c, rec, sd, interval)
-		if ctx.Err() != nil {
-			return ExitOK // interrupted mid-sample: nothing partial is written
+		interrupted := ctx.Err() != nil
+		if interrupted && !v.Recorded {
+			return ExitOK // interrupted mid-sample: nothing was written, nothing to show
 		}
 		var werr error
 		if o.json {
@@ -114,6 +115,9 @@ func runWatch(o *options, stdout, stderr io.Writer) int {
 		if werr != nil {
 			errOut(stderr, werr)
 			return ExitRuntime
+		}
+		if interrupted {
+			return ExitOK // a sample recorded as the interrupt arrived is still shown
 		}
 	}
 	return ExitOK
