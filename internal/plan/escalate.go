@@ -66,7 +66,8 @@ func Escalate(sd *state.Dir, l *audit.Ledger, req EscalateRequest) (*Created, er
 	if err != nil {
 		return nil, err
 	}
-	if _, err := l.Reconcile(lg, MembersFunc(lg, store)); err != nil {
+	reconciled, err := l.Reconcile(lg, MembersFunc(lg, store))
+	if err != nil {
 		return nil, &LedgerError{Err: err}
 	}
 	refuse := func(reason string) (*Created, error) {
@@ -176,9 +177,7 @@ func Escalate(sd *state.Dir, l *audit.Ledger, req EscalateRequest) (*Created, er
 			mm.Reason = "survived the graceful stop request of plan " + src.ID
 			esc.Members = append(esc.Members, mm)
 		}
-		if len(esc.Members) > 0 {
-			trees = append(trees, esc)
-		}
+		trees = append(trees, reroot(esc)...)
 	}
 	if len(trees) == 0 {
 		var reasons []string
@@ -206,7 +205,39 @@ func Escalate(sd *state.Dir, l *audit.Ledger, req EscalateRequest) (*Created, er
 		Expires: &exp, SourcePlan: src.ID}); err != nil {
 		return nil, &LedgerError{Err: err}
 	}
-	return &Created{Result: &Result{Plan: p, Excluded: excluded, Overrides: p.Overrides}, Plan: p, Digest: digest}, nil
+	return &Created{Result: &Result{Plan: p, Excluded: excluded, Overrides: p.Overrides}, Plan: p, Digest: digest, Reconciled: reconciled}, nil
+}
+
+// reroot splits a survivor-only tree into trees rooted at their first member:
+// a survivor whose (possibly rebased) parent is not itself a survivor starts
+// a new tree; others join their parent's tree. Members keep the source's
+// root-first, breadth-first order, so parents precede children.
+func reroot(t Tree) []Tree {
+	if len(t.Members) == 0 {
+		return nil
+	}
+	in := map[int]bool{}
+	for _, m := range t.Members {
+		in[m.Identity.PID] = true
+	}
+	rootOf := map[int]int{}
+	var out []Tree
+	index := map[int]int{} // root pid -> index in out
+	for _, m := range t.Members {
+		pid, parent := m.Identity.PID, m.Identity.PPID
+		root := pid
+		if in[parent] {
+			root = rootOf[parent]
+		}
+		rootOf[pid] = root
+		if root == pid {
+			index[pid] = len(out)
+			out = append(out, Tree{Category: t.Category, Root: pid, Runaway: t.Runaway && pid == t.Root})
+		}
+		i := index[root]
+		out[i].Members = append(out[i].Members, m)
+	}
+	return out
 }
 
 func memberCategories(t Tree) []policy.Category {

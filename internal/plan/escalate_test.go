@@ -196,3 +196,45 @@ func TestEscalateReparentAndCapability(t *testing.T) {
 		t.Fatalf("capability refusal not recorded: %+v", last)
 	}
 }
+
+// Pass-2 findings (increment C): escalation trees are rooted at their first
+// member after filtering; independent survivors become separate trees; the
+// reconciliation count is reported.
+func TestEscalateRerootsAndReportsReconciled(t *testing.T) {
+	f := newEscFixture(t, map[int]string{100: audit.OutcomeDone, 101: audit.OutcomeSurvived}, true)
+	delete(f.live, 100)
+	f.live[101].PPID = 1
+	c, err := f.escalate(escPolicy(t, true), f.src.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tr := range c.Plan.Trees {
+		if len(tr.Members) == 0 || tr.Root != tr.Members[0].Identity.PID {
+			t.Fatalf("tree root %d is not its first member: %+v", tr.Root, tr.Members)
+		}
+	}
+	if c.Plan.Trees[0].Root != 101 {
+		t.Fatalf("root = %d, want 101", c.Plan.Trees[0].Root)
+	}
+	// Two reparented siblings become two trees; a survivor child joins its
+	// surviving parent's tree.
+	tr := reroot(Tree{Category: policy.CategoryOrphans, Root: 100, Members: []Member{
+		{Identity: Identity{PID: 101, PPID: 1}}, {Identity: Identity{PID: 102, PPID: 1}}, {Identity: Identity{PID: 103, PPID: 101}}}})
+	if len(tr) != 2 || tr[0].Root != 101 || len(tr[0].Members) != 2 || tr[1].Root != 102 {
+		t.Fatalf("reroot = %+v", tr)
+	}
+	// Reconciliation count.
+	g := newEscFixture(t, map[int]string{100: audit.OutcomeSurvived, 101: audit.OutcomeDone}, true)
+	lg, _ := g.l.Read()
+	exp := escNow.Add(time.Hour)
+	other := NewID(escNow.Add(-time.Minute))
+	_ = g.l.Append(lg, audit.Record{Type: audit.TypePlanCreated, Plan: other, Digest: strings.Repeat("c", 64), Kind: KindCleanup, Expires: &exp})
+	_ = g.l.Append(lg, audit.Record{Type: audit.TypeApplyStarted, Plan: other})
+	c, err = g.escalate(escPolicy(t, true), g.src.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Reconciled != 1 {
+		t.Fatalf("Reconciled = %d, want 1", c.Reconciled)
+	}
+}
