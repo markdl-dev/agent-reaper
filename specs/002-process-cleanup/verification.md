@@ -194,3 +194,45 @@ Date: 2026-11-29. Base: `main` @ `260358e` (increment B merged as PR #17).
   - The decoy stays alive with an empty signal log.
   - Escalating an escalation plan is refused, and so is a second escalation apply.
   - The ledger shows `escalation-created` and a KILL intent.
+
+## Aggregate whole-feature acceptance (T066, T067)
+
+Date: 2026-11-29. Base: `main` @ `51f7ccf` (increments A, B and C merged as PRs #16, #17, #18).
+
+### Commands and results
+
+| Check | Result |
+| --- | --- |
+| Full CI on the merge commit `51f7ccf` (run 46221478563) | test (macos-latest), test (ubuntu-latest), lint: all success |
+| Quickstart table on macOS (`go test -race -count=1 -v` with the listed tests) | every listed test PASS; `test/e2e` 188.2 s |
+| Read-only live `plan`, default policy, isolated state directory | exit 0 in 30.7 s; see SC-009 and SC-010 below |
+| T067 `internal/plan` `TestAllCategoriesPlanGenuineOrphanTrees` | PASS |
+
+The live `plan` ran once on the development host. It used the built binary, a policy file holding
+only `version = 1`, and a fresh disposable state directory. `apply` was never run on the host.
+
+### Success-criteria walk
+
+| Criterion | Evidence | Result |
+| --- | --- | --- |
+| SC-001 genuine orphans planned, decoys never | e2e `TestPlanOnlyOrphansDecoysExcluded` (preview) and `TestApplyOrphansDecoysUntouched` (apply) on the built binary, with decoys: live-parent MCP, gateway-like daemon, `claude mcp` argument text, multiplexer. Unit `TestBuilderAP2`; T067 `TestAllCategoriesPlanGenuineOrphanTrees` (agent-helper, headless-browser-with-child and dev-server trees each planned under their own category). The builder plans only F01 `orphan-candidate` roots; the remaining decoy classes (service-managed, supervised-child marker, harness-managed browser, young, busy and intermittently busy, protected or unreadable descendant, missing evidence, other user) are excluded by the classifier and builder tests (`internal/classify` verdict tests, `TestStabilityFlipExcluded`, `TestTreeBlockedByDescendant`) | met |
+| SC-002 identity replacement → `identity_mismatch`, 0 signals | `internal/execute` `TestPIDReuseIdentityMismatch`; e2e `TestApplyExecInPlaceMismatch` | met |
+| SC-003 0 signals to non-members, abandoned trees, forced only via escalation | `TestRandomSequencesNeverSignalNonMembers`; decoy signal logs empty in every e2e apply; `TestApplyIgnoreTermSurvives` (no automatic KILL); `TestEscalationSendsKillOnly`, e2e `TestEscalateSurvivor`; `test/lint` signalling guard | met |
+| SC-004 one outcome per member, intent before signal, refusals recorded | ledger-sequence assertions in `TestApplyOrphansDecoysUntouched` (task T056); refusal records in `TestApplyRefusals`, `TestEscalateRefusals` | met |
+| SC-005 altered, expired, consumed, wrong-digest, wrong-user, changed-policy, damaged or missing ledger → refused, 0 signals | e2e `TestApplyRefusals`; `internal/execute` `TestAuthorizeRefusals` | met |
+| SC-006 interrupted apply never resumed, reported `interrupted` | e2e `TestApplyKilledThenInterrupted`; `internal/audit` `TestReconcileInterrupted` | met |
+| SC-007 exactly one of two simultaneous applies proceeds | e2e `TestConcurrentApplyOneProceeds`; `internal/state` lock tests | met |
+| SC-008 0 planted secrets in plans, audit or output | e2e `TestAuditIntegrityAndRedaction` | met |
+| SC-009 default policy: 0 plans, 0 signals | e2e `TestPlanDefaultPolicyReportOnly`. Live plan: no plan saved (afterwards the state directory held only the empty lock file and an empty `plans/` directory, both owner-only); 1 candidate report-only; 36 excluded, 35 of them protected (32 harness-supervised, 3 service); all 12 gateways and multiplexers protected; nothing signalled | met |
+| SC-010 timing | Live plan on a 725-process host: 30.7 s ≤ 30 s stability window + 5 s. e2e `TestApplyFiftyMembersTiming`: 50-member apply in 2.4 s, within the bound | met |
+
+### Delivery
+
+| Increment | PR | Merge commit | Review | CI on exact head |
+| --- | --- | --- | --- | --- |
+| A — read-only plans, ledger, audit | #16 | `eaf9bed` | independent final review loop, full completion (pass 12) | run 46208455235 |
+| B — revalidated graceful apply | #17 | `260358e` | independent final review loop, full completion (pass 5) | run 46215163503 |
+| C — escalation | #18 | `51f7ccf` | independent final review loop, full completion (pass 6) | run 46221090182 |
+| Aggregate acceptance (T066, T067) | this PR | — | independent final review loop | required before merge |
+
+Issue #2 closes after this PR merges.

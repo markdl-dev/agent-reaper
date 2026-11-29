@@ -91,7 +91,8 @@ own feature directories; the mapping is recorded below once created.
   H06, H23, H24.
 - **Completion:** AP-2 and AP-3 pass against the built binary with fixtures;
   protected/ambiguous fixtures untouched; audit records every action/skip.
-- **Status:** planned.
+- **Status:** merged (PRs #16, #17, #18; aggregate acceptance recorded in
+  `specs/002-process-cleanup/verification.md`).
 
 ### F03 — Host resource and growth monitoring
 
@@ -418,9 +419,10 @@ dependency references an earlier slice; F01 has no prerequisites.
 | Roadmap ID | Native directory | Parent issue | PRs (increments) |
 | --- | --- | --- | --- |
 | F01 | `specs/001-process-inventory` | #1 | #12 (single PR) |
+| F02 | `specs/002-process-cleanup` | #2 | #16 (A), #17 (B), #18 (C); acceptance PR |
 
 ## Recommended Starting Invocation
 
 ```text
-/start-spec-feat docs/spec-kit-feature-roadmap.md F02 — Process cleanup plans with revalidated execution and audit. Respect its outcome, inclusions, exclusions, dependency on F01 (merged), the cross-cutting constraints CC-1…CC-12 and the cited PP/INV source items; if delivered in several PRs, plan the increments in plan.md/tasks.md per constitution v1.1.0.
+/start-spec-feat docs/spec-kit-feature-roadmap.md F03 — Host resource and growth monitoring. Respect its outcome, inclusions, exclusions, dependency on F01 (merged), the cross-cutting constraints CC-1…CC-12 and the cited PP/INV source items; it is read-only (no action taken); if delivered in several PRs, plan the increments in plan.md/tasks.md per constitution v1.1.0.
 ```

@@ -3,6 +3,7 @@ package plan
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -252,6 +253,36 @@ func TestTreeMembersRootFirstWithCategories(t *testing.T) {
 	for _, m := range tr.Members[1:] {
 		if m.Category != policy.CategoryDevServers {
 			t.Errorf("unrecognised member %d category %s, want tree category", m.Identity.PID, m.Category)
+		}
+	}
+}
+
+// SC-001 (T067): with every category in plan mode, the genuine orphan trees of
+// all three categories (agent helper, headless browser with a helper child,
+// dev server) are planned, each under its own category.
+func TestAllCategoriesPlanGenuineOrphanTrees(t *testing.T) {
+	gen := func(int) []*proc.Process {
+		return []*proc.Process{orphanMCP(100), headlessChrome(200), child(201, 200, "/bin/sleep"), vite(300)}
+	}
+	r := build(t, newBuilder(pol(t, modes("plan", "orphans", "browsers", "dev-servers")), gen), Request{})
+	if r.Plan == nil {
+		t.Fatalf("no plan; excluded=%+v report-only=%+v", r.Excluded, r.ReportOnly)
+	}
+	want := map[int]struct {
+		cat     policy.Category
+		members []int
+	}{
+		100: {policy.CategoryOrphans, []int{100}},
+		200: {policy.CategoryBrowsers, []int{200, 201}},
+		300: {policy.CategoryDevServers, []int{300}},
+	}
+	if len(r.Plan.Trees) != len(want) {
+		t.Fatalf("trees = %v, want roots 100, 200, 300", treePIDs(r.Plan))
+	}
+	for _, tr := range r.Plan.Trees {
+		w, ok := want[tr.Root]
+		if !ok || tr.Category != w.cat || !reflect.DeepEqual(treePIDs(r.Plan)[tr.Root], w.members) {
+			t.Errorf("tree %d: category %s members %v, want %+v", tr.Root, tr.Category, treePIDs(r.Plan)[tr.Root], w)
 		}
 	}
 }

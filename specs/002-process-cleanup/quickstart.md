@@ -30,11 +30,12 @@ Focused suites:
 | Default policy saves no plan | `test/e2e` `TestPlanDefaultPolicyReportOnly` | A | SC-009, US4-1 |
 | Preview contains only orphans (AP-2 preview) | `test/e2e` `TestPlanOnlyOrphansDecoysExcluded` | A | SC-001, US1-1 |
 | Flipping activity excluded | `internal/plan` `TestStabilityFlipExcluded` | A | US1-4 |
+| All three categories planned (browser and dev-server trees) | `internal/plan` `TestAllCategoriesPlanGenuineOrphanTrees` | aggregate | SC-001 |
 | Tree blocked by one descendant | `internal/plan` `TestTreeBlockedByDescendant` | A | US1-5, FR-010 |
 | Runaway listed, not planned unless named | `internal/plan` `TestRunawayRequiresSelection` | A | US6-1/2 |
 | Ledger hash chain, damage and partial-in-progress | `internal/audit` `TestVerify*` | A | FR-039, FR-041 |
 | Interrupted reconciliation | `internal/audit` `TestReconcileInterrupted` | A | FR-040 |
-| Lock contention | `internal/state` `TestLockBusy`; e2e `TestConcurrentApplyOneProceeds` | A, B | SC-007 |
+| Lock contention | `internal/state` `TestLockExclusiveAndRelease`, `TestLockReleasedWhenHolderDies`; e2e `TestConcurrentApplyOneProceeds` | A, B | SC-007 |
 | Apply stops orphans, decoys untouched (AP-2) | `test/e2e` `TestApplyOrphansDecoysUntouched` | B | SC-001, SC-003 |
 | Identity replaced (AP-3) | `internal/execute` `TestPIDReuseIdentityMismatch`; e2e `TestApplyExecInPlaceMismatch` | B | SC-002 |
 | Refusals (altered, expired, digest, policy, ledger) | `test/e2e` `TestApplyRefusals` | B | SC-005 |
