@@ -111,3 +111,48 @@ func bad(f *os.File) {
 		t.Fatalf("prune.go violations = %v, want 2 (rename, truncate)", got)
 	}
 }
+
+// H25 / spec FR-003: no product code invokes desktop or OS notifications.
+// External programs run only from files allowed to use os/exec (execAllowed,
+// enforced by TestExecOnlyThroughTrustedHelpers), so those files must not name
+// a notification tool. Other files may mention such names (for example to
+// recognise a running process).
+var notificationMarkers = []string{"osascript", "terminal-notifier", "display notification", "NSUserNotification", "UNUserNotificationCenter"}
+
+func notificationHits(f file) []string {
+	var out []string
+	ast.Inspect(f.ast, func(n ast.Node) bool {
+		lit, ok := n.(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			return true
+		}
+		for _, m := range notificationMarkers {
+			if strings.Contains(lit.Value, m) {
+				out = append(out, f.rel+": string literal mentions "+m+" at line "+itoa(f.fset.Position(lit.Pos()).Line))
+			}
+		}
+		return true
+	})
+	return out
+}
+
+func TestNoDesktopNotifications(t *testing.T) {
+	for _, f := range productFiles(t) {
+		if _, ok := execAllowed[f.rel]; !ok {
+			continue
+		}
+		for _, h := range notificationHits(f) {
+			t.Errorf("%s: desktop/OS notifications are not allowed (H25)", h)
+		}
+	}
+	src := `package x
+const c = "/usr/bin/osascript"`
+	fset := token.NewFileSet()
+	a, err := parser.ParseFile(fset, "x.go", src, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notificationHits(file{rel: "internal/x/x.go", ast: a, fset: fset})) != 1 {
+		t.Fatal("notification guard self-test failed")
+	}
+}

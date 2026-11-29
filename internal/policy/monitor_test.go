@@ -106,7 +106,7 @@ func TestMonitorUnknownKeysRejected(t *testing.T) {
 }
 
 func TestMonitorFilesystems(t *testing.T) {
-	p, err := parseMon(t, "[[monitor.filesystem]]\npath = \"~/work\"\nfree_bytes_warning = 1000\nfree_bytes_critical = 10\nfill_rate_warning = 5000\n[[monitor.filesystem]]\npath = \"/Volumes/Data\"\n")
+	p, err := parseMon(t, "[[monitor.filesystem]]\npath = \"~/work\"\nfree_bytes_warning = 10485760\nfree_bytes_critical = 2097152\nfill_rate_warning = 5242880\n[[monitor.filesystem]]\npath = \"/Volumes/Data\"\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestMonitorFilesystems(t *testing.T) {
 	if len(fs) != 2 || fs[0].Path != "/Users/u/work" || fs[1].Path != "/Volumes/Data" {
 		t.Fatalf("filesystems = %+v", fs)
 	}
-	if fs[0].FreeBytesWarning == nil || *fs[0].FreeBytesWarning != 1000 || *fs[0].FreeBytesCritical != 10 || *fs[0].FillRateWarning != 5000 {
+	if fs[0].FreeBytesWarning == nil || *fs[0].FreeBytesWarning != 10485760 || *fs[0].FreeBytesCritical != 2097152 || *fs[0].FillRateWarning != 5242880 {
 		t.Fatalf("absolute thresholds = %+v", fs[0])
 	}
 	for _, b := range []string{
@@ -124,7 +124,9 @@ func TestMonitorFilesystems(t *testing.T) {
 		"[[monitor.filesystem]]\npath = \"~/../etc\"",
 		"[[monitor.filesystem]]\npath = \"\"",
 		"[[monitor.filesystem]]\npath = \"~bob/x\"",
-		"[[monitor.filesystem]]\npath = \"/x\"\nfree_bytes_warning = 10\nfree_bytes_critical = 100",
+		"[[monitor.filesystem]]\npath = \"/x\"\nfree_bytes_warning = 2097152\nfree_bytes_critical = 10485760",
+		"[[monitor.filesystem]]\npath = \"/x\"\nfree_bytes_warning = 1000",
+		"[[monitor.filesystem]]\npath = \"/x\"\nfill_rate_warning = 9007199254740993",
 		"[[monitor.filesystem]]\npath = \"/x\"\nfill_rate_warning = 0",
 		"[[monitor.filesystem]]\npath = \"/x\"\n[[monitor.filesystem]]\npath = \"/x\"",
 	} {

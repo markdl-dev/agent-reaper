@@ -58,6 +58,12 @@ type MonitorFilesystem struct {
 // "key=value" (shown by status, FR-043).
 func (m Monitor) NonDefault() []string { return m.nonDefault }
 
+// Bounds for absolute per-filesystem thresholds (contracts/policy.md).
+const (
+	MinAbsBytes = 1 << 20
+	MaxAbsBytes = 1 << 53
+)
+
 func defaultMonitor() Monitor {
 	return Monitor{
 		Interval:       time.Minute,
@@ -251,8 +257,8 @@ func (p *Policy) applyMonitor(f fileMonitor) error {
 		}
 		seen[path] = true
 		for _, v := range []*int64{ff.FreeBytesWarning, ff.FreeBytesCritical, ff.FillRateWarning} {
-			if v != nil && *v <= 0 {
-				return errf("%s: thresholds must be positive byte counts", what)
+			if v != nil && (*v < MinAbsBytes || *v > MaxAbsBytes) {
+				return errf("%s: absolute thresholds must be between %d and %d bytes", what, int64(MinAbsBytes), int64(MaxAbsBytes))
 			}
 		}
 		if ff.FreeBytesWarning != nil && ff.FreeBytesCritical != nil && *ff.FreeBytesCritical >= *ff.FreeBytesWarning {
