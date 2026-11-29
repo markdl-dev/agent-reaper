@@ -149,7 +149,11 @@ func planRows(v *stateView) ([]report.PlanRow, bool, error) {
 	var rows []report.PlanRow
 	plans := v.lg.Plans()
 	seen := map[string]bool{}
-	entries, err := plan.StoreAt(v.sd).List()
+	store, err := plan.StoreAt(v.sd)
+	if err != nil {
+		return nil, false, err
+	}
+	entries, err := store.List()
 	if err != nil {
 		return nil, false, err
 	}
@@ -161,7 +165,7 @@ func planRows(v *stateView) ([]report.PlanRow, bool, error) {
 			continue
 		}
 		seen[e.ID] = true
-		p, raw, err := plan.StoreAt(v.sd).Load(e.ID)
+		p, raw, err := store.Load(e.ID)
 		if err != nil {
 			rows = append(rows, report.PlanRow{ID: e.ID, Status: "invalid", Note: displayPath(err.Error())})
 			continue
@@ -247,7 +251,11 @@ func runPlanShow(o *options, id string, stdout, stderr io.Writer) int {
 		}
 		return ExitRefused
 	}
-	p, raw, err := plan.StoreAt(sd).Load(id)
+	store, err := plan.StoreAt(sd)
+	if err != nil {
+		return cleanupExit(stderr, err)
+	}
+	p, raw, err := store.Load(id)
 	if errors.Is(err, fs.ErrNotExist) {
 		fmt.Fprintf(stderr, "agent-reaper: plan %s not found\n", id)
 		return ExitNotFound
@@ -284,23 +292,34 @@ func runPlanShow(o *options, id string, stdout, stderr io.Writer) int {
 	return code
 }
 
-// auditView reads the ledger and classifies a partial last record: while
-// another command holds the state lock it is a write in progress; if the lock
-// is free the ledger is read once more (the writer may have finished between
-// the read and the probe) and only a partial tail that persists is damage.
+// auditView reads the ledger tolerating a concurrent writer. While another
+// command holds the state lock, an inconsistent snapshot (partial tail, or a
+// ledger/anchor mismatch caught mid-append) is retried briefly and then
+// reported as in progress rather than damage. With the lock free the ledger
+// is read once more (a writer may have finished between the read and the
+// probe); only problems that persist are damage.
 func auditView(read func() (*audit.Log, error), held func() bool) (*audit.Log, []audit.Problem, bool, error) {
+	const attempts = 3
 	var lg *audit.Log
-	for attempt := 0; attempt < 2; attempt++ {
+	for i := 0; i < attempts; i++ {
 		var err error
 		if lg, err = read(); err != nil {
 			return nil, nil, false, err
 		}
-		if !lg.PartialTail {
+		if lg.Intact() {
+			return lg, nil, false, nil
+		}
+		if !held() {
+			if i == 0 {
+				continue
+			}
 			break
 		}
-		if held() {
-			return lg, append([]audit.Problem{}, lg.Problems...), true, nil
+		if i < attempts-1 {
+			time.Sleep(viewRetryDelay)
+			continue
 		}
+		return lg, nil, true, nil
 	}
 	problems := append([]audit.Problem{}, lg.Problems...)
 	if lg.PartialTail {
@@ -308,6 +327,9 @@ func auditView(read func() (*audit.Log, error), held func() bool) (*audit.Log, [
 	}
 	return lg, problems, false, nil
 }
+
+// viewRetryDelay spaces retries of a snapshot taken during a write.
+var viewRetryDelay = 100 * time.Millisecond
 
 func runAudit(o *options, stdout, stderr io.Writer) int {
 	sd, err := openStateDir(o, false)

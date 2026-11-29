@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/markdl-dev/agent-reaper/internal/state"
@@ -109,5 +110,49 @@ func TestStoreList(t *testing.T) {
 	}
 	if len(invalid) != 1 || invalid[0] != "notes.txt" {
 		t.Fatalf("invalid = %v (temp files must be ignored)", invalid)
+	}
+}
+
+// Pass-8 findings: a symlinked plans directory is refused by read-only
+// views, and the size limit is enforced on save and load (no truncation).
+func TestStoreAtRefusesSymlinkedDir(t *testing.T) {
+	d := filepath.Join(t.TempDir(), "state")
+	if err := os.Mkdir(d, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sd, _ := state.Open(d, false)
+	elsewhere := t.TempDir()
+	_ = os.Chmod(elsewhere, 0o700)
+	if err := os.Symlink(elsewhere, filepath.Join(d, "plans")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := StoreAt(sd); err == nil {
+		t.Fatal("symlinked plans dir accepted")
+	}
+	if err := os.Remove(filepath.Join(d, "plans")); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := StoreAt(sd); err != nil || s == nil {
+		t.Fatalf("missing plans dir must list as empty: %v", err)
+	}
+}
+
+func TestPlanSizeLimit(t *testing.T) {
+	s := newStore(t)
+	orig := maxPlanBytes
+	t.Cleanup(func() { maxPlanBytes = orig })
+	p := samplePlan()
+	raw, _ := Encode(p)
+	maxPlanBytes = len(raw) - 1
+	if _, _, err := s.Save(p); err == nil {
+		t.Fatal("oversized plan saved")
+	}
+	maxPlanBytes = len(raw)
+	if _, _, err := s.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	maxPlanBytes = len(raw) - 1
+	if _, _, err := s.Load(p.ID); err == nil || !strings.Contains(err.Error(), "limit") {
+		t.Fatalf("oversized plan file loaded: %v", err)
 	}
 }

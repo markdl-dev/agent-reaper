@@ -26,9 +26,20 @@ func OpenStore(sd *state.Dir) (*Store, error) {
 	return &Store{Dir: dir}, nil
 }
 
+// maxPlanBytes bounds a plan file (64 MiB); larger plans are refused on save
+// and load. A variable only so tests can lower it.
+var maxPlanBytes = 64 << 20
+
 // StoreAt returns the plan store of sd without creating anything; for
-// read-only commands. A missing plans directory lists as empty.
-func StoreAt(sd *state.Dir) *Store { return &Store{Dir: filepath.Join(sd.Path, "plans")} }
+// read-only commands. A missing plans directory lists as empty; an existing
+// one must be a private directory (not a symlink), like plan creation requires.
+func StoreAt(sd *state.Dir) (*Store, error) {
+	p := filepath.Join(sd.Path, "plans")
+	if err := state.CheckPrivateDirPath(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	return &Store{Dir: p}, nil
+}
 
 // Save durably writes a new plan file and returns its bytes and digest. An
 // existing plan with the same id is never replaced.
@@ -39,6 +50,9 @@ func (s *Store) Save(p *Plan) ([]byte, string, error) {
 	raw, err := Encode(p)
 	if err != nil {
 		return nil, "", err
+	}
+	if len(raw) > maxPlanBytes {
+		return nil, "", fmt.Errorf("plan: %d bytes exceeds the %d-byte limit", len(raw), maxPlanBytes)
 	}
 	if err := state.WriteFileAtomic(s.Dir, p.ID+".json", raw); err != nil {
 		return nil, "", err
@@ -62,9 +76,12 @@ func (s *Store) Load(id string) (*Plan, []byte, error) {
 	if err := state.CheckPrivateOpen(f); err != nil {
 		return nil, nil, err
 	}
-	raw, err := io.ReadAll(io.LimitReader(f, 64<<20))
+	raw, err := io.ReadAll(io.LimitReader(f, int64(maxPlanBytes)+1))
 	if err != nil {
 		return nil, nil, fmt.Errorf("plan %s: %w", id, err)
+	}
+	if len(raw) > maxPlanBytes {
+		return nil, nil, fmt.Errorf("plan %s: file exceeds the %d-byte limit", id, maxPlanBytes)
 	}
 	p, err := Decode(raw)
 	if err != nil {

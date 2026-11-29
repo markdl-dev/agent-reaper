@@ -172,7 +172,8 @@ func TestAuditViewPartialTail(t *testing.T) {
 	if len(probs) != 1 || inProg {
 		t.Fatalf("persistent partial tail: probs=%v inProg=%v", probs, inProg)
 	}
-	_, probs, inProg, _ = auditView(seq(partial), func() bool { return true })
+	viewRetryDelay = 0
+	_, probs, inProg, _ = auditView(seq(partial, partial, partial), func() bool { return true })
 	if len(probs) != 0 || !inProg {
 		t.Fatalf("held lock: probs=%v inProg=%v", probs, inProg)
 	}
@@ -310,5 +311,38 @@ func TestPlanShowUntrustedFileRefused(t *testing.T) {
 	code, so, _ := run("plan", "show", doc.Plan.ID, "--state-dir", sd)
 	if code != ExitRefused || !strings.Contains(so, "invalid") || strings.Contains(so, "detached idle worker") {
 		t.Fatalf("untrusted file: %d\n%s", code, so)
+	}
+}
+
+// Pass-8 finding: an inconsistent ledger/anchor snapshot (no partial tail)
+// is retried while a writer holds the lock; persistent problems without a
+// writer are damage.
+func TestAuditViewRetriesAnchorMismatch(t *testing.T) {
+	viewRetryDelay = 0
+	mismatch := &audit.Log{Problems: []audit.Problem{{Line: 3, Msg: "ledger truncated: anchor records 4 record(s), ledger has 3"}}}
+	ok := &audit.Log{Records: []audit.Record{{Seq: 1}}}
+	seq := func(ls ...*audit.Log) func() (*audit.Log, error) {
+		i := 0
+		return func() (*audit.Log, error) { l := ls[i]; i++; return l, nil }
+	}
+	if lg, probs, inProg, _ := auditView(seq(mismatch, ok), func() bool { return true }); lg != ok || len(probs) != 0 || inProg {
+		t.Fatalf("writer finished during retry: probs=%v inProg=%v", probs, inProg)
+	}
+	if _, probs, inProg, _ := auditView(seq(mismatch, mismatch, mismatch), func() bool { return true }); len(probs) != 0 || !inProg {
+		t.Fatalf("persistent mismatch under an active writer: probs=%v inProg=%v", probs, inProg)
+	}
+	if _, probs, inProg, _ := auditView(seq(mismatch, mismatch), func() bool { return false }); len(probs) != 1 || inProg {
+		t.Fatalf("persistent mismatch without a writer: probs=%v inProg=%v", probs, inProg)
+	}
+}
+
+func TestPlanListRefusesSymlinkedPlansDir(t *testing.T) {
+	sd := privateStateDir(t)
+	elsewhere := t.TempDir()
+	if err := os.Symlink(elsewhere, filepath.Join(sd, "plans")); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := run("plan", "list", "--state-dir", sd); code != ExitRefused {
+		t.Fatalf("symlinked plans dir: exit %d", code)
 	}
 }

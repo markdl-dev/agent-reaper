@@ -134,6 +134,16 @@ func (d *Dir) Join(name string) (string, error) {
 	return filepath.Join(d.Path, name), nil
 }
 
+// CheckPrivateDirPath validates an existing directory path (Lstat: a symlink
+// is refused). A missing path returns an error wrapping fs.ErrNotExist.
+func CheckPrivateDirPath(path string) error {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	return checkPrivate(fi, path, true)
+}
+
 // CheckPrivateOpen validates an already opened regular file through its
 // descriptor (no path re-resolution between open and check).
 func CheckPrivateOpen(f *os.File) error {

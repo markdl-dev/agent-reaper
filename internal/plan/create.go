@@ -59,10 +59,16 @@ func Create(ctx context.Context, sd *state.Dir, l *audit.Ledger, b *Builder, req
 	if err != nil {
 		return nil, err
 	}
+	recorded := lg.Plans()
 	n, err := l.Reconcile(lg, func(id string) ([]int, error) {
-		p, _, err := store.Load(id)
+		p, raw, err := store.Load(id)
 		if err != nil {
 			return nil, err
+		}
+		if pi := recorded[id]; pi == nil || Digest(raw) != pi.Digest {
+			// An altered plan file must not define the interrupted members;
+			// reconciliation falls back to the recorded intents.
+			return nil, fmt.Errorf("plan %s differs from its recorded digest", id)
 		}
 		return p.MemberPIDs(), nil
 	})

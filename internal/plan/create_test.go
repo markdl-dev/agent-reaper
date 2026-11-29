@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -153,5 +154,40 @@ func TestCreateReconcilesInterrupted(t *testing.T) {
 	lg, _ = l.Read()
 	if st := lg.Plans()["20261129T110000Z-0000000000000001"].Status(buildNow); st != audit.StatusInterrupted {
 		t.Fatalf("status %s", st)
+	}
+}
+
+// Pass-8 finding: reconciliation ignores an altered plan file's members and
+// falls back to the recorded intents.
+func TestReconcileIgnoresAlteredPlan(t *testing.T) {
+	sd, l, b := createEnv(t, orphanGen, modes("plan", "orphans"))
+	store, _ := OpenStore(sd)
+	p := samplePlan() // members: 100
+	if _, _, err := store.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	lg, _ := l.Read()
+	exp := buildNow.Add(time.Hour)
+	for _, r := range []audit.Record{
+		{Type: audit.TypePlanCreated, Plan: p.ID, Digest: strings.Repeat("e", 64), Kind: audit.KindCleanup, Expires: &exp}, // not the file's digest
+		{Type: audit.TypeApplyStarted, Plan: p.ID},
+		{Type: audit.TypeIntent, Plan: p.ID, Member: &audit.Member{PID: 20, Start: buildNow, UID: 501, Category: "orphans"}, Signal: audit.SignalTerm},
+	} {
+		if err := l.Append(lg, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Create(context.Background(), sd, l, b, Request{}); err != nil {
+		t.Fatal(err)
+	}
+	lg, _ = l.Read()
+	var missing []int
+	for _, r := range lg.Records {
+		if r.Type == audit.TypeInterrupted && r.Plan == p.ID {
+			missing = r.Missing
+		}
+	}
+	if len(missing) != 1 || missing[0] != 20 {
+		t.Fatalf("missing = %v, want [20] from intents (altered file lists 100)", missing)
 	}
 }

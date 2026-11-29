@@ -84,11 +84,16 @@ func lineHash(b []byte) string {
 // could not be read at all (including symlinks or non-private files).
 func (l *Ledger) Read() (*Log, error) {
 	lg := &Log{nextSeq: 1}
+	// The anchor is read before the ledger: a concurrent append can then only
+	// make the ledger look ahead of the anchor (tolerated by one record),
+	// never truncated.
+	anc, err := l.loadAnchor()
+	if err != nil {
+		return nil, err
+	}
 	f, err := os.OpenFile(l.Path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if errors.Is(err, fs.ErrNotExist) {
-		if err := l.checkAnchor(lg, nil); err != nil {
-			return nil, err
-		}
+		anc.compare(lg, nil)
 		return lg, nil
 	}
 	if err != nil {
@@ -134,37 +139,35 @@ func (l *Ledger) Read() (*Log, error) {
 		prev = lineHash(line)
 	}
 	lg.lastHash = prev
-	if err := l.checkAnchor(lg, hashes); err != nil {
-		return nil, err
-	}
+	anc.compare(lg, hashes)
 	return lg, nil
 }
 
 func (l *Ledger) headPath() string { return filepath.Join(filepath.Dir(l.Path), HeadName) }
 
-// checkAnchor compares the complete lines with the anchor. The ledger may be
-// at most one record ahead of the anchor (crash between append and anchor
-// update); an anchor ahead of the ledger, a mismatching anchored line, or a
-// missing anchor for a ledger of more than one record is damage.
-func (l *Ledger) checkAnchor(lg *Log, hashes []string) error {
-	n := int64(len(hashes))
+// anchor is the parsed audit.head (missing or malformed noted).
+type anchor struct {
+	h         head
+	missing   bool
+	malformed bool
+}
+
+// loadAnchor reads audit.head; unreadable or non-private anchors are errors.
+func (l *Ledger) loadAnchor() (*anchor, error) {
 	f, err := os.OpenFile(l.headPath(), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if errors.Is(err, fs.ErrNotExist) {
-		if n > 1 {
-			lg.Problems = append(lg.Problems, Problem{int(n), "ledger anchor missing (audit.head); trailing records may have been removed"})
-		}
-		return nil
+		return &anchor{missing: true}, nil
 	}
 	if err != nil {
-		return fmt.Errorf("audit ledger anchor: %w", err)
+		return nil, fmt.Errorf("audit ledger anchor: %w", err)
 	}
 	defer f.Close()
 	if err := state.CheckPrivateOpen(f); err != nil {
-		return fmt.Errorf("audit ledger anchor: %w", err)
+		return nil, fmt.Errorf("audit ledger anchor: %w", err)
 	}
 	b, err := io.ReadAll(io.LimitReader(f, 4097))
 	if err != nil {
-		return fmt.Errorf("audit ledger anchor: %w", err)
+		return nil, fmt.Errorf("audit ledger anchor: %w", err)
 	}
 	var h head
 	dec := json.NewDecoder(bytes.NewReader(b))
@@ -173,8 +176,27 @@ func (l *Ledger) checkAnchor(lg *Log, hashes []string) error {
 	oversized := len(b) > 4096
 	trailing := err == nil && len(bytes.TrimSpace(b[dec.InputOffset():])) > 0
 	if err != nil || oversized || trailing || h.V != 1 || h.Seq < 1 || !hex64.MatchString(h.Hash) {
+		return &anchor{malformed: true}, nil
+	}
+	return &anchor{h: h}, nil
+}
+
+// compare checks the complete lines against the anchor. The ledger may be at
+// most one record ahead of the anchor (crash between append and anchor
+// update); an anchor ahead of the ledger, a mismatching anchored line, a
+// rolled-back anchor, or a missing anchor for more than one record is damage.
+func (a *anchor) compare(lg *Log, hashes []string) {
+	n := int64(len(hashes))
+	h := a.h
+	switch {
+	case a.missing:
+		if n > 1 {
+			lg.Problems = append(lg.Problems, Problem{int(n), "ledger anchor missing (audit.head); trailing records may have been removed"})
+		}
+		return
+	case a.malformed:
 		lg.Problems = append(lg.Problems, Problem{int(n), "ledger anchor (audit.head) is malformed"})
-		return nil
+		return
 	}
 	switch {
 	case h.Seq > n:
@@ -184,7 +206,6 @@ func (l *Ledger) checkAnchor(lg *Log, hashes []string) error {
 	case hashes[h.Seq-1] != h.Hash:
 		lg.Problems = append(lg.Problems, Problem{int(h.Seq), "ledger record differs from its anchor (record edited)"})
 	}
-	return nil
 }
 
 // writeAnchor durably records the last appended record.
