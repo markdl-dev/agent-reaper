@@ -309,7 +309,7 @@ safety controls must land together with it (constitution: no safety half-measure
 
 ## Phase 10: User Story 3 (apply part) — Audit of applies (Priority: P2)
 
-- [x] T056 [US3] Write e2e `TestAuditAfterApply` (SC-004). The ledger reads in this order: `plan-created`, `apply-started`, one `intent` before each signal, exactly one `outcome` per member, `apply-ended` with counts. Every record names the invoking user and passes integrity checks. File: test/e2e/apply_test.go
+- [x] T056 [US3] Write e2e `TestAuditAfterApply` (SC-004; implemented as the ledger-sequence assertions inside `TestApplyOrphansDecoysUntouched`). The ledger reads in this order: `plan-created`, `apply-started`, one `intent` before each signal, exactly one `outcome` per member, `apply-ended` with counts. Every record names the invoking user and passes integrity checks. File: test/e2e/apply_test.go
 
 ## Phase 11: Polish for increment B
 
@@ -347,7 +347,7 @@ safety controls must land together with it (constitution: no safety half-measure
 
 # Aggregate whole-feature acceptance (after A, B and C are merged)
 
-- [ ] T066 On merged `main`, run:
+- [x] T066 On merged `main`, run:
   - the full CI on the merge commit;
   - the quickstart table on macOS;
   - the walk of SC-001…SC-010 with evidence;
@@ -355,6 +355,10 @@ safety controls must land together with it (constitution: no safety half-measure
     protected services listed). Never run `apply` on the host.
 
   Record the results in specs/002-process-cleanup/verification.md. Only then close issue #2.
+- [x] T067 Close the SC-001 evidence gap found by the T066 walk: no test planned a headless-browser
+  tree. Add `TestAllCategoriesPlanGenuineOrphanTrees` (all three categories in plan mode → agent
+  helper, browser-with-child and dev-server trees each planned under their own category). File:
+  internal/plan/builder_test.go
 
 ---
 
@@ -365,7 +369,7 @@ safety controls must land together with it (constitution: no safety half-measure
 | A — read-only plans, ledger, audit | 1 | `main` @ 097d3d0 | T001–T032 | FR-001…FR-019, FR-022, FR-023, FR-035…FR-037, FR-038 (plan creation), FR-039…FR-044 (state/durable), FR-046; SC-001 (preview), SC-008, SC-009, SC-010 (plan) | CI green on exact head; T002 proves no kill path; `plan` never signals even with apply mode | revert PR 1; state files inert |
 | B — revalidated graceful apply | 2 | `main` after PR 1 | T033–T059 | FR-020, FR-021, FR-024…FR-032, FR-038 (apply), FR-044 (apply), FR-045, FR-047; SC-001…SC-007, SC-010 | CI green on exact head; AP-2/AP-3 e2e on macOS; no KILL path | revert PR 2; plans become preview-only |
 | C — escalation | 3 | `main` after PR 2 | T060–T065 | FR-033, FR-034; US5; SC-003 (forced only via escalation), SC-004/SC-005 for escalation | CI green on exact head; US5 e2e on macOS | revert PR 3; survivors only reported |
-| Aggregate | — | `main` after PR 3 | T066 | SC-001…SC-010 together | verification.md walk; then close #2 | n/a |
+| Aggregate | 4 (docs + test) | `main` after PR 3 | T066, T067 | SC-001…SC-010 together | verification.md walk; then close #2 | n/a |
 
 Each PR references #2 without a closing keyword, and needs required CI on its exact head plus
 an independent full review loop before merge.

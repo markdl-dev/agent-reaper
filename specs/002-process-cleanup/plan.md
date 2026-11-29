@@ -277,8 +277,9 @@ Increments are listed in order below. The exact task IDs from `tasks.md` are: A 
 
 ### Aggregate whole-feature acceptance (closes issue #2)
 
-Task T066.
-
+Tasks T066 and T067. They are delivered in one acceptance PR: documentation plus T067, a
+test-only addition for the SC-001 evidence gap found by the walk. It changes no runtime code, and
+reverting it removes only evidence.
 
 After A, B and C are merged, run the following on the resulting `main`:
 
