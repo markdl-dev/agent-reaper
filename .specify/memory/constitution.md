@@ -10,11 +10,11 @@ Principle II, and the monitoring-history exception below. `scan`, `explain`, `st
 actions enabled MUST NOT send signals, delete or move files, run Git commands that change
 state, fetch from remotes, or push. Read-only behaviour MUST be proven by tests, not by naming.
 
-**Monitoring-history exception.** `watch` is an explicit, foreground monitoring command. Outside
-the dedicated monitoring-history directory inside the private state directory, it may only
-create the default private state directory (0700) and its existing state-lock file when they are
-absent, together with any missing parent directories of that default location, exactly as the
-plan workflow's existing state-directory code does. Inside the history directory it may:
+**Monitoring-history exception.** `watch` is an explicit, foreground monitoring command. It may
+open, and when absent create, the private state directory and its state lock under the same
+state-directory rules that already apply to the plan workflow. This exception does not widen
+those rules. Its only other filesystem mutations are inside the dedicated monitoring-history
+directory within the private state directory, where it may:
 
 - create that directory;
 - create history segment files and append complete records to them;

@@ -34,6 +34,7 @@ resolution arguments live with each review.
 | DR-007 | 2026-11-29 | F03 | Generic, relative default alert thresholds | Delegated project choice | implementing | n/a |
 | DR-008 | 2026-11-29 | F03 | Deliver F03 in three increments (A host + history, B agents + kernel zone, C growth + probe) | Delegated project choice | implementing | n/a |
 | DR-009 | 2026-11-29 | F03 | Growth measurements in a separate, retention-only series | Delegated project choice | implementing | n/a |
+| DR-011 | 2026-11-29 | state (F02 code, reused by F03) | Harden default state-path ancestor creation against symlinked ancestors | Delegated project choice | proposed | open (non-blocking) |
 | DR-010 | 2026-11-29 | governance | Proposal: state in Principle I that stopping a command's own timed-out helper is not a signal to a host workload | Needs Mark explicit (security policy is outside the delegation) | proposed; deferred to owner review | open (non-blocking) |
 
 ## Entries
@@ -205,3 +206,23 @@ resolution arguments live with each review.
 - **Authority needed:** Mark explicit.
 - **Status:** proposed; deferred to owner review. The blocker is open but blocks nothing.
 - **Revisit:** at the owner's next governance review.
+
+### DR-011 — Harden default state-path ancestor creation
+
+- **Trigger and evidence:** the independent review of the v1.2.0 amendment observed something
+  about the existing F02 state code (`internal/state/dir.go`). It creates missing ancestors of
+  the default state path with plain `Mkdir`, which follows a symbolic link at an existing
+  ancestor. `Open` then validates only the final directory: private, owned, not a link.
+- **Current position:** the amendment does not widen the state-directory rules. `watch` uses
+  them exactly as `plan` does. A symlinked ancestor is the user's own home layout, so this is a
+  hardening item, not a known exploit.
+- **Proposal:** validate each existing ancestor and create only the missing tail. Decide
+  explicitly whether symlinked ancestors are allowed, since some home layouts use them
+  legitimately, and test both cases with fixtures.
+- **Alternatives:**
+  - refuse any symlinked ancestor; rejected for now because it may break legitimate layouts;
+  - leaving it as is (the current state).
+- **Authority:** delegated project choice. No permission is expanded.
+- **Status:** proposed. Planned as a small state-hardening change, in F03 increment A or a
+  follow-up PR.
+- **Revisit if:** the state directory is ever shared or reachable by another user.
