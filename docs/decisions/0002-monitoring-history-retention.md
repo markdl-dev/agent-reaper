@@ -33,22 +33,24 @@ writing the tool's own plan and ledger files.
    lock.
 2. This is treated as a host filesystem mutation, not explained away as "private state":
    - names and paths are allow-listed and bounded;
-   - symbolic links, path escapes, unexpected owners and unexpected file types are refused;
+   - symbolic links, path escapes, unexpected owners, unexpected file types and multiply-linked
+     segment files are refused;
    - ambiguous or damaged state stops recording rather than deleting;
    - recording is serialized by the state lock;
    - nothing is renamed, rewritten or truncated.
 3. Nothing else may be deleted. That covers the audit ledger, plans, other state files and
    anything outside the history directory. Every other observe command remains non-writing.
-4. Tests must prove that neighbouring files, plans, audit records and outside targets cannot be
-   deleted. Destructive tests use disposable fixtures only.
+4. Tests must prove that neighbouring files, plans, audit records and outside targets can be
+   neither deleted nor modified, including through symbolic or hard links. Destructive tests use
+   disposable fixtures only.
 5. Principle II ("every mutation executes a persisted plan") now states two kinds of write that
    are not plan executions:
    - the bookkeeping the plan workflow requires (persisting plans, writing audit records);
    - this monitoring-history maintenance.
 
    Apart from removing a temporary file that the same atomic write just created, the latter is the
-   only deletion permitted outside plan execution. The product plan's safety
-   contract SC-2 is read accordingly; the constitution takes precedence.
+   only deletion permitted outside plan execution. The product plan's safety contracts SC-1 and SC-2 and the roadmap's
+   CC-1 and CC-2 are updated in the same change to state this exception.
 6. Whether a scheduled job may run `watch` is decided by the scheduler feature (F08), under this
    principle.
 

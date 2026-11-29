@@ -22,7 +22,9 @@ monitoring-history directory inside the private state directory. There it may:
 These writes and deletions are host filesystem mutations and MUST be treated as such:
 
 - The directory and segment names are allow-listed and bounded.
-- Symbolic links, path escapes, unexpected owners and unexpected file types are refused.
+- Symbolic links, path escapes, unexpected owners and unexpected file types are refused, and so
+  are segment files with more than one hard link, so that no file outside the directory can be
+  reached.
 - Ambiguous or damaged state stops recording rather than deleting.
 - Recording is serialized by the state lock.
 
@@ -31,8 +33,8 @@ and any file outside that directory. Its signalling is restricted exactly as for
 commands named above.
 
 Every other command, page and scheduled job remains bound by the rule above. Tests MUST prove
-that neighbouring files, plans, audit records and targets outside the directory cannot be
-deleted. Whether a scheduled job may run `watch` is decided by the scheduler feature, under this
+that neighbouring files, plans, audit records and targets outside the directory can be neither
+deleted nor modified, including through symbolic or hard links. Whether a scheduled job may run `watch` is decided by the scheduler feature, under this
 principle.
 
 Rationale: the tool runs on hosts with live agent services; observation is the core value and
