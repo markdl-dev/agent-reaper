@@ -110,7 +110,7 @@ own feature directories; the mapping is recorded below once created.
   (detection), U19, U20, U22, U28 (state), H16, H25, H26, §4.
 - **Completion:** real host status renders; growth fixture detects growth; probes
   never mutate; CI green.
-- **Status:** planned.
+- **Status:** specified (`specs/003-resource-monitoring`).
 
 ### F04 — Secure read-only dashboard
 
@@ -423,7 +423,8 @@ dependency references an earlier slice; F01 has no prerequisites.
 | Roadmap ID | Native directory | Parent issue | PRs (increments) |
 | --- | --- | --- | --- |
 | F01 | `specs/001-process-inventory` | #1 | #12 (single PR) |
-| F02 | `specs/002-process-cleanup` | #2 | #16 (A), #17 (B), #18 (C); acceptance PR |
+| F02 | `specs/002-process-cleanup` | #2 | #16 (A), #17 (B), #18 (C); #19 (acceptance) |
+| F03 | `specs/003-resource-monitoring` | #3 | pending |
 
 ## Recommended Starting Invocation
 
