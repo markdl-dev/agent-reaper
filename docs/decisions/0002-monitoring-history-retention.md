@@ -28,9 +28,9 @@ writing the tool's own plan and ledger files.
 1. `watch` may mutate the host filesystem only in the dedicated monitoring-history directory
    inside the private state directory. There it may create the directory, create and append to
    its own segment files, and delete only its own segments that have expired under retention or
-   exceed the size cap. Beyond that, it may create the default private state directory (with
-   missing owner-only parent directories) and its existing lock file when they are absent,
-   exactly as the plan workflow does. Recording needs the state
+   exceed the size cap. Beyond that, it may create the default private state directory (0700),
+   any missing parent directories of that default location, and its existing lock file when they
+   are absent, exactly as the plan workflow's existing state-directory code does. Recording needs the state
    lock.
 2. This is treated as a host filesystem mutation, not explained away as "private state":
    - names and paths are allow-listed and bounded;

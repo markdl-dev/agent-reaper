@@ -12,9 +12,9 @@ state, fetch from remotes, or push. Read-only behaviour MUST be proven by tests,
 
 **Monitoring-history exception.** `watch` is an explicit, foreground monitoring command. Outside
 the dedicated monitoring-history directory inside the private state directory, it may only
-create the default private state directory (including missing parent directories of that
-default location, owner-only) and its existing state-lock file when they are absent, as the plan
-workflow already does. Inside the history directory it may:
+create the default private state directory (0700) and its existing state-lock file when they are
+absent, together with any missing parent directories of that default location, exactly as the
+plan workflow's existing state-directory code does. Inside the history directory it may:
 
 - create that directory;
 - create history segment files and append complete records to them;
