@@ -37,9 +37,15 @@ observe  ->  explain  ->  preview plan  ->  authorize  ->  revalidate + act  -> 
 (read-only)  (evidence)   (exact targets)    (explicit)     (fail closed)        (ledger)
 ```
 
-Every path through the product starts read-only. Mutation is only ever the
-execution of a previously previewed, explicitly authorized, server-side plan
-whose targets are revalidated immediately before each action.
+Every path through the product starts read-only. Mutation of workloads and user data is only
+ever the execution of a previously previewed, explicitly authorized, server-side plan whose
+targets are revalidated immediately before each action. Two kinds of write are not plan
+executions:
+
+- the plan workflow's own bookkeeping (plans, audit records and their integrity metadata);
+- `watch`'s bounded maintenance of its own monitoring history (§7 SC-1).
+
+See constitution v1.2.0, Principles I and II.
 
 ## 3. Product boundary
 
@@ -127,8 +133,20 @@ slice, redesign or limitation is part of `docs/spec-kit-feature-roadmap.md`.
 
 - SC-1 Read-only by default: `scan`, `explain`, `report`, `status`, `serve` without
   `--allow-actions`, scheduler `report` jobs never signal, delete, fetch or push.
+  The single exception is `watch` (constitution v1.2.0, Principle I; ADR 0002). It is an
+  explicit, foreground monitoring command. It may:
+  - open, and when absent create, the private state directory and its lock under the same
+    state-directory rules as the plan workflow;
+  - append its own monitoring history;
+  - prune only its own expired or over-cap history segments, inside the dedicated history
+    directory of the private state directory.
+
+  It never touches anything else.
 - SC-2 Every mutation executes a persisted plan; the plan lists exact targets,
   identity snapshots, reasons, evidence, and the policy hash.
+  The plan workflow's own bookkeeping (plans and audit records) and the bounded
+  monitoring-history maintenance in SC-1 are not plan executions (constitution v1.2.0,
+  Principle II).
 - SC-3 Revalidation immediately before each action; mismatch ⇒ skip with audit
   record; never broaden scope during execution.
 - SC-4 Ambiguous ownership, missing evidence, permission errors or helper failure ⇒

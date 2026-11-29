@@ -5,18 +5,60 @@
 ### I. Observe First
 
 Every command, page and scheduled job MUST be read-only unless it is explicitly executing an
-authorized plan. `scan`, `explain`, `status`, `report`, `doctor`, and the dashboard without
+authorized plan. There are two exceptions: the plan workflow's own bookkeeping, as defined in
+Principle II, and the monitoring-history exception below. `scan`, `explain`, `status`, `report`, `doctor`, and the dashboard without
 actions enabled MUST NOT send signals, delete or move files, run Git commands that change
 state, fetch from remotes, or push. Read-only behaviour MUST be proven by tests, not by naming.
 
+**Monitoring-history exception.** `watch` is an explicit, foreground monitoring command. It may
+open, and when absent create, the private state directory and its state lock under the same
+state-directory rules that already apply to the plan workflow. This exception does not widen
+those rules. Its only other filesystem mutations are inside the dedicated monitoring-history
+directory within the private state directory, where it may:
+
+- create that directory;
+- create history segment files and append complete records to them;
+- delete only its own history segments that have expired under the configured retention or
+  exceed the configured size cap.
+
+These writes and deletions are host filesystem mutations and MUST be treated as such:
+
+- The directory and segment names are allow-listed and bounded.
+- Symbolic links, path escapes, unexpected owners and unexpected file types are refused, and so
+  are segment files with more than one hard link, so that no file outside the directory can be
+  reached.
+- Ambiguous or damaged state stops recording rather than deleting.
+- Recording is serialized by the state lock.
+
+`watch` MUST NOT delete, rename or truncate anything else. That covers the audit ledger, plans
+and any file outside that directory. Its signalling is restricted exactly as for the observe
+commands named above.
+
+Every other command, page and scheduled job remains bound by the rule above. Tests MUST prove
+that neighbouring files, plans, audit records and targets outside the directory can be neither
+deleted nor modified, including through symbolic or hard links. Whether a scheduled job may run `watch` is decided by the scheduler feature, under this
+principle.
+
 Rationale: the tool runs on hosts with live agent services; observation is the core value and
-must never carry hidden side effects.
+must never carry hidden side effects. Bounded monitoring history keeps unattended observation
+useful without unbounded disk growth, and the exception is kept narrow, explicit and tested.
 
 ### II. Preview Equals Execution
 
 Every mutation MUST be the execution of a persisted plan that lists exact targets, identity
 snapshots, reasons, evidence and the policy digest, and that the operator authorized by plan
 identifier and digest. Execution MUST NOT add, broaden or substitute targets; it may only skip.
+
+Two kinds of write are not plan executions:
+
+- the bookkeeping that the plan workflow itself requires: persisting plans, appending audit
+  records, and atomically writing or replacing the tool's own integrity metadata (such as the
+  audit anchor), including removing a temporary file that the same write just created;
+- the bounded monitoring-history maintenance permitted by Principle I.
+
+Neither may touch workloads, user data or any file the tool does not own. Outside plan execution,
+plans and audit records are never deleted. Monitoring-history segments are the only recorded data
+that may be deleted, and only under Principle I's exception.
 
 Rationale: a confirmation that differs from what runs is not consent.
 
@@ -145,4 +187,4 @@ expanding guidance, PATCH for clarifications. Reviews of every specification, pl
 request MUST check compliance with these principles; deviations must be justified in writing
 or rejected.
 
-**Version**: 1.1.0 | **Ratified**: 2026-11-28 | **Last Amended**: 2026-11-28
+**Version**: 1.2.0 | **Ratified**: 2026-11-28 | **Last Amended**: 2026-11-29

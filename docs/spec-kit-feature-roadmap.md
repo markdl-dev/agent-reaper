@@ -275,9 +275,13 @@ F05, F06, F07, F08, F09, F10, F11.
 
 Apply to every slice; high-risk slices (F02, F04–F09) must include explicit tests.
 
-- CC-1 (SC-1) read-only defaults; report paths never signal, delete, fetch or push.
+- CC-1 (SC-1) read-only defaults; report paths never signal, delete, fetch or push. The single
+  exception is `watch`'s bounded maintenance of its own monitoring history (constitution v1.2.0
+  Principle I, ADR 0002).
 - CC-2 (SC-2/SC-3) mutation only by executing a persisted, previewed, authorized
   plan with revalidation; never broaden at execution.
+  The plan workflow's own bookkeeping and the CC-1 monitoring-history exception are not plan
+  executions (Principle II).
 - CC-3 (SC-4/T11) missing evidence or helper failure ⇒ unknown ⇒ not actionable.
 - CC-4 (SC-5) protected classes cannot be targeted; overrides named and shown.
 - CC-5 (SC-6) append-only audit for every action and skip.
@@ -424,5 +428,5 @@ dependency references an earlier slice; F01 has no prerequisites.
 ## Recommended Starting Invocation
 
 ```text
-/start-spec-feat docs/spec-kit-feature-roadmap.md F03 — Host resource and growth monitoring. Respect its outcome, inclusions, exclusions, dependency on F01 (merged), the cross-cutting constraints CC-1…CC-12 and the cited PP/INV source items; it is read-only (no action taken); if delivered in several PRs, plan the increments in plan.md/tasks.md per constitution v1.1.0.
+/start-spec-feat docs/spec-kit-feature-roadmap.md F03 — Host resource and growth monitoring. Respect its outcome, inclusions, exclusions, dependency on F01 (merged), the cross-cutting constraints CC-1…CC-12 and the cited PP/INV source items; it takes no action on workloads; only `watch` keeps bounded monitoring history under the constitution v1.2.0 Principle I exception; if delivered in several PRs, plan the increments in plan.md/tasks.md per constitution v1.2.0.
 ```
