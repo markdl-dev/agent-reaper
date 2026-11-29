@@ -403,3 +403,13 @@ func TestOversizedRecoveryRejected(t *testing.T) {
 		t.Fatal("legitimate recovery rejected")
 	}
 }
+
+// Review pass 15: the returned view reflects history after this append.
+func TestRecordedViewHistoryIsFresh(t *testing.T) {
+	d := privateState(t)
+	r := recorder(d)
+	res := r.Record(at(0), fixed(loadObs(1)))
+	if res.View == nil || res.View.History.Records != 1 || res.View.History.Latest == nil || !res.View.History.Latest.Sample.Time.Equal(fixedNow) {
+		t.Fatalf("view history after first record = %+v", res.View)
+	}
+}

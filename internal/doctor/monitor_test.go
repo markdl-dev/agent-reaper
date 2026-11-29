@@ -95,7 +95,7 @@ func TestDoctorMonitorAllAvailable(t *testing.T) {
 	pr := probes(t, "linux")
 	pr.MonitorSample = func(context.Context) monitor.Sample {
 		s := monitorSample()
-		s.Platform, s.CPUUse = "linux", monitor.Num(0.1)
+		s.Platform, s.CPUUse, s.Boot = "linux", monitor.Num(0.1), "boot-1"
 		s.Memory.Pressure = monitor.NA("not available on Linux")
 		return s
 	}
@@ -122,5 +122,19 @@ func TestDoctorMonitorHistoryVerifiesSegments(t *testing.T) {
 	m := byName(Run(context.Background(), pr))
 	if c := m["monitor-history"]; c.Status != Unavailable || !strings.Contains(c.Reason, "s-20261129-0001.jsonl") {
 		t.Fatalf("monitor-history = %+v", c)
+	}
+}
+
+// Review pass 15: a missing boot identity is reported (watch cannot record).
+func TestDoctorReportsMissingBoot(t *testing.T) {
+	pr := probes(t, "linux")
+	pr.MonitorSample = func(context.Context) monitor.Sample {
+		s := monitorSample()
+		s.CPUUse = monitor.Num(0.1)
+		return s // Boot empty
+	}
+	m := byName(Run(context.Background(), pr))
+	if c := m["monitor-metrics"]; c.Status != Partial || !strings.Contains(c.Reason, "boot") {
+		t.Fatalf("monitor-metrics = %+v", c)
 	}
 }

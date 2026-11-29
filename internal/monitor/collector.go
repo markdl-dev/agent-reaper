@@ -107,15 +107,32 @@ func (c *HostCollector) Collect(ctx context.Context) Sample {
 	c.mu.Unlock()
 	finished := make([]bool, len(groups))
 	parts := make([]Sample, len(groups))
-	for n := 0; n < started; n++ {
+	accept := func(r result) {
+		// A group that returned only because the budget expired is not
+		// finished, whichever channel won the race (deterministic).
+		finished[r.i] = !r.cut
+		parts[r.i] = r.s
+	}
+	received := 0
+wait:
+	for received < started {
 		select {
 		case r := <-done:
-			// A group that returned only because the budget expired is not
-			// finished, whichever channel won the race (deterministic).
-			finished[r.i] = !r.cut
-			parts[r.i] = r.s
+			accept(r)
+			received++
 		case <-ctx.Done():
-			n = len(groups)
+			break wait
+		}
+	}
+	// Results that completed within the budget may already be buffered.
+drain:
+	for received < started {
+		select {
+		case r := <-done:
+			accept(r)
+			received++
+		default:
+			break drain
 		}
 	}
 	for i, g := range groups {

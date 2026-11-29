@@ -95,6 +95,8 @@ func (r *Recorder) Record(s Sample, eval Evaluator) RecordResult {
 	}
 	pr, err := st.Prune(s.Time, r.Retention, r.Cap)
 	v.State, v.Transitions, v.Overall = next, events, alert.Overall(next)
+	// Report history as it is after this append and prune.
+	v.History = LoadHistory(st, s.Time.Add(-r.Window), farFuture)
 	res := RecordResult{Recorded: true, State: next, Events: events, Prune: pr, View: &v}
 	if err != nil {
 		res.Reason = "recorded; pruning failed: " + err.Error()

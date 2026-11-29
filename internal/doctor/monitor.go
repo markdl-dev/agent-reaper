@@ -21,6 +21,10 @@ func monitorCapabilities(ctx context.Context, pr Probes, add func(string, string
 	if pr.MonitorSample != nil {
 		s := pr.MonitorSample(ctx)
 		var missing []string
+		if s.Boot == "" {
+			missing = append(missing, "boot")
+			add("monitor-metric:boot", Unavailable, "boot identity unavailable: watch cannot record history")
+		}
 		for _, m := range s.Metrics() {
 			switch m.Value.Avail {
 			case monitor.Unavailable:
