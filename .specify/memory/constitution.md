@@ -9,8 +9,37 @@ authorized plan. `scan`, `explain`, `status`, `report`, `doctor`, and the dashbo
 actions enabled MUST NOT send signals, delete or move files, run Git commands that change
 state, fetch from remotes, or push. Read-only behaviour MUST be proven by tests, not by naming.
 
+Stopping a read-only helper process that a command itself started, when that helper exceeds its
+time limit or the command is interrupted, is not a signal to a host workload.
+
+**Monitoring-history exception.** `watch` is an explicit, foreground monitoring command. It may
+mutate the host filesystem in exactly one place: the dedicated monitoring-history directory
+inside the tool's private state directory. There it may:
+
+- create that directory;
+- create history segment files and append complete records to them;
+- delete only its own history segments that have expired under the configured retention or
+  exceed the configured size cap.
+
+These writes and deletions are host filesystem mutations and MUST be treated as such:
+
+- The directory and segment names are allow-listed and bounded.
+- Symbolic links, path escapes, unexpected owners and unexpected file types are refused.
+- Ambiguous or damaged state stops recording rather than deleting.
+- Recording is serialized by the state lock.
+
+`watch` MUST NOT delete, rename or truncate anything else. That covers the audit ledger, plans
+and any file outside that directory. It MUST NOT signal any process other than helpers it
+started itself.
+
+Every other command, page and scheduled job remains bound by the rule above. Tests MUST prove
+that neighbouring files, plans, audit records and targets outside the directory cannot be
+deleted. Whether a scheduled job may run `watch` is decided by the scheduler feature, under this
+principle.
+
 Rationale: the tool runs on hosts with live agent services; observation is the core value and
-must never carry hidden side effects.
+must never carry hidden side effects. Bounded monitoring history keeps unattended observation
+useful without unbounded disk growth, and the exception is kept narrow, explicit and tested.
 
 ### II. Preview Equals Execution
 
@@ -145,4 +174,4 @@ expanding guidance, PATCH for clarifications. Reviews of every specification, pl
 request MUST check compliance with these principles; deviations must be justified in writing
 or rejected.
 
-**Version**: 1.1.0 | **Ratified**: 2026-11-28 | **Last Amended**: 2026-11-28
+**Version**: 1.2.0 | **Ratified**: 2026-11-28 | **Last Amended**: 2026-11-29

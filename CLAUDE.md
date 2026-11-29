@@ -6,6 +6,9 @@
   plan increments in `plan.md`/`tasks.md` first; each PR needs exact-head CI and an independent
   full review; the parent issue closes only after aggregate acceptance
   (`docs/decisions/0001-multi-pr-delivery.md`).
+- Decisions made under the owner's delegation are recorded in
+  `docs/decisions/decision-register.md`; keep it current as part of normal work (ADRs stay in
+  `docs/decisions/NNNN-*.md` and are linked, not rewritten).
 - Never run the tool's mutating commands against real host workloads, real
   LaunchAgents, real harness settings, real worktrees, caches or backups. Tests use
   disposable task-owned fixtures only.

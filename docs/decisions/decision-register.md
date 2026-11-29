@@ -1,0 +1,199 @@
+# Decision and Blocker Register
+
+This register holds material product, governance and workflow decisions and blockers for Agent
+Reaper. It is mainly for decisions made under the owner's delegation of 2026-11-29: "go with
+your suggestions … document the blockers, decisions and alternatives so I can review later".
+That delegation covers project-local design and implementation choices only. It does not cover
+spending, credentials or security policy, public releases or communication, real-workload
+mutation, other repositories, or destructive Git reconciliation.
+
+Architecture decision records stay in `docs/decisions/NNNN-*.md` and are linked from here, not
+rewritten. This is a product and governance record, not a review ledger: reviewer findings and
+resolution arguments live with each review.
+
+**Authority values**:
+
+- *Mark explicit*: the owner decided.
+- *Recommendation approved*: the owner approved a recommended option.
+- *Delegated project choice*: decided under the 2026-11-29 delegation.
+- *Pre-delegation implementer choice*: made before any delegation; see its entry.
+
+**Status** tracks the decision: proposed, approved, implementing, verified or deferred.
+**Blocker** tracks whether any blocker it raised is cleared.
+
+## Index
+
+| ID | Date | Feature / increment | Decision | Authority | Status | Blocker |
+| --- | --- | --- | --- | --- | --- | --- |
+| DR-001 | 2026-11-28 | governance | One feature, one or more independently safe PRs | Mark explicit | verified | cleared |
+| DR-002 | 2026-11-28 | review workflow | Reviewer model for project reviews | Mark explicit | verified | cleared |
+| DR-003 | 2026-11-28 | F02 | Deliver F02 in three increments | Pre-delegation implementer choice (within DR-001) | verified | n/a |
+| DR-004 | 2026-11-29 | F02 acceptance | Close an SC-001 evidence gap with a test-only task (T067) | Pre-delegation implementer choice | verified | cleared |
+| DR-005 | 2026-11-29 | F03 / governance | `watch` may prune its own expired monitoring history (constitution v1.2.0) | Recommendation approved | approved; implementing | cleared on merge of the governance PR |
+| DR-006 | 2026-11-29 | F03 | `status` and `doctor` write nothing; only `watch` records | Delegated project choice | implementing | n/a |
+| DR-007 | 2026-11-29 | F03 | Generic, relative default alert thresholds | Delegated project choice | implementing | n/a |
+| DR-008 | 2026-11-29 | F03 | Deliver F03 in three increments (A host + history, B agents + kernel zone, C growth + probe) | Delegated project choice | implementing | n/a |
+| DR-009 | 2026-11-29 | F03 | Growth measurements in a separate, retention-only series | Delegated project choice | implementing | n/a |
+| DR-010 | 2026-11-29 | governance | State in Principle I that stopping a command's own timed-out helper is not a signal to a host workload | Delegated project choice (in the DR-005 amendment) | approved; implementing | n/a |
+
+## Entries
+
+### DR-001 — One cohesive feature, one or more independently safe PRs
+
+- **Trigger and evidence:** F01 shipped as one PR. Its independent review needed the full
+  user-set budget of 30 passes.
+- **Decision and rationale:** Each feature keeps one spec and one parent issue, and is delivered
+  through one or more independently safe PRs. Each PR needs exact-head CI and an independent
+  full review. The parent issue closes only after aggregate acceptance. Smaller PRs make review
+  converge faster without fragmenting specifications.
+- **Alternatives:** One PR per feature was the previous rule; rejected because review is slow
+  and costly. Splitting work into many tiny features was rejected because it fragments
+  acceptance.
+- **Trade-offs:** More PRs and CI runs. Increments must each be safe alone.
+- **Authority:** Mark explicit (2026-11-28).
+- **Status:** verified. Constitution v1.1.0, PR #15 (merged as `097d3d0`),
+  [ADR 0001](0001-multi-pr-delivery.md).
+- **Revisit if:** increments start splitting safety controls from the effects they guard, or the
+  PR overhead outweighs the review savings.
+
+### DR-002 — Reviewer model for project reviews
+
+- **Trigger and evidence:** the review tool's default reviewer model was not available for the
+  account in use. Reviews blocked: F02 PR #16, first pass on 2026-11-28.
+- **Decision and rationale:** use `gpt-5.6-sol` with high reasoning effort for Agent Reaper
+  project reviews only. Global and shared defaults stay unchanged, and if that model fails there
+  is no silent fallback.
+- **Earlier history:** before this approval, the F01 review cycle and the PR #15 review cycle
+  ran on the same model, chosen by the implementer when the default was unavailable. This was
+  disclosed to the owner. The exact start of that use is recorded only in the private decision
+  log.
+- **Alternatives:** waiting for the default model to become available; rejected because it
+  blocked all merges. Choosing a model per cycle; rejected because the implementer must not pick
+  the reviewer.
+- **Trade-offs:** reviews depend on one model's availability. A model failure blocks the
+  workflow by design.
+- **Authority:** Mark explicit (2026-11-28).
+- **Status:** verified. Used for PRs #16, #17, #18 and #19.
+- **Revisit if:** the model becomes unavailable, its cost changes, or the default model becomes
+  available again.
+
+### DR-003 — Deliver F02 in three increments
+
+- **Decision and rationale:** three increments, each merged with its safety controls:
+  - A: read-only plans, ledger and audit;
+  - B: revalidated graceful apply;
+  - C: escalation.
+
+  No signalling code existed before its controls landed.
+- **Alternatives:** a single PR; rejected on DR-001 grounds.
+- **Authority:** pre-delegation implementer choice. It falls within DR-001 and the authorized
+  whole-project workflow.
+- **Status:** verified. PRs #16 (`eaf9bed`), #17 (`260358e`) and #18 (`51f7ccf`). Aggregate
+  acceptance is in PR #19 (`68e9fa6`), and issue #2 is closed.
+- **Revisit if:** a later feature reuses the engine in a way that needs a different split.
+
+### DR-004 — Close an SC-001 evidence gap with a test-only task (T067)
+
+- **Trigger and evidence:** the aggregate acceptance walk found that no test planned a
+  headless-browser tree.
+- **Decision and rationale:** add a unit test inside the acceptance PR instead of reopening an
+  increment. The behaviour already existed; only the evidence was missing.
+- **Alternatives:** a separate fix PR before acceptance, which adds overhead for a test-only
+  change. Accepting the gap was rejected: the success criterion would not be evidenced.
+- **Authority:** pre-delegation implementer choice.
+- **Status:** verified. PR #19; `specs/002-process-cleanup/verification.md`.
+- **Revisit if:** acceptance PRs start carrying runtime changes.
+
+### DR-005 — `watch` may prune its own expired monitoring history
+
+- **Trigger and evidence:** F03's bounded history (default 14 days, 64 MiB) needs retention.
+  Principle I forbade deleting files outside plan execution. The independent analysis of the
+  F03 artifacts (2026-11-29) rated relying on an interpretation as CRITICAL.
+- **Decision and rationale:** a narrow constitution amendment, v1.2.0. It is MINOR because it
+  expands what one command may do; see [ADR 0002](0002-monitoring-history-retention.md).
+  - Only `watch` may append its own history.
+  - It may delete only its own expired or over-cap segments, inside the dedicated history
+    directory.
+  - Names are allow-listed. Symlinks, path escapes, odd owners and odd file types are refused.
+    Damaged state stops recording.
+  - Recording is serialized by the state lock.
+  - The audit ledger, plans and anything else are never deleted.
+  - The exception is treated as a host filesystem mutation.
+- **Alternatives:**
+  - Never delete: stop recording at the cap and prune by hand. Rejected because unattended
+    monitoring would stop after about 9 days. It stays the fallback.
+  - A written per-feature deviation: rejected; the rule should be permanent and explicit.
+  - Calling tool files "not host state": rejected as inaccurate.
+- **Trade-offs:** automatic deletion of tool-owned files, bounded by allow-lists, static guards
+  and tests, in exchange for unattended, bounded monitoring.
+- **Authority:** recommendation approved by Mark (2026-11-29).
+- **Status:** approved. Implementation is in F03 increment A, and the governance PR is open.
+- **Verification:**
+  - static guard: deletion only in `internal/history/prune.go`;
+  - tests proving neighbouring files, plans, audit records and outside targets survive;
+  - F03 PR 1 review and CI.
+- **Revisit if:** pruning ever touches a file outside the history directory, if history needs to
+  be kept for audit purposes, or if a scheduler wants to run `watch` unattended (F08).
+
+### DR-006 — `status` and `doctor` write nothing; only `watch` records
+
+- **Trigger:** the first independent spec review flagged that recording from `status` conflicts
+  with Principle I, and that concurrent recorders race.
+- **Decision and rationale:** `status` and `doctor` take no lock and write nothing, so they are
+  provably non-mutating. Only `watch` records, under the state lock, and re-reads the alert state
+  while holding it.
+- **Alternatives:** `status` records by default, or `status --record`; rejected for Principle I
+  and for simplicity.
+- **Trade-offs:** without `watch`, derived values show "insufficient history".
+- **Authority:** delegated project choice.
+- **Status:** implementing (F03 increment A).
+- **Revisit if:** operators need history without running `watch`.
+
+### DR-007 — Generic, relative default alert thresholds
+
+- **Decision and rationale:** defaults use capacity fractions, multiples of the CPU count and
+  time-to-full. Upstream's absolute gigabyte thresholds are machine-specific (CC-9) and are
+  available only as opt-in settings.
+- **Alternatives:** copying upstream's numbers; rejected because they are host-specific.
+- **Authority:** delegated project choice.
+- **Status:** implementing.
+- **Revisit if:** real-host use shows the defaults are too noisy or too quiet.
+
+### DR-008 — Deliver F03 in three increments
+
+- **Decision and rationale:**
+  - A: host metrics, alert state, history, `status`, `watch` and doctor checks;
+  - B: the agent-process view and the kernel-zone counter;
+  - C: growth targets and the loopback OpenClaw probe, whose address validation lands with the
+    client.
+
+  Each increment is safe alone, and increment A has no network code.
+- **Alternatives:** a single PR; rejected on DR-001 grounds.
+- **Authority:** delegated project choice.
+- **Status:** implementing. `specs/003-resource-monitoring/plan.md` lists the delivery
+  breakdown.
+- **Revisit if:** review shows an increment is too large or depends on a later one.
+
+### DR-009 — Growth measurements in a separate, retention-only series
+
+- **Decision and rationale:** growth baselines (measurements at least 24 hours old) must survive
+  the history size cap. A small separate series is pruned by age only.
+- **Alternatives:** protecting every segment that holds a growth measurement; rejected because
+  it would defeat the cap. Carrying baselines forward inside every record; rejected because it
+  inflates records.
+- **Authority:** delegated project choice.
+- **Status:** implementing (F03 increment C; the format is defined in increment A's history
+  store).
+- **Revisit if:** growth history becomes large enough to need its own cap.
+
+### DR-010 — Stopping a command's own timed-out helper is not a signal to a host workload
+
+- **Trigger:** the F03 analysis noted that bounded helpers (stopped on timeout since F01)
+  conflict with the letter of "MUST NOT send signals".
+- **Decision and rationale:** state this existing practice explicitly in Principle I, in the same
+  amendment as DR-005. It covers only helpers the command itself started.
+- **Alternatives:** leaving it implicit; rejected because the governance text would contradict
+  shipped behaviour.
+- **Authority:** delegated project choice.
+- **Status:** approved, in the governance PR.
+- **Revisit if:** any command needs to stop a process it did not start.
