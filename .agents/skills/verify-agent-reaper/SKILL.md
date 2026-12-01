@@ -41,7 +41,7 @@ before driving a feature.
 From any directory inside the repository:
 
 ```sh
-V=.agents/skills/verify-agent-reaper/scripts/verify-reaper   # path from the repository root
+V="$(git rev-parse --show-toplevel)/.agents/skills/verify-agent-reaper/scripts/verify-reaper"
 $V launch                     # build, create the run, print checkout/branch/head
 $V doctor                     # read-only: is this run worth driving?
 $V fixture <label> <kind>     # start one disposable fixture; prints label=pid

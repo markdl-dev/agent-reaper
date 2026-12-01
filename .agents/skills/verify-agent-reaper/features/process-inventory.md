@@ -6,7 +6,9 @@ read-only.
 
 ## Sub-features
 
-- `scan-agents` lists agent-related processes and a verdict summary.
+- `scan-agents` lists agent-related processes and a verdict summary. Verify the summary with
+  `--json`: the helper recounts it from the fixture rows. Text evidence keeps only the table
+  header and fixture rows, because the text summary and footer count host-wide processes.
 - `scan-all` (`--all`) adds every visible process.
 - `scan-filter` (`--verdict <v>[,<v>...]`) limits the list to some verdicts.
 - `scan-json` emits schema v1 JSON.

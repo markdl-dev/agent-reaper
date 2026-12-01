@@ -74,11 +74,11 @@ identity() {
 # parse): the first argument that is not a flag is the command, flags may come
 # first, value flags consume the next argument unless written --flag=value,
 # and everything after "--" is positional. Sets PARSED_CMD, PARSED_ARG1 (the
-# first positional argument after the command) and PARSED_FLAGS (one
-# "name<TAB>value" line per value flag).
+# first positional argument after the command), PARSED_JSON (1 when --json is
+# set) and PARSED_FLAGS (one "name<TAB>value" line per value flag).
 VALUE_FLAGS=" policy sample verdict only runaway state-dir plan since until outcome digest escalate interval count "
 parse_command() {
-  PARSED_CMD="" PARSED_ARG1="" PARSED_FLAGS=""
+  PARSED_CMD="" PARSED_ARG1="" PARSED_FLAGS="" PARSED_JSON=0
   local a name rest=0 pending=""
   for a in "$@"; do
     if [ -n "$pending" ]; then
@@ -89,6 +89,8 @@ parse_command() {
       name=${a#"${a%%[!-]*}"}
       case $name in
         *=*) case $VALUE_FLAGS in *" ${name%%=*} "*) PARSED_FLAGS="$PARSED_FLAGS${name%%=*}"$'\t'"${name#*=}"$'\n' ;; esac ;;
+        json | json=true) PARSED_JSON=1 ;;
+        json=*) ;;
         *) case $VALUE_FLAGS in *" $name "*) pending=$name ;; esac ;;
       esac
       continue
@@ -257,9 +259,14 @@ cmd_cli() {
   # that does not exist (to verify the not-found path).
   # Existence comes from ps, which also sees other users' processes (kill -0
   # would fail with EPERM for them).
-  if [ "$PARSED_CMD" = explain ] && [ -n "$PARSED_ARG1" ] && ps -p "$PARSED_ARG1" >/dev/null 2>&1; then
-    live_fixture "$PARSED_ARG1" ||
-      die "refused: explain $PARSED_ARG1 is a live process that is not a live fixture of run $RUN; nothing was run"
+  local missing_only=0
+  if [ "$PARSED_CMD" = explain ] && [ -n "$PARSED_ARG1" ]; then
+    if ps -p "$PARSED_ARG1" >/dev/null 2>&1; then
+      live_fixture "$PARSED_ARG1" ||
+        die "refused: explain $PARSED_ARG1 is a live process that is not a live fixture of run $RUN; nothing was run"
+    else
+      missing_only=1 # admitted only to verify the not-found path
+    fi
   fi
   if [ "$PARSED_CMD" = apply ]; then
     # Every apply goes through the guard first; a refusal runs nothing.
@@ -277,7 +284,7 @@ cmd_cli() {
   if [ "$PARSED_CMD" = scan ]; then
     local pids
     pids=$(fixture_pids | tr '\n' ' ')
-    if grep -q -- --json <<<"${args[*]}"; then
+    if [ "$PARSED_JSON" = 1 ]; then
       # Keep only fixture processes and recount the summary from them; output
       # that is not JSON (an error) is not stored, only noted.
       jq --argjson p "[${pids// /,}0]" '.processes |= map(select(.pid as $x | $p | index($x)))
@@ -285,15 +292,21 @@ cmd_cli() {
         "$RUN_DIR/logs/$seq.out" >"$EVIDENCE/$seq-$name.out" 2>/dev/null ||
         echo "(stdout was not JSON; $(wc -c <"$RUN_DIR/logs/$seq.out" | tr -d ' ') bytes not stored)" >"$EVIDENCE/$seq-$name.out"
     else
-      # The header and the rows whose first (PID) column is a fixture pid.
+      # The table header (first column PID) and the rows whose PID is a
+      # fixture pid. The summary and footer count host-wide processes and are
+      # not kept; use --json for a fixture-only summary.
       awk -v pids="$pids" 'BEGIN { n = split(pids, a, " "); for (i = 1; i <= n; i++) k[a[i]] = 1 }
-        NR == 1 || ($1 in k)' "$RUN_DIR/logs/$seq.out" >"$EVIDENCE/$seq-$name.out"
+        $1 == "PID" || ($1 in k)' "$RUN_DIR/logs/$seq.out" >"$EVIDENCE/$seq-$name.out"
     fi
-    rm -f "$RUN_DIR/logs/$seq.out" # the raw host-wide listing is never kept
     echo "(scan output reduced to this run's fixture pids)" >>"$EVIDENCE/$seq-$name.err"
+  elif [ $missing_only = 1 ] && [ "$code" = 0 ]; then
+    # The pid was allocated after the check: never keep another process's details.
+    echo "(pid $PARSED_ARG1 appeared after the not-found check; output discarded)" >"$EVIDENCE/$seq-$name.out"
+    : >"$EVIDENCE/$seq-$name.err"
   else
     cp "$RUN_DIR/logs/$seq.out" "$EVIDENCE/$seq-$name.out"
   fi
+  rm -f "$RUN_DIR/logs/$seq.out"
   cat "$EVIDENCE/$seq-$name.out"
   echo "[exit $code] evidence: $EVIDENCE/$seq-$name.*" >&2
   return "$code"
@@ -384,14 +397,25 @@ cmd_guard_plan() {
   [ $ok = 1 ]
 }
 
+# sha256 <file>: the hex digest, with whichever tool the host has.
+sha256() {
+  local d
+  if command -v shasum >/dev/null; then d=$(shasum -a 256 "$1" | cut -c1-64)
+  elif command -v sha256sum >/dev/null; then d=$(sha256sum "$1" | cut -c1-64)
+  fi
+  [ ${#d} = 64 ] || die "no SHA-256 tool (shasum or sha256sum) for $1"
+  echo "$d"
+}
+
 # state <tag>: record a listing (path, mode, size, sha256) of the run's state
 # directory, to prove a command left it unchanged (diff two tags).
 cmd_state() {
   load_run
   local tag=${1:?tag} out
+  command -v shasum >/dev/null || command -v sha256sum >/dev/null || die "no SHA-256 tool (shasum or sha256sum)"
   out=$EVIDENCE/state-$tag.txt
   ( cd "$STATE_DIR" && find . -print | LC_ALL=C sort | while read -r f; do
-      if [ -f "$f" ]; then printf '%s %s %s\n' "$f" "$(ls -ld "$f" | awk '{print $1, $5}')" "$(shasum -a 256 "$f" | cut -c1-64)"
+      if [ -f "$f" ]; then printf '%s %s %s\n' "$f" "$(ls -ld "$f" | awk '{print $1, $5}')" "$(sha256 "$f")"
       else printf '%s %s\n' "$f" "$(ls -ld "$f" | awk '{print $1}')"; fi
     done ) >"$out"
   cat "$out"
