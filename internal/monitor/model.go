@@ -92,6 +92,16 @@ func (v *Value) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	*v = Value{Avail: j.Avail, Reason: j.Reason}
+	if j.Avail != Avail {
+		// data-model.md Value: a non-ok value has a reason and no value.
+		if j.Reason == "" {
+			return fmt.Errorf("value: availability %q without a reason", j.Avail)
+		}
+		if len(j.Value) != 0 && string(j.Value) != "null" {
+			return fmt.Errorf("value: availability %q with a value", j.Avail)
+		}
+		return nil
+	}
 	if len(j.Value) == 0 || string(j.Value) == "null" {
 		if j.Avail == Avail {
 			return fmt.Errorf("value: availability ok without a value")

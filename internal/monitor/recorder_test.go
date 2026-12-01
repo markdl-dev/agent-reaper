@@ -596,3 +596,16 @@ func TestRecordBoundaryMatrix(t *testing.T) {
 		}
 	}
 }
+
+// Fresh-cycle pass 2: a non-ok value needs a reason and carries no value.
+func TestNonOKValueSchema(t *testing.T) {
+	var v Value
+	for _, in := range []string{`{"availability":"unavailable"}`, `{"availability":"not_applicable","reason":""}`, `{"value":3,"availability":"unavailable","reason":"x"}`} {
+		if err := json.Unmarshal([]byte(in), &v); err == nil {
+			t.Errorf("%s decoded", in)
+		}
+	}
+	if err := json.Unmarshal([]byte(`{"availability":"unavailable","reason":"denied"}`), &v); err != nil || v.Reason != "denied" {
+		t.Fatalf("valid non-ok = %+v %v", v, err)
+	}
+}

@@ -272,3 +272,15 @@ func TestCompressedStrict(t *testing.T) {
 		t.Fatalf("compressed exactly 50%% = %s, want warning", tier(o))
 	}
 }
+
+// Fresh-cycle pass 2: swap recovery is monotonic in usage — calm signals clear
+// a warning just under the limit as they do just over it.
+func TestSwapRecoveryMonotonic(t *testing.T) {
+	for _, used := range []float64{7.84e9, 8.16e9} { // 49% and 51% of 16e9
+		s := healthy()
+		s.Swap.Used = Num(used)
+		if o := byS(Observe(s, Derived{SwapoutsGrew: Cat("no")}, defaults(), 0.1))[SubjSwap]; !o.Cond.WarnClear || o.Cond.Warn {
+			t.Errorf("used %.0f with calm signals = %+v, want clear", used, o.Cond)
+		}
+	}
+}

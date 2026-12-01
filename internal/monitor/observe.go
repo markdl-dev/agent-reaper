@@ -173,17 +173,21 @@ func swapObservation(s Sample, d Derived, th policy.Thresholds, margin float64) 
 	share := sw.Used.Num / m.Physical.Num
 	limit := th.SwapUsedShare
 	o := alert.Observation{Subject: SubjSwap, Readable: true, Value: share, WarnThreshold: limit, Host: true}
-	// At or under the limit: ok whatever the signals (edge case).
-	if share <= limit {
-		// Zero use always clears (a zero limit could otherwise never recover).
-		o.Cond = alert.Conditions{WarnClear: share < limit*(1-margin) || share <= 0, CritClear: true}
-		return o, true
-	}
 	pressNA := m.Pressure.Avail == NotApplicable
 	pressKnown := m.Pressure.OK()
 	pressHot := pressKnown && pressureLevel(m.Pressure) != alert.LevelNormal
 	grewKnown := d.SwapoutsGrew.OK()
 	grew := grewKnown && d.SwapoutsGrew.Text == "yes"
+	// Every applicable signal known and calm: the compound condition is
+	// proven false whatever the usage.
+	calm := grewKnown && !grew && (pressNA || (pressKnown && !pressHot))
+	// At or under the limit: ok whatever the signals (edge case). Recovery is
+	// monotonic: usage past the margin, zero usage, or calm signals clear it,
+	// exactly as calm signals do above the limit.
+	if share <= limit {
+		o.Cond = alert.Conditions{WarnClear: share < limit*(1-margin) || share <= 0 || calm, CritClear: true}
+		return o, true
+	}
 	switch {
 	case pressHot || grew:
 		o.Cond = alert.Conditions{Warn: true, CritClear: true}
