@@ -24,6 +24,13 @@ Before completing the delivery handoff:
 2. Check the affected documentation. Start with `README.md`, the feature's spec, plan, tasks,
    contracts and quickstart, `docs/spec-kit-feature-roadmap.md`, safety notes and the decision
    register. Read what the change affects; do not rewrite unrelated files or historical records.
+   Include the verification skill (`.agents/skills/verify-agent-reaper/`: `SKILL.md`, the
+   `features/` map and `scripts/verify-reaper`). Compare it with the merged diff: commands,
+   options and output; defaults, policy and safety behavior; user-facing features; build,
+   startup and checkout paths; fixture isolation; and harness assumptions. If any of these
+   could make it stale, run `/maintain-verification-skill` on the canonical skill (skill, map
+   and helper only; report product regressions separately). Otherwise record why it is still
+   accurate and leave it unchanged.
 3. Correct stale commands, options, defaults, examples and safety descriptions. Update task and
    feature status only where the required evidence supports it. Keep remaining increments,
    acceptance checks and known limitations visible. A merge does not imply a release.

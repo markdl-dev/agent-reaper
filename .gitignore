@@ -17,3 +17,6 @@ coverage.*
 # Go
 *.exe
 vendor/
+
+# Verification runs and evidence (verify-agent-reaper skill)
+.verify/
