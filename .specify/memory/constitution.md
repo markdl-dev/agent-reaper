@@ -178,6 +178,27 @@ Rationale: a small, auditable codebase is part of the safety story.
   against the current head; any later change requires fresh verification.
 - Tasks are marked complete only after their implementation and verification succeed.
 
+### Documentation after a merge
+
+After every pull request merges, the person or agent completing the delivery MUST verify the
+merge and check the affected documentation against what landed. This includes documentation-only
+pull requests. Check user instructions, configuration and safety rules, feature/task status,
+and decision records where the change affects them. A merged increment is not a completed feature.
+
+Documentation changes known before merge belong in the same pull request. If the post-merge
+check finds a gap, correct it through the normal reviewed pull-request workflow before declaring
+the delivery complete. Never push a correction directly to the protected branch or waive review
+or CI because the change is prose.
+
+Record the pull request, merge commit, documents checked, corrections and remaining gaps in the
+existing delivery or acceptance evidence. A task-private handoff may hold this receipt when no
+versioned record fits. If no edit is needed, record why; do not create a documentation pull
+request just to record another documentation check.
+
+Write plain, factual prose. Preserve command names, defaults, units and safety requirements.
+Keep planned, implemented, verified and released states distinct. The working checklist is in
+`CLAUDE.md`.
+
 ## Governance
 
 This constitution supersedes conflicting practices in this repository. Amendments are made by
@@ -187,4 +208,4 @@ expanding guidance, PATCH for clarifications. Reviews of every specification, pl
 request MUST check compliance with these principles; deviations must be justified in writing
 or rejected.
 
-**Version**: 1.2.0 | **Ratified**: 2026-11-28 | **Last Amended**: 2026-11-29
+**Version**: 1.3.0 | **Ratified**: 2026-11-28 | **Last Amended**: 2026-12-01

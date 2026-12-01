@@ -43,6 +43,7 @@ resolution arguments live with each review.
 | DR-012 | 2026-12-01 | F03 increment A | Bounded history recovery: look back at most one more day for still-fresh alert state | Recommendation approved | approved; implementing | n/a |
 | DR-013 | 2026-12-01 | review workflow | Bounded review-convergence choices are delegated project decisions | Owner clarification | approved | n/a |
 | DR-010 | 2026-11-29 | governance | Proposal: state in Principle I that stopping a command's own timed-out helper is not a signal to a host workload | Needs Mark explicit (security policy is outside the delegation) | proposed; deferred to owner review | open (non-blocking) |
+| DR-014 | 2026-12-01 | governance | Binding documentation check after every pull-request merge (constitution v1.3.0) | Mark explicit | approved | n/a |
 
 ## Entries
 
@@ -282,3 +283,29 @@ resolution arguments live with each review.
 - **Authority:** owner clarification (2026-12-01).
 - **Status:** approved.
 - **Revisit if:** delegated convergence choices start to repeat for the same issue.
+
+### DR-014 — Documentation check after every pull-request merge
+
+- **Trigger:** delivered increments can leave documentation behind the merged result: user
+  instructions, safety notes, task and feature status, and decision records.
+- **Decision:** after every pull request merges, including documentation-only ones, the
+  person or agent completing the delivery:
+  - verifies the merge;
+  - checks the affected documentation against what landed;
+  - records the result in the existing delivery or acceptance evidence.
+
+  Known documentation changes go in the original pull request. Corrections found afterwards go
+  through a reviewed follow-up pull request with exact-head CI. When nothing needs to change,
+  the reason is recorded and no pull request is opened. Prose follows plain-writing rules that
+  never weaken identifiers or safety requirements. Constitution v1.3.0 (MINOR: adds mandatory
+  workflow guidance) and the working checklist in `CLAUDE.md`.
+- **Alternatives:**
+  - a periodic documentation sweep, rejected because drift would accumulate between sweeps;
+  - a documentation pull request after every merge, rejected because it would produce
+    recursive, empty pull requests.
+- **Trade-offs:** a short check per merge in exchange for documentation that matches each
+  merged result.
+- **Authority:** Mark explicit (2026-12-01).
+- **Status:** approved. The rule takes effect when the pull request that adds this entry merges.
+  Its own post-merge documentation check is the first application.
+- **Revisit if:** the check routinely finds nothing, or its cost blocks small changes.
