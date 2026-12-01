@@ -70,10 +70,15 @@ evidence_name() {
   done
 }
 
+# next_seq claims the next free evidence sequence number atomically
+# (noclobber), so concurrent cli calls never share files.
 next_seq() {
   local n
   n=$(find "$EVIDENCE" -maxdepth 1 -name '[0-9][0-9][0-9]-*.cmd' | wc -l | tr -d ' ')
-  printf '%03d' $((n + 1))
+  while :; do
+    n=$((n + 1))
+    ( set -o noclobber; : >"$EVIDENCE/.seq-$(printf '%03d' $n)" ) 2>/dev/null && { printf '%03d' $n; return; }
+  done
 }
 
 subst() { # replace @STATE@ @APPLY_POLICY@ @ESCALATE_POLICY@ @RUN_DIR@ in one argument
@@ -195,8 +200,11 @@ cmd_launch() {
   } >"$EVIDENCE/checkout.txt"
   # Build with the repository's own Makefile into the run directory.
   ( cd "$checkout" && pwd -P >"$EVIDENCE/build-cwd.txt" &&
-    GOTOOLCHAIN=${GOTOOLCHAIN:-local} make -s build BIN="$RUN_DIR/bin/agent-reaper" &&
-    GOTOOLCHAIN=${GOTOOLCHAIN:-local} CGO_ENABLED=0 go build -o "$RUN_DIR/bin/fixture" ./internal/testfixture/fixture
+    # -mod=mod: never build from a vendor/ tree (git-ignored here, so outside
+    # the fingerprint); modules come from go.mod and go.sum.
+    echo "GOFLAGS=-mod=mod GOTOOLCHAIN=${GOTOOLCHAIN:-local}" &&
+    GOFLAGS=-mod=mod GOTOOLCHAIN=${GOTOOLCHAIN:-local} make -s build BIN="$RUN_DIR/bin/agent-reaper" &&
+    GOFLAGS=-mod=mod GOTOOLCHAIN=${GOTOOLCHAIN:-local} CGO_ENABLED=0 go build -o "$RUN_DIR/bin/fixture" ./internal/testfixture/fixture
   ) >"$EVIDENCE/build.log" 2>&1 || { cat "$EVIDENCE/build.log" >&2; rm -rf "$RUN_DIR"; die "build failed (evidence: $EVIDENCE)"; }
   fp_after=$(tree_fingerprint "$checkout")
   [ "$fp_after" = "$fp_before" ] || {
