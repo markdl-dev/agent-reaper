@@ -441,14 +441,20 @@ cmd_cli() {
     else
       awk -v pids="$pids" 'BEGIN { n = split(pids, a, " "); for (i = 1; i <= n; i++) k[a[i]] = 1 }
         {
-          line = $0; other = 0; rest = line
-          while (match(rest, /\(pid [0-9]+\)|agent:[0-9]+:/)) {
+          line = $0
+          # Advice lines (12-space indent) belong to the flagged line above
+          # them: dropped with it.
+          if (skip && line ~ /^            /) next
+          skip = 0
+          other = 0; rest = line
+          while (match(rest, /\(pid [0-9]+\)|agent:[0-9]+:|--runaway [0-9]+/)) {
             t = substr(rest, RSTART, RLENGTH); gsub(/[^0-9:]/, "", t); sub(/^:/, "", t); split(t, q, ":")
             if (!(q[1] in k)) other = 1
             rest = substr(rest, RSTART + RLENGTH)
           }
           if (!other) { print line; next }
           if (match(line, /^ +top (memory|cpu|files):/)) { print substr(line, 1, RLENGTH) " [withheld: includes processes outside this run]"; next }
+          if (line ~ /^          flagged /) skip = 1
         }' "$RUN_DIR/logs/$seq.out" >"$EVIDENCE/$seq-$name.out"
     fi
     echo "(agent view reduced to this run's fixture pids)" >>"$EVIDENCE/$seq-$name.err"
