@@ -89,6 +89,24 @@ func Status(v monitor.View, home string, docType string) StatusJSON {
 		}
 		states[r.String(k)] = sj
 	}
+	// Subjects without an alert state are still reported (FR-017):
+	// not-applicable metrics and derived values lacking history.
+	addNA := func(key string, val monitor.Value) {
+		if _, ok := states[key]; ok {
+			return
+		}
+		switch val.Avail {
+		case monitor.NotApplicable:
+			states[key] = subjectJSON{State: "not_applicable", Tier: "ok", Reason: r.String(val.Reason)}
+		case monitor.InsufficientHx:
+			states[key] = subjectJSON{State: "unknown", Tier: "ok", Reason: "insufficient history"}
+		}
+	}
+	addNA(monitor.SubjPressure, s.Memory.Pressure)
+	addNA(monitor.SubjWired, s.Memory.WiredShare)
+	for _, fd := range v.Derived.Filesystems {
+		addNA(r.String(monitor.FSTTFSubject(fd.Key)), fd.TimeToFull)
+	}
 	settings := v.Settings
 	if settings == nil {
 		settings = []string{}

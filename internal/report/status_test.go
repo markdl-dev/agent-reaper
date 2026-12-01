@@ -115,3 +115,15 @@ func TestStatusSaysDamagedStopsRecording(t *testing.T) {
 		t.Fatalf("status text = %q", b.String())
 	}
 }
+
+// Pass 20: not-applicable and insufficient-history subjects are reported.
+func TestStatesIncludeNAAndInsufficient(t *testing.T) {
+	v := view(false)
+	v.Sample.Memory.Pressure = monitor.NA("not available on Linux")
+	v.Sample.Filesystems = []monitor.Filesystem{{Key: "~", Available: monitor.Num(1), FreeShare: monitor.Num(0.5)}}
+	v.Derived.Filesystems = []monitor.FSDerived{{Key: "~", FillRate: monitor.NoHistory("x"), TimeToFull: monitor.NoHistory("x")}}
+	d := Status(v, "", "")
+	if d.States["memory.pressure"].State != "not_applicable" || d.States["fs.ttf:~"].State != "unknown" {
+		t.Fatalf("states = %+v", d.States)
+	}
+}

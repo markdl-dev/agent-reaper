@@ -13,6 +13,9 @@ type Lines struct {
 	Lines      [][]byte // complete lines, oldest first
 	Damaged    int      // incomplete or over-long lines that are not the in-progress tail
 	InProgress bool     // the newest segment ends with an incomplete line (a write in flight)
+	// CrashTails counts older segments ending with an unterminated line: the
+	// remnant of a crash that the append path rolled over (FR-024), not damage.
+	CrashTails int
 	Refused    []string // segments that failed their safety checks and were not read
 }
 
@@ -65,18 +68,21 @@ func (s *Store) Read(series byte, since time.Time) (Lines, error) {
 		for len(data) > 0 {
 			j := bytes.IndexByte(data, '\n')
 			if j < 0 {
-				if newest && len(data) <= MaxLine {
-					out.InProgress = true
-				} else {
+				switch {
+				case len(data) > MaxLine:
 					out.Damaged++
+				case newest:
+					out.InProgress = true
+				default:
+					out.CrashTails++
 				}
 				break
 			}
 			ln := data[:j]
 			data = data[j+1:]
 			switch {
-			case len(ln) == 0:
-			case len(ln)+1 > MaxLine:
+			case len(ln) == 0, len(ln)+1 > MaxLine:
+				// The append path never writes a blank or over-long line.
 				out.Damaged++
 			default:
 				out.Lines = append(out.Lines, ln)

@@ -480,3 +480,68 @@ func recordedSegments(t *testing.T, state string) int {
 	ents, _ := os.ReadDir(filepath.Join(state, history.DirName))
 	return len(ents)
 }
+
+// Pass 22 (P1): recording continues after a crash remnant was rolled over.
+func TestRecordingContinuesAfterRolledCrashTail(t *testing.T) {
+	d := privateState(t)
+	r := recorder(d)
+	r.Record(at(0), fixed(loadObs(1)))
+	seg := filepath.Join(d.Path, history.DirName, "s-"+fixedNow.Format("20060102")+"-0001.jsonl")
+	f, _ := os.OpenFile(seg, os.O_WRONLY|os.O_APPEND, 0)
+	f.WriteString(`{"v":1,"partial`)
+	f.Close()
+	for i := 1; i <= 3; i++ {
+		if res := r.Record(at(i), fixed(loadObs(1))); !res.Recorded {
+			t.Fatalf("sample %d after crash: %+v", i, res)
+		}
+	}
+}
+
+// Decision-20: a crash at the day boundary does not lose still-fresh state
+// from the previous day (bounded backward scan).
+func TestPriorDayStateRecoveredAfterBoundaryCrash(t *testing.T) {
+	d := privateState(t)
+	r := recorder(d)
+	r.Interval = time.Hour
+	day := time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC)
+	s0 := healthy()
+	s0.Time = day.Add(23*time.Hour + 10*time.Minute)
+	if res := r.Record(s0, fixed(loadObs(2.5))); !res.Recorded || len(res.Events) != 1 {
+		t.Fatalf("seed = %+v", res)
+	}
+	// Crash at 00:10 leaves the next day's segment with only a partial line.
+	next := filepath.Join(d.Path, history.DirName, "s-20261130-0001.jsonl")
+	os.WriteFile(next, []byte(`{"v":1,"partial`), 0o600)
+	os.Chmod(next, 0o600)
+	now := day.Add(25*time.Hour + 5*time.Minute) // 01:05, 115 min later
+	v := OpenHistory(d.Path, now.Add(-65*time.Minute), now)
+	if v.Latest == nil || !v.Latest.Sample.Time.Equal(s0.Time) {
+		t.Fatalf("latest = %+v", v.Latest)
+	}
+	s1 := healthy()
+	s1.Time = now
+	res := r.Record(s1, fixed(loadObs(2.5)))
+	if !res.Recorded || len(res.Events) != 0 {
+		t.Fatalf("after boundary crash = %+v (warning must continue, no duplicate event)", res)
+	}
+}
+
+// Pass 23: a valid record written after collection started is not treated as
+// future-dated when history is read at read time.
+func TestReadTimeCutoff(t *testing.T) {
+	d := privateState(t)
+	recorder(d).Record(at(5), fixed(loadObs(1)))
+	v := OpenHistory(d.Path, fixedNow.Add(-time.Hour), fixedNow.Add(5*time.Minute)) // read after the record
+	if v.Skipped != 0 || v.Latest == nil {
+		t.Fatalf("history = %+v", v)
+	}
+}
+
+// Pass 21/23: a recovery streak at the maximum is impossible.
+func TestRecoveryAtMaxRejected(t *testing.T) {
+	r := Record{V: RecordVersion, Type: "sample", Boot: "b", Interval: 60, Sample: healthy(),
+		State: alert.State{Time: fixedNow, Boot: "b", Interval: time.Minute, Subjects: map[string]alert.SubjectState{"load": {Recovery: maxClearSamples}}}}
+	if validRecord(r) {
+		t.Fatal("recovery == max accepted")
+	}
+}

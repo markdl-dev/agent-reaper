@@ -125,7 +125,7 @@ func runWatch(o *options, stdout, stderr io.Writer) int {
 
 func watchOnce(ctx context.Context, pol *policy.Policy, c *monitor.HostCollector, rec *monitor.Recorder, sd *state.Dir, interval time.Duration) monitor.View {
 	s := c.Collect(ctx)
-	hv := monitor.OpenHistory(sd.Path, s.Time.Add(-monitor.HistoryWindow(pol)), s.Time)
+	hv := monitor.OpenHistory(sd.Path, s.Time.Add(-monitor.HistoryWindow(pol)), time.Now().UTC()) // read-time cutoff
 	v := monitor.Evaluate(pol, s, hv, interval)
 	if ctx.Err() != nil {
 		return v

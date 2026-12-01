@@ -86,19 +86,20 @@ func Observe(s Sample, d Derived, th policy.Thresholds, margin float64) []alert.
 		case m.Compressed.Avail == NotApplicable:
 		case m.Compressed.OK() && m.Physical.OK() && m.Physical.Num > 0:
 			cs := m.Compressed.Num / m.Physical.Num
-			cr := alert.Rule{Direction: alert.Higher, Warning: f64(th.MemoryCompressedShare), Margin: margin}.Eval(cs)
-			compMet, compClear = cr.Warn, cr.WarnClear
+			// FR-018: compressed memory must strictly exceed its share.
+			compMet = cs > th.MemoryCompressedShare
+			compClear = cs < th.MemoryCompressedShare*(1-margin)
 		default:
 			compMet = false
 		}
-		pressCrit := m.Pressure.OK() && pressureLevel(m.Pressure) == alert.LevelCritical
-		// Unreadable pressure cannot prove the pressure trigger recovered.
-		pressUnknown := !m.Pressure.OK() && m.Pressure.Avail != NotApplicable
+		// FR-018: available-memory criticality is the share below its critical
+		// threshold while compressed memory exceeds its share. Kernel pressure
+		// is its own subject (memory.pressure), not a component (decision-21).
 		cond := alert.Conditions{
 			Warn:      w.Warn,
-			Crit:      (c.Warn && compMet) || pressCrit,
-			WarnClear: w.WarnClear && !pressCrit && !pressUnknown,
-			CritClear: (c.WarnClear || compClear) && !pressCrit && !pressUnknown,
+			Crit:      c.Warn && compMet,
+			WarnClear: w.WarnClear,
+			CritClear: c.WarnClear || compClear,
 		}
 		if cond.Crit {
 			cond.Warn = true

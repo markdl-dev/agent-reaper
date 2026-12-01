@@ -108,7 +108,10 @@ func Status(ctx context.Context, p *policy.Policy, c *HostCollector, stateDir st
 	s := c.Collect(ctx)
 	hv := HistoryView{Reason: "no state directory yet (history comes from `agent-reaper watch`)"}
 	if stateDir != "" {
-		hv = OpenHistory(stateDir, s.Time.Add(-HistoryWindow(p)), s.Time)
+		// The future cutoff is the read time: a concurrent watch may record
+		// after this sample's collection started (derivation still ignores
+		// samples not older than s).
+		hv = OpenHistory(stateDir, s.Time.Add(-HistoryWindow(p)), time.Now().UTC())
 	}
 	return Evaluate(p, s, hv, 0)
 }

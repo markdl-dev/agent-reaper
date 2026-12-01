@@ -164,8 +164,9 @@ func TestRolloverByDaySizeAndCrashTail(t *testing.T) {
 	r, _ := Open(state)
 	defer r.Close()
 	got, _ := r.Read(SeriesSample, day0)
-	// {"partial in a non-newest segment is damaged; the over-long line too.
-	if got.Damaged != 2 || got.InProgress || len(got.Lines) != 4 {
+	// {"partial in a non-newest segment is a rolled-over crash remnant (pass 22);
+	// the over-long line is damage.
+	if got.Damaged != 1 || got.CrashTails != 1 || got.InProgress || len(got.Lines) != 4 {
 		t.Fatalf("read = damaged %d in-progress %v lines %d", got.Damaged, got.InProgress, len(got.Lines))
 	}
 }
@@ -383,5 +384,33 @@ func TestPruneReportsFailures(t *testing.T) {
 	res, err := s.Prune(time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC), 14*24*time.Hour, 1<<30)
 	if err == nil || !strings.Contains(err.Error(), "s-20200101-0001.jsonl") || len(res.Deleted) != 0 {
 		t.Fatalf("prune with failing unlink: res=%+v err=%v", res, err)
+	}
+}
+
+// Pass 22 (P1): a crash remnant left in a rolled-over segment is not damage;
+// pass 23: a blank line is damage.
+func TestRolledCrashTailAndBlankLines(t *testing.T) {
+	state, _ := stateDir(t)
+	s := mustWrite(t, state)
+	dir := filepath.Join(state, DirName)
+	s.Append(SeriesSample, day0, []byte(`{"a":1}`))
+	f, _ := os.OpenFile(filepath.Join(dir, "s-20261120-0001.jsonl"), os.O_WRONLY|os.O_APPEND, 0)
+	f.WriteString(`{"partial`)
+	f.Close()
+	if err := s.Append(SeriesSample, day0.Add(time.Minute), []byte(`{"a":2}`)); err != nil { // rolls over
+		t.Fatal(err)
+	}
+	r, _ := Open(state)
+	defer r.Close()
+	got, _ := r.Read(SeriesSample, day0)
+	if got.Damaged != 0 || got.CrashTails != 1 || len(got.Lines) != 2 {
+		t.Fatalf("rolled crash tail: damaged %d crash tails %d lines %d", got.Damaged, got.CrashTails, len(got.Lines))
+	}
+	f, _ = os.OpenFile(filepath.Join(dir, "s-20261120-0002.jsonl"), os.O_WRONLY|os.O_APPEND, 0)
+	f.WriteString("\n")
+	f.Close()
+	got, _ = r.Read(SeriesSample, day0)
+	if got.Damaged != 1 {
+		t.Fatalf("blank line: damaged %d", got.Damaged)
 	}
 }

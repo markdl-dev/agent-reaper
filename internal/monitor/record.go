@@ -43,8 +43,24 @@ type HistoryView struct {
 // segment) from an opened store. Records dated after now are skipped and
 // counted (FR-027).
 func LoadHistory(st *history.Store, since, now time.Time) HistoryView {
+	v := loadHistory(st, since, since, now)
+	if v.Available && v.Latest == nil {
+		// No valid record in the read window (for example a crash just after
+		// the UTC day boundary left only a partial line): scan back at most one
+		// more day for still-usable state (decision-20). Whether that state is
+		// stale is decided by alert.IsStale, as for any other record.
+		if w := loadHistory(st, since.Add(-24*time.Hour), since, now); w.Available && w.Latest != nil {
+			return w
+		}
+	}
+	return v
+}
+
+// loadHistory reads sample records from segments on or after readFrom's day
+// (plus the newest segment); samples on or after since feed derivation.
+func loadHistory(st *history.Store, readFrom, since, now time.Time) HistoryView {
 	v := HistoryView{Available: true}
-	lines, err := st.Read(history.SeriesSample, since)
+	lines, err := st.Read(history.SeriesSample, readFrom)
 	if err != nil {
 		return HistoryView{Reason: err.Error()}
 	}
@@ -117,7 +133,7 @@ func validRecord(r Record) bool {
 		}
 	}
 	for _, st := range r.State.Subjects {
-		if st.Recovery < 0 || st.Recovery > maxClearSamples {
+		if st.Recovery < 0 || st.Recovery >= maxClearSamples {
 			return false // a legitimate streak never reaches the clear_samples bound
 		}
 		for _, ts := range []time.Time{st.Since, st.ReportedAt, st.UnreadableAt, st.ReadableAt} {

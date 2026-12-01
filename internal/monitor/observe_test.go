@@ -72,7 +72,7 @@ func TestObserveDefaultTable(t *testing.T) {
 		{"memory <5% with compressor >50% critical", func(s *Sample, _ *Derived) {
 			s.Memory.AvailableShare, s.Memory.Compressed = Num(0.04), Num(9e9)
 		}, SubjMemAvail, "critical"},
-		{"memory critical by kernel pressure", func(s *Sample, _ *Derived) { s.Memory.Pressure = Cat("critical") }, SubjMemAvail, "critical"},
+		{"kernel pressure critical alerts on its own subject", func(s *Sample, _ *Derived) { s.Memory.Pressure = Cat("critical") }, SubjPressure, "critical"},
 		{"pressure warning", func(s *Sample, _ *Derived) { s.Memory.Pressure = Cat("warning") }, SubjPressure, "warning"},
 		{"swap high and swap-outs grew", func(s *Sample, d *Derived) { s.Swap.Used = Num(9e9); d.SwapoutsGrew = Cat("yes") }, SubjSwap, "warning"},
 		{"swap high and pressure elevated", func(s *Sample, _ *Derived) { s.Swap.Used = Num(9e9); s.Memory.Pressure = Cat("warning") }, SubjSwap, "warning"},
@@ -237,16 +237,6 @@ func TestFSTargetsRedactionCollision(t *testing.T) {
 	}
 }
 
-// Review pass 11: unreadable pressure never clears memory criticality.
-func TestUnknownPressureBlocksMemoryClear(t *testing.T) {
-	s := healthy()
-	s.Memory.Pressure = Missing("operation not permitted")
-	o := byS(Observe(s, Derived{SwapoutsGrew: Cat("no")}, defaults(), 0.1))[SubjMemAvail]
-	if o.Cond.CritClear || o.Cond.WarnClear {
-		t.Fatalf("memory clear conditions with unknown pressure = %+v", o.Cond)
-	}
-}
-
 // Review pass 19: a zero swap threshold recovers at zero use.
 func TestZeroSwapThresholdRecovers(t *testing.T) {
 	th := defaults()
@@ -255,5 +245,30 @@ func TestZeroSwapThresholdRecovers(t *testing.T) {
 	s.Swap.Used = Num(0)
 	if o := byS(Observe(s, Derived{SwapoutsGrew: Cat("no")}, th, 0.1))[SubjSwap]; !o.Cond.WarnClear || o.Cond.Warn {
 		t.Fatalf("zero use with zero limit = %+v", o.Cond)
+	}
+}
+
+// Pass 21/22 (decision-21): kernel pressure is not part of memory.available;
+// it alerts on memory.pressure only.
+func TestPressureOnlyOnPressureSubject(t *testing.T) {
+	s := healthy()
+	s.Memory.Pressure = Cat("critical")
+	obs := byS(Observe(s, Derived{SwapoutsGrew: Cat("no")}, defaults(), 0.1))
+	if tier(obs[SubjMemAvail]) != "ok" || tier(obs[SubjPressure]) != "critical" {
+		t.Fatalf("available = %s, pressure = %s", tier(obs[SubjMemAvail]), tier(obs[SubjPressure]))
+	}
+	s.Memory.Pressure = Missing("operation not permitted")
+	if o := byS(Observe(s, Derived{SwapoutsGrew: Cat("no")}, defaults(), 0.1))[SubjMemAvail]; !o.Cond.WarnClear {
+		t.Fatalf("available with unknown pressure = %+v (pressure is not a component)", o.Cond)
+	}
+}
+
+// Pass 20/21: compressed memory must strictly exceed the share.
+func TestCompressedStrict(t *testing.T) {
+	s := healthy()
+	s.Memory.AvailableShare = Num(0.04)
+	s.Memory.Compressed = Num(8e9) // exactly 50% of 16e9
+	if o := byS(Observe(s, Derived{SwapoutsGrew: Cat("no")}, defaults(), 0.1))[SubjMemAvail]; tier(o) != "warning" {
+		t.Fatalf("compressed exactly 50%% = %s, want warning", tier(o))
 	}
 }
