@@ -64,7 +64,7 @@ fixture_pids() { awk -F'\t' '{print $2}' "$RUN_DIR/fixtures.tsv" 2>/dev/null || 
 # the ps start time; empty when the pid is gone.
 identity() {
   local pid=$1 j lstart
-  j=$(reaper_env "$BIN" explain "$pid" --json 2>/dev/null) || return 0
+  j=$(reaper_env "$BIN" explain "$pid" --json --sample 0s 2>/dev/null) || return 0
   lstart=$(ps -o lstart= -p "$pid" 2>/dev/null | sed 's/  */ /g') || return 0
   printf '%s|%s|%s' "$(jq -r '.process.start_time' <<<"$j")" "$(jq -r '.process.executable' <<<"$j")" "$lstart"
 }
@@ -172,6 +172,11 @@ cmd_cli() {
   [ $# -gt 0 ] || die "cli needs agent-reaper arguments"
   local args=() a seq name code=0
   for a in "$@"; do args+=("$(subst "$a")"); done
+  if [ "${args[0]}" = apply ]; then
+    # Every apply goes through the guard first; a refusal runs nothing.
+    [ -n "${args[1]:-}" ] || die "apply needs a plan id"
+    cmd_guard_plan "${args[1]}" >&2 || die "apply refused: guard-plan did not pass for ${args[1]}; nothing was run"
+  fi
   seq=$(next_seq)
   name=$(printf '%s' "${args[*]}" | tr -c 'A-Za-z0-9' '-' | cut -c1-40)
   printf 'agent-reaper' >"$EVIDENCE/$seq-$name.cmd"
@@ -182,8 +187,12 @@ cmd_cli() {
     local pids
     pids=$(fixture_pids | tr '\n' ' ')
     if grep -q -- --json <<<"${args[*]}"; then
-      jq --argjson p "[${pids// /,}0]" '.processes |= map(select(.pid as $x | $p | index($x)))' \
-        "$RUN_DIR/logs/$seq.out" >"$EVIDENCE/$seq-$name.out"
+      # Keep only fixture processes and recount the summary from them; output
+      # that is not JSON (an error) is not stored, only noted.
+      jq --argjson p "[${pids// /,}0]" '.processes |= map(select(.pid as $x | $p | index($x)))
+        | .summary = (.summary | with_entries(.value = 0)) + (reduce .processes[] as $x ({}; .[$x.verdict] += 1))' \
+        "$RUN_DIR/logs/$seq.out" >"$EVIDENCE/$seq-$name.out" 2>/dev/null ||
+        echo "(stdout was not JSON; $(wc -c <"$RUN_DIR/logs/$seq.out" | tr -d ' ') bytes not stored)" >"$EVIDENCE/$seq-$name.out"
     else
       head -1 "$RUN_DIR/logs/$seq.out" >"$EVIDENCE/$seq-$name.out"
       for a in $pids; do grep -E "(^|[^0-9])$a([^0-9]|$)" "$RUN_DIR/logs/$seq.out" >>"$EVIDENCE/$seq-$name.out" || true; done
@@ -234,11 +243,24 @@ cmd_fixture() {
   for _ in $(seq 1 100); do [ -s "$pidf" ] && break; sleep 0.1; done
   pid=$(cat "$pidf" 2>/dev/null) || die "fixture $label did not start"
   sleep 0.3
-  printf '%s\t%s\t%s\n' "$label" "$pid" "$(identity "$pid")" >>"$RUN_DIR/fixtures.tsv"
+  local ident
+  ident=$(identity "$pid")
+  if [ -z "$ident" ]; then
+    # Unidentifiable: never register it (the guard and cleanup need an
+    # identity). It exits by itself after its TTL.
+    echo "verify-reaper: fixture $label (pid $pid) could not be identified; not registered, exits after $FIXTURE_TTL" >&2
+    [ -n "$holder" ] && echo "verify-reaper: its holder pid $holder is left to exit with it" >&2
+    exit 1
+  fi
+  printf '%s\t%s\t%s\n' "$label" "$pid" "$ident" >>"$RUN_DIR/fixtures.tsv"
   if [ -n "$holder" ]; then
     parent=$(cat "$pidf.parent")
-    printf '%s\t%s\t%s\n' "$label-parent" "$parent" "$(identity "$parent")" >>"$RUN_DIR/fixtures.tsv"
-    printf '%s\t%s\t%s\n' "$label-holder" "$holder" "$(identity "$holder")" >>"$RUN_DIR/fixtures.tsv"
+    local p
+    for p in "parent:$parent" "holder:$holder"; do
+      ident=$(identity "${p#*:}")
+      [ -n "$ident" ] || { echo "verify-reaper: $label-${p%%:*} (pid ${p#*:}) could not be identified" >&2; exit 1; }
+      printf '%s\t%s\t%s\n' "$label-${p%%:*}" "${p#*:}" "$ident" >>"$RUN_DIR/fixtures.tsv"
+    done
   fi
   cp "$RUN_DIR/fixtures.tsv" "$EVIDENCE/fixtures.tsv"
   echo "$label=$pid"
@@ -256,7 +278,9 @@ cmd_guard_plan() {
   for pid in $members; do
     local line
     line=$(awk -F'\t' -v p="$pid" '$2==p' "$RUN_DIR/fixtures.tsv")
-    if [ -z "$line" ] || [ "$(identity "$pid")" != "$(cut -f3 <<<"$line")" ]; then
+    local rec cur
+    rec=$(cut -f3 <<<"$line"); cur=$(identity "$pid")
+    if [ -z "$line" ] || [ -z "$rec" ] || [ -z "$cur" ] || [ "$cur" != "$rec" ]; then
       echo "guard: REFUSED: plan member $pid is not an unchanged fixture of run $RUN"; ok=0
     fi
   done
@@ -299,7 +323,9 @@ cmd_cleanup() {
       [ -n "$pid" ] || continue
       if [ "$(identity "$pid")" = "$ident" ] && [ -n "$ident" ]; then
         kill -TERM "$pid" 2>/dev/null || true
-        for _ in $(seq 1 30); do [ "$(identity "$pid")" = "$ident" ] || break; sleep 0.1; done
+        # Wait up to 3 s for exit (kill -0 only tests existence), then re-check
+        # the identity right before any KILL.
+        for _ in $(seq 1 15); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
         if [ "$(identity "$pid")" = "$ident" ]; then kill -KILL "$pid" 2>/dev/null || true; echo "$label pid $pid: KILL after TERM"; else echo "$label pid $pid: stopped"; fi
       else
         echo "$label pid $pid: already gone or identity changed; not signalled"

@@ -15,9 +15,10 @@ before driving a feature.
 ## Safety rules (read first)
 
 - `apply` sends SIGTERM, and an applied escalation plan sends SIGKILL, to real
-  processes. Only apply a plan after `verify-reaper guard-plan <id>` passed for
-  that plan in the same run. The guard refuses unless every planned member is a
-  live fixture of this run with its recorded identity.
+  processes. `$V cli -- apply <id> ...` first runs `guard-plan <id>` and runs
+  nothing if it fails. The guard refuses unless every planned member is a live
+  fixture of this run with its recorded, non-empty identity. Never run the
+  binary outside the helper.
 - Always pass `--only <fixture pids>` to `plan`, so the plan cannot include
   other processes.
 - Always pass `--state-dir @STATE@`. Never use the default state directory, a
@@ -43,7 +44,7 @@ $V doctor                     # read-only: is this run worth driving?
 $V fixture <label> <kind>     # start one disposable fixture; prints label=pid
 $V pid <label>                # pid of a fixture
 $V cli -- <agent-reaper args> # run the built binary in the run's isolation, record evidence
-$V guard-plan <plan-id>       # refuse unless the plan targets only this run's fixtures
+$V guard-plan <plan-id>       # refuse unless the plan targets only this run's fixtures (cli runs it before apply)
 $V signals                    # liveness and received signals of every fixture
 $V state <tag>                # listing of the state directory (diff two tags)
 $V evidence                   # path of this run's evidence directory
