@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/alert"
@@ -128,7 +129,7 @@ func validRecord(r Record) bool {
 		return false
 	}
 	for _, e := range r.Events {
-		if e.Time.After(r.Sample.Time) {
+		if !validEvent(e, r.Sample.Time) {
 			return false
 		}
 	}
@@ -142,20 +143,73 @@ func validRecord(r Record) bool {
 			}
 		}
 	}
-	for _, m := range r.Sample.Metrics() {
-		switch m.Value.Avail {
+	return validMetrics(r.Sample)
+}
+
+// validEvent enforces the event schema (data-model.md AlertEvent): recorded
+// with its own sample, a subject, a known kind and a real change between
+// valid values of that kind.
+func validEvent(e alert.Event, sampleTime time.Time) bool {
+	if !e.Time.Equal(sampleTime) || e.Subject == "" || e.From == e.To {
+		return false
+	}
+	tiers := map[string]bool{"ok": true, "warning": true, "critical": true}
+	avail := map[string]bool{"readable": true, "unreadable": true}
+	switch e.Kind {
+	case alert.KindTier:
+		return tiers[e.From] && tiers[e.To]
+	case alert.KindAvailability:
+		return avail[e.From] && avail[e.To]
+	}
+	return false
+}
+
+// metricRange is the allowed range of an available numeric host metric.
+type metricRange struct{ min, max float64 }
+
+var (
+	nonNegative = metricRange{0, math.MaxFloat64}
+	ratio       = metricRange{0, 1}
+)
+
+// rangeOf returns the boundary for a metric name (data-model.md Sample): shares
+// and CPU use are ratios; loads, bytes and counts are non-negative.
+func rangeOf(name string) metricRange {
+	if name == "cpu_use" || strings.HasSuffix(name, "_share") || strings.HasSuffix(name, ".share") {
+		return ratio
+	}
+	return nonNegative
+}
+
+// validMetrics type- and range-checks every host metric and the cross-field
+// invariants a real sample always satisfies.
+func validMetrics(s Sample) bool {
+	for _, m := range s.Metrics() {
+		v := m.Value
+		switch v.Avail {
 		case Avail:
-			// Type check: the pressure level is categorical, every other host
-			// metric numeric (a damaged string would otherwise decode as 0).
 			if m.Name == "memory.pressure" {
-				if m.Value.Text != "normal" && m.Value.Text != "warning" && m.Value.Text != "critical" {
+				if v.Text != "normal" && v.Text != "warning" && v.Text != "critical" {
 					return false
 				}
-			} else if m.Value.Text != "" {
+				continue
+			}
+			rg := rangeOf(m.Name)
+			if v.Text != "" || math.IsNaN(v.Num) || math.IsInf(v.Num, 0) || v.Num < rg.min || v.Num > rg.max {
 				return false
 			}
 		case Unavailable, InsufficientHx, NotApplicable:
 		default:
+			return false
+		}
+	}
+	le := func(a, b Value) bool { return !a.OK() || !b.OK() || a.Num <= b.Num }
+	if !le(s.Swap.Used, s.Swap.Total) || !le(s.Memory.Available, s.Memory.Physical) || !le(s.Memory.Wired, s.Memory.Physical) ||
+		!le(s.OpenFiles.Used, s.OpenFiles.Limit) {
+		return false
+	}
+	for _, f := range s.Filesystems {
+		if !le(f.Free, f.Total) || !le(f.Available, f.Total) {
 			return false
 		}
 	}

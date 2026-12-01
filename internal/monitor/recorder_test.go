@@ -3,6 +3,7 @@ package monitor
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -543,5 +544,55 @@ func TestRecoveryAtMaxRejected(t *testing.T) {
 		State: alert.State{Time: fixedNow, Boot: "b", Interval: time.Minute, Subjects: map[string]alert.SubjectState{"load": {Recovery: maxClearSamples}}}}
 	if validRecord(r) {
 		t.Fatal("recovery == max accepted")
+	}
+}
+
+// Fresh-cycle pass 1: the history record boundary matrix. Every row is a
+// damaged-but-parsable record that must be rejected (skipped and counted),
+// so it can never become state, a derivation baseline or a displayed event.
+func TestRecordBoundaryMatrix(t *testing.T) {
+	base := func() Record {
+		ev := alert.Event{Time: fixedNow, Subject: "load", Kind: alert.KindTier, From: "ok", To: "warning"}
+		return Record{V: RecordVersion, Type: "sample", Boot: "b", Interval: 60, Sample: healthy(), Events: []alert.Event{ev},
+			State: alert.State{Time: fixedNow, Boot: "b", Interval: time.Minute, Subjects: map[string]alert.SubjectState{}}}
+	}
+	if !validRecord(base()) {
+		t.Fatal("valid baseline rejected")
+	}
+	rows := []struct {
+		name string
+		mut  func(*Record)
+	}{
+		{"event backdated", func(r *Record) { r.Events[0].Time = fixedNow.Add(-time.Minute) }},
+		{"event zero time", func(r *Record) { r.Events[0].Time = time.Time{} }},
+		{"event future", func(r *Record) { r.Events[0].Time = fixedNow.Add(time.Minute) }},
+		{"event empty subject", func(r *Record) { r.Events[0].Subject = "" }},
+		{"event unknown kind", func(r *Record) { r.Events[0].Kind = "noise" }},
+		{"event invalid tier", func(r *Record) { r.Events[0].To = "purple" }},
+		{"event no change", func(r *Record) { r.Events[0].To = "ok" }},
+		{"availability event with tier values", func(r *Record) { r.Events[0].Kind = alert.KindAvailability }},
+		{"negative fs available", func(r *Record) { r.Sample.Filesystems[0].Available = Num(-1) }},
+		{"fs available above total", func(r *Record) { r.Sample.Filesystems[0].Available = Num(2000e9) }},
+		{"fs free share above 1", func(r *Record) { r.Sample.Filesystems[0].FreeShare = Num(1.5) }},
+		{"negative load", func(r *Record) { r.Sample.Load.M1 = Num(-0.1) }},
+		{"cpu use above 1", func(r *Record) { r.Sample.CPUUse = Num(1.2) }},
+		{"available share negative", func(r *Record) { r.Sample.Memory.AvailableShare = Num(-0.1) }},
+		{"available above physical", func(r *Record) { r.Sample.Memory.Available = Num(20e9) }},
+		{"wired above physical", func(r *Record) { r.Sample.Memory.Wired = Num(20e9) }},
+		{"swap used above total", func(r *Record) { r.Sample.Swap.Used = Num(5e9) }},
+		{"negative swapouts", func(r *Record) { r.Sample.Swap.Swapouts = Num(-1) }},
+		{"open files above limit", func(r *Record) { r.Sample.OpenFiles.Used = Num(2000) }},
+		{"open files share above 1", func(r *Record) { r.Sample.OpenFiles.Share = Num(1.01) }},
+		{"non-finite value", func(r *Record) { r.Sample.Swap.Total = Num(math.Inf(1)) }},
+		{"invalid pressure", func(r *Record) { r.Sample.Memory.Pressure = Cat("purple") }},
+		{"numeric metric as text", func(r *Record) { r.Sample.Swap.Swapouts = Cat("11") }},
+		{"unknown availability", func(r *Record) { r.Sample.CPUUse = Value{Avail: "maybe"} }},
+	}
+	for _, row := range rows {
+		r := base()
+		row.mut(&r)
+		if validRecord(r) {
+			t.Errorf("%s: accepted", row.name)
+		}
 	}
 }
