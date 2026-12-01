@@ -34,13 +34,13 @@ resolution arguments live with each review.
 | DR-002 | 2026-11-28 | review workflow | Reviewer model for project reviews | Mark explicit | verified | cleared |
 | DR-003 | 2026-11-28 | F02 | Deliver F02 in three increments | Pre-delegation implementer choice (within DR-001) | verified | n/a |
 | DR-004 | 2026-11-29 | F02 acceptance | Close an SC-001 evidence gap with a test-only task (T067) | Pre-delegation implementer choice | verified | cleared |
-| DR-005 | 2026-11-29 | F03 / governance | `watch` may prune its own expired monitoring history (constitution v1.2.0, Principles I and II) | Recommendation approved | approved; implementing | cleared (PR #21 merged) |
-| DR-006 | 2026-11-29 | F03 | `status` and `doctor` write nothing; only `watch` records | Delegated project choice | implementing | n/a |
-| DR-007 | 2026-11-29 | F03 | Generic, relative default alert thresholds | Delegated project choice | implementing | n/a |
+| DR-005 | 2026-11-29 | F03 / governance | `watch` may prune its own expired monitoring history (constitution v1.2.0, Principles I and II) | Recommendation approved | verified | cleared (PR #21 merged) |
+| DR-006 | 2026-11-29 | F03 | `status` and `doctor` write nothing; only `watch` records | Delegated project choice | verified | n/a |
+| DR-007 | 2026-11-29 | F03 | Generic, relative default alert thresholds | Delegated project choice | verified (host metrics); implementing (later increments) | n/a |
 | DR-008 | 2026-11-29 | F03 | Deliver F03 in three increments (A host + history, B agents + kernel zone, C growth + probe) | Delegated project choice | implementing | n/a |
 | DR-009 | 2026-11-29 | F03 | Growth measurements in a separate, retention-only series | Delegated project choice | implementing | n/a |
 | DR-011 | 2026-11-29 | state (F02 code, reused by F03) | Harden default state-path ancestor creation against symlinked ancestors | Delegated project choice | proposed | open (non-blocking) |
-| DR-012 | 2026-12-01 | F03 increment A | Bounded history recovery: look back at most one more day for still-fresh alert state | Recommendation approved | approved; implementing | n/a |
+| DR-012 | 2026-12-01 | F03 increment A | Bounded history recovery: look back at most one more day for still-fresh alert state | Recommendation approved | verified | n/a |
 | DR-013 | 2026-12-01 | review workflow | Bounded review-convergence choices are delegated project decisions | Mark explicit | approved | n/a |
 | DR-010 | 2026-11-29 | governance | Proposal: state in Principle I that stopping a command's own timed-out helper is not a signal to a host workload | Needs Mark explicit (security policy is outside the delegation) | proposed; deferred to owner review | open (non-blocking) |
 | DR-014 | 2026-12-01 | governance | Binding documentation check after every pull-request merge (constitution v1.3.0) | Mark explicit | approved | n/a |
@@ -137,7 +137,8 @@ resolution arguments live with each review.
 - **Trade-offs:** automatic deletion of tool-owned files, bounded by allow-lists, static guards
   and tests, in exchange for unattended, bounded monitoring.
 - **Authority:** recommendation approved by Mark (2026-11-29).
-- **Status:** approved. Implementation is in F03 increment A, and the governance PR is open.
+- **Status:** verified. Governance PR #21 merged. Implemented in F03 increment A, merged in
+  PR #22 after independent full review and exact-head CI.
 - **Verification:**
   - static guard: deletion only in `internal/history/prune.go`;
   - tests proving neighbouring files, plans, audit records and outside targets survive;
@@ -156,7 +157,7 @@ resolution arguments live with each review.
   and for simplicity.
 - **Trade-offs:** without `watch`, derived values show "insufficient history".
 - **Authority:** delegated project choice.
-- **Status:** implementing (F03 increment A).
+- **Status:** verified (F03 increment A, PR #22).
 - **Revisit if:** operators need history without running `watch`.
 
 ### DR-007 — Generic, relative default alert thresholds
@@ -259,7 +260,8 @@ resolution arguments live with each review.
   for recording continuing after a crash remnant is rolled over, and for read-time cutoffs. The
   remaining evidence is a fresh full-scope review and exact-head CI.
 - **Authority:** recommendation approved by the owner (2026-12-01).
-- **Status:** approved; implementing (F03 increment A, PR #22).
+- **Status:** verified. Merged in PR #22, with the regression tests, a fresh full-scope review
+  and exact-head CI.
 - **Revisit if:** history retention or segment rollover changes, or very long intervals
   (beyond 1 hour) are allowed.
 
