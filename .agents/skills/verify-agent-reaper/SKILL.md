@@ -84,7 +84,8 @@ $V launch
 Ready when it prints `evidence: <dir>` and the `agent-reaper <version> commit
 <sha>` line. It builds with the repository's own `make build`
 (`BIN=<run>/bin/agent-reaper`, `GOTOOLCHAIN=local` unless set, and
-`GOFLAGS=-mod=mod` so a git-ignored `vendor/` tree is never used) and builds the
+`GOFLAGS=-mod=readonly GOWORK=off`, so no `vendor/` tree or Go workspace is
+used and `go.mod`/`go.sum` are never rewritten) and builds the
 fixture program from the same checkout. Requirements: Go 1.25 and `jq`
 (`/usr/bin/jq` on macOS 15 and later). Nothing is installed.
 

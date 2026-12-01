@@ -139,9 +139,15 @@ flag_values() { printf '%s' "$PARSED_FLAGS" | awk -F'\t' -v n="$1" '$1==n {print
 # live_fixture <pid>: the pid is a fixture of this run whose recorded,
 # non-empty identity still matches the live process (a reused pid fails).
 live_fixture() {
-  local rec
-  rec=$(awk -F'\t' -v p="$1" '$2==p {print $3; exit}' "$RUN_DIR/fixtures.tsv")
-  [ -n "$rec" ] && [ "$(identity "$1")" = "$rec" ]
+  local cur rec
+  cur=$(identity "$1")
+  [ -n "$cur" ] || return 1
+  # A pid can appear in several records when a later fixture reused it; the
+  # live process must match one of them.
+  while IFS= read -r rec; do
+    [ -n "$rec" ] && [ "$rec" = "$cur" ] && return 0
+  done <<<"$(awk -F'\t' -v p="$1" '$2==p {print $3}' "$RUN_DIR/fixtures.tsv")"
+  return 1
 }
 
 # check_fixture_pids <flag>: every comma-separated pid given with the flag is
@@ -202,11 +208,13 @@ cmd_launch() {
   } >"$EVIDENCE/checkout.txt"
   # Build with the repository's own Makefile into the run directory.
   ( cd "$checkout" && pwd -P >"$EVIDENCE/build-cwd.txt" &&
-    # -mod=mod: never build from a vendor/ tree (git-ignored here, so outside
-    # the fingerprint); modules come from go.mod and go.sum.
-    echo "GOFLAGS=-mod=mod GOTOOLCHAIN=${GOTOOLCHAIN:-local}" &&
-    GOFLAGS=-mod=mod GOTOOLCHAIN=${GOTOOLCHAIN:-local} make -s build BIN="$RUN_DIR/bin/agent-reaper" &&
-    GOFLAGS=-mod=mod GOTOOLCHAIN=${GOTOOLCHAIN:-local} CGO_ENABLED=0 go build -o "$RUN_DIR/bin/fixture" ./internal/testfixture/fixture
+    # -mod=readonly: modules come from go.mod and go.sum, never from a vendor/
+    # tree (git-ignored here, so outside the fingerprint), and the build never
+    # rewrites go.mod or go.sum. GOWORK=off: no workspace from the caller or
+    # an ancestor directory.
+    echo "GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=${GOTOOLCHAIN:-local}" &&
+    GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=${GOTOOLCHAIN:-local} make -s build BIN="$RUN_DIR/bin/agent-reaper" &&
+    GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=${GOTOOLCHAIN:-local} CGO_ENABLED=0 go build -o "$RUN_DIR/bin/fixture" ./internal/testfixture/fixture
   ) >"$EVIDENCE/build.log" 2>&1 || { cat "$EVIDENCE/build.log" >&2; rm -rf "$RUN_DIR"; die "build failed (evidence: $EVIDENCE)"; }
   fp_after=$(tree_fingerprint "$checkout")
   [ "$fp_after" = "$fp_before" ] || {
@@ -464,11 +472,7 @@ cmd_guard_plan() {
   members=$(reaper_env "$BIN" plan show "$id" --json --state-dir "$STATE_DIR" | jq -r '.plan.trees[].members[].identity.pid')
   [ -n "$members" ] || die "guard: plan $id has no members"
   for pid in $members; do
-    local line
-    line=$(awk -F'\t' -v p="$pid" '$2==p' "$RUN_DIR/fixtures.tsv")
-    local rec cur
-    rec=$(cut -f3 <<<"$line"); cur=$(identity "$pid")
-    if [ -z "$line" ] || [ -z "$rec" ] || [ -z "$cur" ] || [ "$cur" != "$rec" ]; then
+    if ! live_fixture "$pid"; then
       echo "guard: REFUSED: plan member $pid is not an unchanged fixture of run $RUN"; ok=0
     fi
   done
