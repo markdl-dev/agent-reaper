@@ -8,6 +8,7 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # The repository that holds this skill keeps run state and evidence (.verify/).
 HOME_REPO=$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel)
 VERIFY_ROOT=${VERIFY_ROOT:-$HOME_REPO/.verify}
+case $VERIFY_ROOT in /*) ;; *) echo "verify-reaper: VERIFY_ROOT must be an absolute path: $VERIFY_ROOT" >&2; exit 1 ;; esac
 FIXTURE_TTL=${VERIFY_FIXTURE_TTL:-600s}
 
 die() { echo "verify-reaper: $*" >&2; exit 1; }
@@ -97,11 +98,12 @@ cmd_launch() {
   command -v go >/dev/null || die "go is required"
   local checkout branch head dirty main_sha merged
   checkout=$(resolve_checkout)
-  # make (the repository's build) cannot handle these characters in BIN or -C
-  # paths; refuse before creating anything.
+  # The repository's make build expands BIN unquoted in shell recipes: allow
+  # only plain path characters, and refuse anything else before creating
+  # anything.
   local p
   for p in "$checkout" "$VERIFY_ROOT"; do
-    case $p in *[[:space:]\'\"\$\`\\]*) die "path not supported by the make build (whitespace, quote, \$, backtick or backslash): $p" ;; esac
+    case $p in *[!A-Za-z0-9_./@+-]*) die "path not supported by the make build (allowed: letters, digits and _ . / @ + -): $p" ;; esac
   done
   RUN=$(date -u +%Y%m%dT%H%M%SZ)-$$
   RUN_DIR=$VERIFY_ROOT/runs/$RUN
@@ -211,7 +213,7 @@ cmd_cli() {
   printf ' %q' "${args[@]}" >>"$EVIDENCE/$seq-$name.cmd"; echo >>"$EVIDENCE/$seq-$name.cmd"
   reaper_env "$BIN" "${args[@]}" >"$RUN_DIR/logs/$seq.out" 2>"$EVIDENCE/$seq-$name.err" || code=$?
   echo "$code" >"$EVIDENCE/$seq-$name.exit"
-  if [ "${args[0]}" = scan ]; then
+  if [ "$PARSED_CMD" = scan ]; then
     local pids
     pids=$(fixture_pids | tr '\n' ' ')
     if grep -q -- --json <<<"${args[*]}"; then

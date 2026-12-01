@@ -98,9 +98,10 @@ $V launch                                         # default: this checkout
 VERIFY_CHECKOUT=../agent-reaper-feature $V launch  # another worktree, same helper
 ```
 
-Checkout and `VERIFY_ROOT` paths must not contain whitespace, quotes, `$`,
-backticks or backslashes; `launch` refuses them, because the `make` build
-cannot handle them. Later commands use the paths recorded at launch, not the
+`VERIFY_ROOT` (default `.verify/` in the repository holding the helper) must
+be absolute. Checkout and `VERIFY_ROOT` paths may contain only letters, digits
+and `_ . / @ + -`; `launch` refuses anything else, because the `make` build
+expands the binary path unquoted. Later commands use the paths recorded at launch, not the
 environment. Run state
 and evidence always live under `.verify/` of the repository that holds the
 helper (git-ignored), whichever checkout was built.
