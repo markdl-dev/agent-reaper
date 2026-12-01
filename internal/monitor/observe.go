@@ -375,6 +375,12 @@ func carryAgentSubjects(prev alert.State, s Sample, obs []alert.Observation) []a
 			out = append(out, alert.Observation{Subject: k, Readable: false, Reason: r})
 			continue
 		}
+		if why, ok := s.Agents.Unread[strings.TrimPrefix(k, "agent:")]; ok {
+			// Still running but its readings are missing: no evidence of
+			// recovery (constitution Principle III).
+			out = append(out, alert.Observation{Subject: k, Readable: false, Reason: why})
+			continue
+		}
 		out = append(out, alert.Observation{Subject: k, Readable: true,
 			Cond: alert.Conditions{WarnClear: true, CritClear: true}, Value: "not listed (below every threshold, or exited)"})
 	}
@@ -401,17 +407,8 @@ func holdAgentWarnings(prev alert.State, s Sample, obs []alert.Observation) []al
 		if !ok {
 			continue
 		}
-		var missing []string
-		for _, m := range []struct {
-			name string
-			v    Value
-		}{{"rss", e.RSS}, {"cpu", e.CPUCores}, {"open files", e.OpenFiles}} {
-			if !m.v.OK() {
-				missing = append(missing, m.name+": "+m.v.Reason)
-			}
-		}
-		if len(missing) > 0 {
-			obs[i] = alert.Observation{Subject: o.Subject, Readable: false, Reason: "unavailable " + strings.Join(missing, "; ")}
+		if why := unreadInputs(e); why != "" {
+			obs[i] = alert.Observation{Subject: o.Subject, Readable: false, Reason: why}
 		}
 	}
 	return obs

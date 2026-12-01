@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/markdl-dev/agent-reaper/internal/classify"
 	"github.com/markdl-dev/agent-reaper/internal/display"
@@ -103,6 +104,12 @@ type AgentView struct {
 	FilesMeasured int `json:"files_measured"`
 	// RunawaysMode is the current runaways category mode (display-only).
 	RunawaysMode string `json:"runaways_mode,omitempty"`
+	// Unread maps the identity key of each running agent process that is not
+	// in Entries and has an unavailable RSS, CPU or open-file reading to the
+	// reason. Evaluation uses it so a warned process whose readings are
+	// missing stays unknown instead of recovering (constitution Principle
+	// III). It is never output or recorded.
+	Unread map[string]string `json:"-"`
 }
 
 // Entry returns the entry with the identity key.
@@ -139,6 +146,12 @@ func (v *AgentView) clone() *AgentView {
 	c := *v
 	c.Harnesses = append([]HarnessTotal(nil), v.Harnesses...)
 	c.TopRSS, c.TopCPU, c.TopFiles = append([]string(nil), v.TopRSS...), append([]string(nil), v.TopCPU...), append([]string(nil), v.TopFiles...)
+	if v.Unread != nil {
+		c.Unread = make(map[string]string, len(v.Unread))
+		for k, x := range v.Unread {
+			c.Unread[k] = x
+		}
+	}
 	c.Entries = make([]AgentEntry, len(v.Entries))
 	for i, e := range v.Entries {
 		e.Flags = append([]string(nil), e.Flags...)
@@ -264,11 +277,36 @@ func BuildAgentViewChecked(ctx context.Context, snap *proc.Snapshot, pol *policy
 		}
 	}
 	for _, a := range ps {
+		e := entries[a.p.PID]
 		if keep[a.p.PID] {
-			v.Entries = append(v.Entries, entries[a.p.PID])
+			v.Entries = append(v.Entries, e)
+			continue
+		}
+		if why := unreadInputs(e); why != "" {
+			if v.Unread == nil {
+				v.Unread = map[string]string{}
+			}
+			v.Unread[e.Identity.Key()] = why
 		}
 	}
 	return v
+}
+
+// unreadInputs names the entry's unavailable threshold inputs, or "".
+func unreadInputs(e AgentEntry) string {
+	var missing []string
+	for _, m := range []struct {
+		name string
+		v    Value
+	}{{"rss", e.RSS}, {"cpu", e.CPUCores}, {"open files", e.OpenFiles}} {
+		if !m.v.OK() {
+			missing = append(missing, m.name+": "+m.v.Reason)
+		}
+	}
+	if len(missing) == 0 {
+		return ""
+	}
+	return "unavailable " + strings.Join(missing, "; ")
 }
 
 // measureFiles counts open files for at most fdCap processes, largest RSS

@@ -281,7 +281,27 @@ func TestRetainedAgentWarningRendered(t *testing.T) {
 	v.State.Subjects = map[string]alert.SubjectState{"agent:99:5": {Tier: alert.Warning, Readable: true}}
 	var b bytes.Buffer
 	_ = WriteStatusText(&b, v, "")
-	if !strings.Contains(b.String(), "agent:99:5: no longer listed") {
+	if !strings.Contains(b.String(), "agent:99:5: retained warning") {
 		t.Fatalf("retained warning not shown:\n%s", b.String())
+	}
+}
+
+// A retained warning is shown when its process is listed but no longer
+// flagged, and when the agent view is unavailable.
+func TestRetainedAgentWarningAllStates(t *testing.T) {
+	v := agentsView()
+	// pid 4 is listed with only high CPU (not flagged).
+	v.State.Subjects = map[string]alert.SubjectState{"agent:4:1": {Tier: alert.Warning, Readable: true}}
+	var b bytes.Buffer
+	_ = WriteStatusText(&b, v, "")
+	if !strings.Contains(b.String(), "agent:4:1: retained warning") {
+		t.Fatalf("listed, unflagged retained warning not shown:\n%s", b.String())
+	}
+	v.Sample.Agents = &monitor.AgentView{Avail: monitor.Unavailable, Reason: "time budget"}
+	v.State.Subjects = map[string]alert.SubjectState{"agent:4:1": {Tier: alert.Warning, Readable: false}}
+	b.Reset()
+	_ = WriteStatusText(&b, v, "")
+	if !strings.Contains(b.String(), "agent:4:1: retained warning") || !strings.Contains(b.String(), "unknown (last warning)") {
+		t.Fatalf("retained warning with unavailable view:\n%s", b.String())
 	}
 }

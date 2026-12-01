@@ -232,3 +232,45 @@ func TestAgentWarningHeldWhileInputUnreadable(t *testing.T) {
 		t.Fatalf("new subject made unreadable: %+v", st)
 	}
 }
+
+// A warned process that is still running but unlisted with missing readings
+// stays unknown; an unlisted process with readings (or one that exited)
+// recovers.
+func TestUnlistedUnreadableAgentStaysUnknown(t *testing.T) {
+	pol := agentPolicy()
+	pol.Monitor.ClearSamples = 1
+	s := healthy()
+	hv := agentState(alert.Warning, s.Time.Add(-time.Minute))
+	s.Agents = &AgentView{Avail: Avail, Unread: map[string]string{"7:1": "unavailable rss: RSS unreadable"}}
+	v := Evaluate(pol, s, hv, time.Minute)
+	if st := v.State.Subjects["agent:7:1"]; st.Tier != alert.Warning || st.Readable {
+		t.Fatalf("unlisted unreadable: %+v, want retained warning, unreadable", st)
+	}
+	s.Agents = &AgentView{Avail: Avail}
+	v = Evaluate(pol, s, hv, time.Minute)
+	if st, ok := v.State.Subjects["agent:7:1"]; ok && st.Tier != alert.OK {
+		t.Fatalf("unlisted with no missing readings: %+v, want recovered", st)
+	}
+}
+
+// BuildAgentView records unlisted processes with missing readings (display-
+// only, never encoded).
+func TestBuildAgentViewUnread(t *testing.T) {
+	pol := agentPolicy()
+	pol.Monitor.Top = 1
+	big := orphanWorker(101, 50, 0)
+	noRSS := orphanWorker(102, 10, 0)
+	noRSS.RSSKiB = nil
+	v := BuildAgentView(context.Background(), agentSnapshot(big, noRSS), pol, func(context.Context, []int) map[int]int { return map[int]int{101: 1, 102: 1} })
+	k := AgentIdentity{PID: 102, StartUS: noRSS.StartTime.UnixMicro()}.Key()
+	if _, listed := v.Entry(k); listed {
+		t.Fatal("102 should not be listed (top 1 is the larger process)")
+	}
+	if !strings.Contains(v.Unread[k], "rss") {
+		t.Fatalf("unread = %v, want %s with rss", v.Unread, k)
+	}
+	b, _ := json.Marshal(v)
+	if strings.Contains(string(b), "rss: RSS unreadable") {
+		t.Fatalf("Unread encoded: %s", b)
+	}
+}

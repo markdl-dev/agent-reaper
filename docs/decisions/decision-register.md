@@ -393,10 +393,12 @@ resolution arguments live with each review.
   - Alerting: each listed process is its own subject, `agent:<pid>:<start>`. Memory, open-file
     and persistent-CPU flags are warnings (FR-018). Agent subjects and the agent-view
     availability subject (`agents`) are not host metrics, so they never make the overall state
-    unknown. A subject in a warning tier is not dropped when its process leaves the view: while
-    the view is unavailable it keeps its tier and shows as unknown, and when the process is
-    absent from an available view (it exited, or fell below every threshold) it recovers through
-    the usual `clear_samples`. Subjects at `ok` that leave the view are dropped.
+    unknown. A subject in a warning tier keeps its tier and shows as unknown while the evidence
+    is missing: the view is unavailable, or the process is still running with an unreadable
+    memory, CPU or open-file reading, listed or not. It recovers through the usual
+    `clear_samples` only on readings below every threshold, or when the process has exited.
+    Subjects at `ok` that leave the view are dropped. The text output names every retained
+    warning.
   - Collection: the agent view is its own group within the sample time budget. It uses the F01
     collector with the policy sampling window. A failed or cut-off collection makes the view
     unavailable with the reason, never empty.

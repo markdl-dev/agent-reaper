@@ -462,6 +462,7 @@ func writeAgents(b *strings.Builder, r *redact.Redactor, v monitor.View) {
 	}
 	if a.Avail != monitor.Avail {
 		fmt.Fprintf(b, "%-9s %s\n", "AGENTS", r.String("unavailable ("+a.Reason+")"))
+		writeRetainedAgents(b, r, v)
 		return
 	}
 	var totals []string
@@ -514,21 +515,7 @@ func writeAgents(b *strings.Builder, r *redact.Redactor, v monitor.View) {
 			fmt.Fprintf(b, "%-9s   %s\n", "", r.String(l))
 		}
 	}
-	// Warned agent subjects whose process is no longer listed keep their tier
-	// until clear_samples recoveries (DR-016); show them so the overall
-	// state is explained.
-	var retained []string
-	for k, st := range v.State.Subjects {
-		if strings.HasPrefix(k, "agent:") && st.Tier > alert.OK {
-			if _, listed := a.Entry(strings.TrimPrefix(k, "agent:")); !listed {
-				retained = append(retained, k)
-			}
-		}
-	}
-	sort.Strings(retained)
-	for _, k := range retained {
-		fmt.Fprintf(b, "%-9s %-60s %s\n", "", r.String(k+": no longer listed; the warning clears after the recovery samples"), stateOf(v, k))
-	}
+	writeRetainedAgents(b, r, v)
 	for _, e := range hot {
 		fmt.Fprintf(b, "%-9s %s\n", "", r.String(fmt.Sprintf("high CPU (not persistent, not a runaway flag): %s %s [%s]",
 			label(e), show(e.CPUCores, cores), strings.Join(e.Exceeded, ", "))))
@@ -559,4 +546,29 @@ func hasFlag(flags []string, f string) bool {
 		}
 	}
 	return false
+}
+
+// writeRetainedAgents shows each agent subject that keeps a warning tier
+// while its process is not flagged in this sample: no longer listed, below
+// the threshold but awaiting clear_samples recoveries, or unreadable
+// (FR-017, FR-021, DR-016). The state column shows, for example,
+// "unknown (last warning)".
+func writeRetainedAgents(b *strings.Builder, r *redact.Redactor, v monitor.View) {
+	a := v.Sample.Agents
+	var retained []string
+	for k, st := range v.State.Subjects {
+		if !strings.HasPrefix(k, "agent:") || st.Tier == alert.OK {
+			continue
+		}
+		if a != nil && a.Avail == monitor.Avail {
+			if e, listed := a.Entry(strings.TrimPrefix(k, "agent:")); listed && e.Flagged() {
+				continue // shown with its flags
+			}
+		}
+		retained = append(retained, k)
+	}
+	sort.Strings(retained)
+	for _, k := range retained {
+		fmt.Fprintf(b, "%-9s %-60s %s\n", "", r.String(k+": retained warning; it clears after the recovery samples"), stateOf(v, k))
+	}
 }
