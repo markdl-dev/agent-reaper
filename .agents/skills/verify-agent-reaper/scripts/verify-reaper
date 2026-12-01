@@ -3,6 +3,7 @@
 # run-owned fixture processes with an isolated HOME, policy and state directory.
 # Usage: see .agents/skills/verify-agent-reaper/SKILL.md, or `verify-reaper help`.
 set -euo pipefail
+umask 077 # run state and retained evidence are owner-only
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # The repository that holds this skill keeps run state and evidence (.verify/).
@@ -173,6 +174,7 @@ cmd_launch() {
   RUN_DIR=$VERIFY_ROOT/runs/$RUN
   EVIDENCE=$VERIFY_ROOT/evidence/$RUN
   mkdir -p "$RUN_DIR/bin" "$RUN_DIR/home" "$RUN_DIR/logs" "$EVIDENCE"
+  chmod 700 "$VERIFY_ROOT" "$VERIFY_ROOT/runs" "$VERIFY_ROOT/evidence" "$EVIDENCE"
   chmod 700 "$RUN_DIR"
   mkdir -m 700 "$RUN_DIR/state"
   branch=$(git -C "$checkout" rev-parse --abbrev-ref HEAD)
@@ -292,6 +294,12 @@ cmd_cli() {
     [ -z "$sd" ] || [ "$sd" = "$STATE_DIR" ] ||
       die "refused: --state-dir must be this run's @STATE@ ($STATE_DIR), not $sd; nothing was run"
   done <<<"$(flag_values state-dir)"
+  # Commands that use a state directory must name this run's, so state,
+  # guard-plan and the evidence all look at the same place.
+  case $PARSED_CMD in
+    doctor | plan | audit | apply | status | watch)
+      [ -n "$(flag_values state-dir)" ] || die "refused: $PARSED_CMD needs --state-dir @STATE@; nothing was run" ;;
+  esac
   # Policies may only come from inside this run (the generated run policies,
   # or files the reader wrote there); never a host policy.
   local pol

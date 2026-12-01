@@ -23,7 +23,8 @@ before driving a feature.
   non-empty `--only`, or with any `--only` or `--runaway` pid that is not a
   fixture of the run. `explain` accepts only fixture pids or a pid that does
   not exist.
-- Always pass `--state-dir @STATE@`. `cli` refuses any other `--state-dir`,
+- Always pass `--state-dir @STATE@`. `cli` refuses `doctor`, `plan`, `audit`,
+  `apply`, `status` and `watch` without it, refuses any other `--state-dir`,
   and any `--policy` outside the run directory (use `@APPLY_POLICY@`,
   `@ESCALATE_POLICY@`, or a file you write under `@RUN_DIR@`). Never use real
   harness settings, real worktrees, caches or backups.
@@ -161,7 +162,8 @@ what a user reads. Exit codes: 0 ok, 1 runtime, 2 usage, 3 not found, 4 policy,
 
 ## Evidence
 
-Everything goes to `.verify/evidence/<run>/` and survives `cleanup`:
+Everything goes to `.verify/evidence/<run>/` (owner-only) and survives
+`cleanup`:
 
 - `checkout.txt`: checkout, branch, head, clean or dirty, merged or
   branch-local, platform, built version.
