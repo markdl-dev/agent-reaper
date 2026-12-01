@@ -74,17 +74,27 @@ identity() {
 # parse): the first argument that is not a flag is the command, flags may come
 # first, value flags consume the next argument unless written --flag=value,
 # and everything after "--" is positional. Sets PARSED_CMD and PARSED_ARG1
-# (the first positional argument after the command).
+# (the first positional argument after the command) and PARSED_STATE_DIRS
+# (every --state-dir value, newline-separated).
 VALUE_FLAGS=" policy sample verdict only runaway state-dir plan since until outcome digest escalate interval count "
 parse_command() {
-  PARSED_CMD="" PARSED_ARG1=""
-  local a name rest=0 skip=0
+  PARSED_CMD="" PARSED_ARG1="" PARSED_STATE_DIRS=""
+  local a name rest=0 skip=0 want_state=0
   for a in "$@"; do
-    if [ $skip = 1 ]; then skip=0; continue; fi
+    if [ $skip = 1 ]; then
+      skip=0
+      [ $want_state = 1 ] && PARSED_STATE_DIRS="$PARSED_STATE_DIRS$a"$'\n' && want_state=0
+      continue
+    fi
     if [ $rest = 0 ] && [ "$a" = -- ]; then rest=1; continue; fi
     if [ $rest = 0 ] && [ "${a#-}" != "$a" ] && [ "$a" != - ]; then
       name=${a#"${a%%[!-]*}"}
-      case $name in *=*) ;; *) case $VALUE_FLAGS in *" $name "*) skip=1 ;; esac ;; esac
+      case $name in
+        state-dir=*) PARSED_STATE_DIRS="$PARSED_STATE_DIRS${name#state-dir=}"$'\n' ;;
+        *=*) ;;
+        state-dir) skip=1; want_state=1 ;;
+        *) case $VALUE_FLAGS in *" $name "*) skip=1 ;; esac ;;
+      esac
       continue
     fi
     if [ -z "$PARSED_CMD" ] && [ $rest = 0 ]; then PARSED_CMD=$a
@@ -200,6 +210,11 @@ cmd_cli() {
   local args=() a seq name code=0
   for a in "$@"; do args+=("$(subst "$a")"); done
   parse_command "${args[@]}"
+  local sd
+  while IFS= read -r sd; do
+    [ -z "$sd" ] || [ "$sd" = "$STATE_DIR" ] ||
+      die "refused: --state-dir must be this run's @STATE@ ($STATE_DIR), not $sd; nothing was run"
+  done <<<"$PARSED_STATE_DIRS"
   if [ "$PARSED_CMD" = apply ]; then
     # Every apply goes through the guard first; a refusal runs nothing.
     [ -n "$PARSED_ARG1" ] || die "apply needs a plan id"
@@ -224,8 +239,9 @@ cmd_cli() {
         "$RUN_DIR/logs/$seq.out" >"$EVIDENCE/$seq-$name.out" 2>/dev/null ||
         echo "(stdout was not JSON; $(wc -c <"$RUN_DIR/logs/$seq.out" | tr -d ' ') bytes not stored)" >"$EVIDENCE/$seq-$name.out"
     else
-      head -1 "$RUN_DIR/logs/$seq.out" >"$EVIDENCE/$seq-$name.out"
-      for a in $pids; do grep -E "(^|[^0-9])$a([^0-9]|$)" "$RUN_DIR/logs/$seq.out" >>"$EVIDENCE/$seq-$name.out" || true; done
+      # The header and the rows whose first (PID) column is a fixture pid.
+      awk -v pids="$pids" 'BEGIN { n = split(pids, a, " "); for (i = 1; i <= n; i++) k[a[i]] = 1 }
+        NR == 1 || ($1 in k)' "$RUN_DIR/logs/$seq.out" >"$EVIDENCE/$seq-$name.out"
     fi
     echo "(scan output reduced to this run's fixture pids)" >>"$EVIDENCE/$seq-$name.err"
   else
@@ -247,6 +263,9 @@ cmd_fixture() {
   case $label in *[!A-Za-z0-9_-]*) die "label must be [A-Za-z0-9_-]";; esac
   log=$RUN_DIR/logs/$label.signals
   pidf=$RUN_DIR/logs/$label.pid
+  if [ -e "$pidf" ] || awk -F'\t' -v l="$label" '$1==l || $1==l"-parent" || $1==l"-holder" {f=1} END {exit !f}' "$RUN_DIR/fixtures.tsv"; then
+    die "fixture label $label is already used in run $RUN; choose another"
+  fi
   case $kind in
     orphan)   envx=(CLAUDECODE=1) ;;
     stubborn) envx=(CLAUDECODE=1) ;;

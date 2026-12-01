@@ -21,8 +21,9 @@ before driving a feature.
   binary outside the helper.
 - Always pass `--only <fixture pids>` to `plan`, so the plan cannot include
   other processes.
-- Always pass `--state-dir @STATE@`. Never use the default state directory, a
-  real policy file, real harness settings, real worktrees, caches or backups.
+- Always pass `--state-dir @STATE@`. `cli` refuses any other `--state-dir`.
+  Never use a real policy file, real harness settings, real worktrees, caches
+  or backups.
 - The default policy is report-only. The run policies `@APPLY_POLICY@` and
   `@ESCALATE_POLICY@` raise only the `orphans` category, and only inside this
   run. Also prove the default behavior; do not report an apply result as
