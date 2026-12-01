@@ -198,7 +198,11 @@ $V cleanup
 ```
 
 Sends TERM, then KILL after 3 s, only to recorded fixtures whose identity still
-matches. It deletes the run directory (binary, isolated HOME, state, logs) and
+matches. It never signals a fixture within 5 s of its TTL (it exits by itself)
+or an `attached` holder that exits with its child. Signals still go by pid
+after an identity check, so the residual window described in
+`docs/safety/process-identity.md` remains: a fixture ended by something else,
+with its pid reused within that gap. It deletes the run directory (binary, isolated HOME, state, logs) and
 keeps `.verify/evidence/<run>/`. Run it after every attempt, including failed
 ones. To clean up a pinned run from another session, set `VERIFY_RUN=<run>`
 first. Delete old evidence directories by hand when they are no longer needed.

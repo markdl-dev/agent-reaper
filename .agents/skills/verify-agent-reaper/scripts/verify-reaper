@@ -11,6 +11,8 @@ HOME_REPO=$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel)
 # Fixed (not configurable), so every command finds the runs that launch made.
 VERIFY_ROOT=$HOME_REPO/.verify
 FIXTURE_TTL=${VERIFY_FIXTURE_TTL:-600s}
+[[ $FIXTURE_TTL =~ ^[0-9]+s$ ]] && [ "${FIXTURE_TTL%s}" -ge 30 ] ||
+  { echo "verify-reaper: VERIFY_FIXTURE_TTL must be whole seconds, at least 30s (for example 600s)" >&2; exit 1; }
 
 die() { echo "verify-reaper: $*" >&2; exit 1; }
 
@@ -213,6 +215,11 @@ cmd_launch() {
     echo "platform: $(uname -s)/$(uname -m)"
   } >"$EVIDENCE/checkout.txt"
   # Build with the repository's own Makefile into the run directory.
+  # VERSION reaches a shell recipe in the Makefile: plain version characters
+  # only (a tag can contain quotes or semicolons).
+  local version
+  version=$(git -C "$checkout" describe --tags --always --dirty 2>/dev/null || echo dev)
+  [[ $version =~ ^[A-Za-z0-9._+-]+$ ]] || version=dev-${head:0:12}
   ( cd "$checkout" && pwd -P >"$EVIDENCE/build-cwd.txt" &&
     # -mod=readonly: modules come from go.mod and go.sum, never from a vendor/
     # tree (git-ignored here, so outside the fingerprint), and the build never
@@ -222,7 +229,7 @@ cmd_launch() {
     # Build metadata on the command line overrides anything the caller
     # exported (the Makefile only sets defaults with ?=).
     GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=${GOTOOLCHAIN:-local} make -s build BIN="$RUN_DIR/bin/agent-reaper" \
-      COMMIT="$head" VERSION="$(git describe --tags --always --dirty 2>/dev/null || echo dev)" \
+      COMMIT="$head" VERSION="$version" \
       BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" &&
     GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=${GOTOOLCHAIN:-local} CGO_ENABLED=0 go build -o "$RUN_DIR/bin/fixture" ./internal/testfixture/fixture
   ) >"$EVIDENCE/build.log" 2>&1 || { cat "$EVIDENCE/build.log" >&2; rm -rf "$RUN_DIR"; die "build failed (evidence: $EVIDENCE)"; }
@@ -439,6 +446,9 @@ cmd_fixture() {
   local child=log-signals
   [ "$kind" = stubborn ] && child=ignore-term
   local args=("$mode" --pidfile "$pidf" --child "$child" --child-arg "--siglog=$log" --ttl "$FIXTURE_TTL")
+  # The fixture (and its parent and holder) exit by themselves at this time;
+  # cleanup never signals them close to it (see cmd_cleanup).
+  echo $(( $(date +%s) + ${FIXTURE_TTL%s} )) >"$RUN_DIR/logs/$label.deadline"
   [ ${#extra[@]} -gt 0 ] && args+=("${extra[@]}")
   if [ $mode = parent ]; then
     # A non-agent /bin/sh holder stays alive as the agent-marked parent's own
@@ -533,21 +543,38 @@ cmd_signals() {
 # remove run scratch. Evidence is kept.
 cmd_cleanup() {
   load_run
-  local pid ident label
+  local pid ident label base deadline pass
   {
     echo "cleanup of run $RUN at $(date -u +%FT%TZ)"
-    while IFS=$'\t' read -r label pid ident; do
-      [ -n "$pid" ] || continue
-      if [ "$(identity "$pid")" = "$ident" ] && [ -n "$ident" ]; then
-        kill -TERM "$pid" 2>/dev/null || true
-        # Wait up to 3 s for exit (kill -0 only tests existence), then re-check
-        # the identity right before any KILL.
-        for _ in $(seq 1 15); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
-        if [ "$(identity "$pid")" = "$ident" ]; then kill -KILL "$pid" 2>/dev/null || true; echo "$label pid $pid: KILL after TERM"; else echo "$label pid $pid: stopped"; fi
-      else
-        echo "$label pid $pid: already gone or identity changed; not signalled"
-      fi
-    done <"$RUN_DIR/fixtures.tsv"
+    # There is no exact process handle in bash on macOS, so a signal goes by
+    # pid after an identity check. To keep the gap between check and signal
+    # from meeting a process that exits by itself (whose pid could then be
+    # reused), nothing is signalled near its TTL, and an attached holder is
+    # signalled only if it did not exit with its child (pass 2). What remains
+    # is the residual window documented in docs/safety/process-identity.md:
+    # a fixture ended by something else with its pid reused within that gap.
+    for pass in 1 2; do
+      while IFS=$'\t' read -r label pid ident; do
+        [ -n "$pid" ] || continue
+        case $label in *-holder) [ $pass = 2 ] || continue ;; *) [ $pass = 1 ] || continue ;; esac
+        base=${label%-parent}; base=${base%-holder}
+        deadline=$(cat "$RUN_DIR/logs/$base.deadline" 2>/dev/null || echo 0)
+        if [ $pass = 2 ]; then
+          for _ in $(seq 1 15); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
+        fi
+        if [ -z "$ident" ] || [ "$(identity "$pid")" != "$ident" ]; then
+          echo "$label pid $pid: already gone or identity changed; not signalled"
+        elif [ "$(date +%s)" -ge $((deadline - 5)) ]; then
+          echo "$label pid $pid: at its TTL, exits by itself; not signalled"
+        else
+          kill -TERM "$pid" 2>/dev/null || true
+          # Wait up to 3 s for exit (kill -0 only tests existence), then re-check
+          # the identity right before any KILL.
+          for _ in $(seq 1 15); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
+          if [ "$(identity "$pid")" = "$ident" ]; then kill -KILL "$pid" 2>/dev/null || true; echo "$label pid $pid: KILL after TERM"; else echo "$label pid $pid: stopped"; fi
+        fi
+      done <"$RUN_DIR/fixtures.tsv"
+    done
   } | tee "$EVIDENCE/cleanup.txt"
   rm -rf "$RUN_DIR"
   # `current` is left alone: deleting it could race with a parallel launch, and
