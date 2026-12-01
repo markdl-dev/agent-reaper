@@ -413,7 +413,12 @@ cmd_cli() {
       # not kept; use --json for a fixture-only summary.
       pids=""
       for a in $(fixture_pids); do live_fixture "$a" && pids="$pids $a"; done
-      awk -v pids="$pids" 'BEGIN { n = split(pids, a, " "); for (i = 1; i <= n; i++) k[a[i]] = 1 }
+      local keys
+      keys=$(awk -F'\t' -v pids=" $pids " 'index(pids, " " $2 " ") {split($3, a, "|"); print $2, a[1]}' "$RUN_DIR/fixtures.tsv" |
+        while read -r p st; do printf '%s:%s ' "$p" "$(jq -rn --arg t "$st" '($t | rtrimstr("Z") | split(".")) as $p
+          | (($p[0] + "Z") | fromdateiso8601) * 1000000 + ((($p[1] // "") + "000000")[0:6] | tonumber)')"; done)
+      awk -v pids="$pids" -v keys="$keys" 'BEGIN { n = split(pids, a, " "); for (i = 1; i <= n; i++) k[a[i]] = 1
+          n = split(keys, b, " "); for (i = 1; i <= n; i++) full[b[i]] = 1 }
         $1 == "PID" || ($1 in k)' "$RUN_DIR/logs/$seq.out" >"$EVIDENCE/$seq-$name.out"
     fi
     echo "(scan output reduced to this run's fixture pids)" >>"$EVIDENCE/$seq-$name.err"
@@ -421,14 +426,19 @@ cmd_cli() {
     # The agent view lists every agent process on the host. Keep only this
     # run's live fixtures in the evidence: entries, top lists, agent:<pid>
     # alert subjects and events. Harness totals carry no identities and stay.
+    # Identity keys are <pid>:<start in microseconds>, matched in full so a
+    # subject of an earlier process whose pid a fixture reused is not kept.
     local pids="" fj
     for a in $(fixture_pids); do live_fixture "$a" && pids="$pids $a"; done
     if [ "$PARSED_JSON" = 1 ]; then
-      fj=$(printf '%s\n' $pids | awk 'NF {printf "%s\"%s\"", (n++ ? "," : ""), $1}')
-      jq $([ "$PARSED_CMD" = watch ] && echo -c) --argjson f "[$fj]" '
-        def fx($k): ($k | tostring | split(":")[0]) as $p | any($f[]; . == $p);
+      fj=$(awk -F'\t' -v pids=" $pids " 'index(pids, " " $2 " ") {split($3, a, "|"); printf "%s{\"pid\":%s,\"start\":\"%s\"}", (n++ ? "," : ""), $2, a[1]}' "$RUN_DIR/fixtures.tsv")
+      jq $([ "$PARSED_CMD" = watch ] && echo -c) --argjson fx "[$fj]" '
+        def us($t): ($t | rtrimstr("Z") | split(".")) as $p
+          | (($p[0] + "Z") | fromdateiso8601) * 1000000 + ((($p[1] // "") + "000000")[0:6] | tonumber);
+        ([$fx[] | "\(.pid):\(us(.start))"]) as $f
+        | def fx($k): ($k | tostring) as $s | any($f[]; . == $s);
         def agentkey($s): ($s | startswith("agent:"));
-        (if .sample.agents.entries then .sample.agents.entries |= map(select(fx(.identity.pid))) else . end)
+        (if .sample.agents.entries then .sample.agents.entries |= map(select(fx("\(.identity.pid):\(.identity.start_us)"))) else . end)
         | (if .sample.agents.top_rss then .sample.agents.top_rss |= map(select(fx(.))) else . end)
         | (if .sample.agents.top_cpu then .sample.agents.top_cpu |= map(select(fx(.))) else . end)
         | (if .sample.agents.top_files then .sample.agents.top_files |= map(select(fx(.))) else . end)
@@ -447,9 +457,13 @@ cmd_cli() {
           if (skip && line ~ /^            /) next
           skip = 0
           other = 0; rest = line
-          while (match(rest, /\(pid [0-9]+\)|agent:[0-9]+:|--runaway [0-9]+/)) {
-            t = substr(rest, RSTART, RLENGTH); gsub(/[^0-9:]/, "", t); sub(/^:/, "", t); split(t, q, ":")
-            if (!(q[1] in k)) other = 1
+          # agent:<pid>:<start> must match a fixture identity in full; (pid N)
+          # and --runaway N name a process of this sample, so a live fixture
+          # pid is enough.
+          while (match(rest, /\(pid [0-9]+\)|agent:[0-9]+:[0-9]+|--runaway [0-9]+/)) {
+            t = substr(rest, RSTART, RLENGTH)
+            if (t ~ /^agent:/) { if (!(substr(t, 7) in full)) other = 1 }
+            else { gsub(/[^0-9]/, "", t); if (!(t in k)) other = 1 }
             rest = substr(rest, RSTART + RLENGTH)
           }
           if (!other) { print line; next }

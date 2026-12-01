@@ -3,8 +3,9 @@
 `status` shows one read-only sample of host pressure and agent processes, with an alert state
 per subject, and `watch` samples in the foreground, recording each sample to history in the
 state directory. Nothing is reclaimed, restarted, planned or sent anywhere, and no host
-workload is signalled; the only signals go to the command's own read-only helpers when their
-time limit expires.
+workload is signalled. The only signals go to the command's own read-only helper children:
+when one exceeds its time limit or output cap, or when the command is interrupted while
+sampling.
 
 ## Sub-features
 
@@ -38,8 +39,10 @@ time limit expires.
 Preconditions:
 
 - A launched run.
-- For agent flags: a `hog` fixture and an `orphan` fixture, 6 s old, and a run policy that lowers
-  the runaway thresholds, written under the run directory:
+- For agent flags: macOS (on Linux the fixtures are not runaway candidates, as for the
+  orphan-candidate e2e tests, so skip this recipe and report it with that reason), a `hog`
+  fixture and an `orphan` fixture, 6 s old, and a run policy that lowers the runaway
+  thresholds, written under the run directory:
 
   ```sh
   EV=$($V evidence); RD=$(dirname "$(dirname "$EV")")/runs/$(basename "$EV")
