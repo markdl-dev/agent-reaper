@@ -87,6 +87,11 @@ func (r *Recorder) Record(s Sample, eval Evaluator) RecordResult {
 	if rec.Events == nil {
 		rec.Events = []alert.Event{}
 	}
+	// Never append a record the readers would reject: that would stop all
+	// later recording (collection and history validation must agree).
+	if !validRecord(rec) {
+		return RecordResult{Reason: "sample failed history validation; not recorded"}
+	}
 	line, err := json.Marshal(rec)
 	if err != nil {
 		return RecordResult{Reason: "cannot encode record: " + err.Error()}

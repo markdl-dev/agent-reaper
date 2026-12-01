@@ -581,8 +581,7 @@ func TestRecordBoundaryMatrix(t *testing.T) {
 		{"wired above physical", func(r *Record) { r.Sample.Memory.Wired = Num(20e9) }},
 		{"swap used above total", func(r *Record) { r.Sample.Swap.Used = Num(5e9) }},
 		{"negative swapouts", func(r *Record) { r.Sample.Swap.Swapouts = Num(-1) }},
-		{"open files above limit", func(r *Record) { r.Sample.OpenFiles.Used = Num(2000) }},
-		{"open files share above 1", func(r *Record) { r.Sample.OpenFiles.Share = Num(1.01) }},
+		{"open files share negative", func(r *Record) { r.Sample.OpenFiles.Share = Num(-0.1) }},
 		{"non-finite value", func(r *Record) { r.Sample.Swap.Total = Num(math.Inf(1)) }},
 		{"invalid pressure", func(r *Record) { r.Sample.Memory.Pressure = Cat("purple") }},
 		{"numeric metric as text", func(r *Record) { r.Sample.Swap.Swapouts = Cat("11") }},
@@ -607,5 +606,29 @@ func TestNonOKValueSchema(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(`{"availability":"unavailable","reason":"denied"}`), &v); err != nil || v.Reason != "denied" {
 		t.Fatalf("valid non-ok = %+v %v", v, err)
+	}
+}
+
+// Fresh-cycle pass 3: a truthful sample with open files above a lowered limit
+// is recorded and stays valid history; a sample the readers would reject is
+// never appended.
+func TestCollectionAndValidationAgree(t *testing.T) {
+	d := privateState(t)
+	r := recorder(d)
+	s := at(0)
+	s.OpenFiles = OpenFiles{Num(1200), Num(1000), Num(1.2)}
+	if res := r.Record(s, fixed(loadObs(1))); !res.Recorded {
+		t.Fatalf("over-limit open files = %+v", res)
+	}
+	if res := r.Record(at(1), fixed(loadObs(1))); !res.Recorded {
+		t.Fatalf("recording stopped after an over-limit sample: %+v", res)
+	}
+	bad := at(2)
+	bad.Swap.Used = Num(9e9) // above total: impossible
+	if res := r.Record(bad, fixed(loadObs(1))); res.Recorded || !strings.Contains(res.Reason, "failed history validation") {
+		t.Fatalf("invalid sample = %+v", res)
+	}
+	if res := r.Record(at(3), fixed(loadObs(1))); !res.Recorded {
+		t.Fatalf("recording stopped after a refused sample: %+v", res)
 	}
 }

@@ -175,6 +175,10 @@ var (
 // rangeOf returns the boundary for a metric name (data-model.md Sample): shares
 // and CPU use are ratios; loads, bytes and counts are non-negative.
 func rangeOf(name string) metricRange {
+	if name == "open_files.share" {
+		// Usage can genuinely exceed a lowered system limit.
+		return nonNegative
+	}
 	if name == "cpu_use" || strings.HasSuffix(name, "_share") || strings.HasSuffix(name, ".share") {
 		return ratio
 	}
@@ -204,8 +208,7 @@ func validMetrics(s Sample) bool {
 		}
 	}
 	le := func(a, b Value) bool { return !a.OK() || !b.OK() || a.Num <= b.Num }
-	if !le(s.Swap.Used, s.Swap.Total) || !le(s.Memory.Available, s.Memory.Physical) || !le(s.Memory.Wired, s.Memory.Physical) ||
-		!le(s.OpenFiles.Used, s.OpenFiles.Limit) {
+	if !le(s.Swap.Used, s.Swap.Total) || !le(s.Memory.Available, s.Memory.Physical) || !le(s.Memory.Wired, s.Memory.Physical) {
 		return false
 	}
 	for _, f := range s.Filesystems {
