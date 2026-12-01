@@ -41,7 +41,7 @@ Preconditions:
 
   ```sh
   EV=$($V evidence); RD=$(dirname "$(dirname "$EV")")/runs/$(basename "$EV")
-  printf 'version = 1\n[classify]\ngrace_period = "5s"\n[cleanup.runaway]\nrss_mib = 64\n' >"$RD/agents.toml"
+  printf 'version = 1\n[classify]\ngrace_period = "5s"\n[cleanup.runaway]\nrss_mib = 64\ncpu_percent = 10.0\n' >"$RD/agents.toml"
   ```
 
   The run directory is `.verify/runs/<run>` next to `.verify/evidence/<run>`. In `$V cli`
@@ -56,16 +56,16 @@ Preconditions:
   and `.sample.agents.files_measured` is at most 100.
 - **Agent flags.** With the `hog` and `orphan` fixtures and the policy above, run `$V cli --
   status --json --policy @RUN_DIR@/agents.toml --state-dir @STATE@`. The `hog` entry has flags
-  `rss` and `high_cpu`, `exceeded` contains `rss ≥ 64 MiB`, `candidate` is `runaway_candidate`,
-  `suggestion` is `agent-reaper plan --runaway <hog pid>` and `mode_permits` is false. In the
-  text form the same command appears, with "the runaways category is in report mode". No entry
-  other than a runaway candidate carries a plan command. `$V signals` shows every fixture alive
-  with `signals: none`.
+  `rss` and `high_cpu`, `exceeded` contains `rss ≥ 64 MiB` and `cpu ≥ 10%`, `candidate` is
+  `runaway_candidate`, `suggestion` is `agent-reaper plan --runaway <hog pid>` and
+  `mode_permits` is false. In the text form the same command appears, with "the runaways
+  category is in report mode". No entry other than a runaway candidate carries a plan command.
+  `$V signals` shows every fixture alive with `signals: none`.
 - **Watch.** Run `$V cli -- watch --interval 10s --count 2 --state-dir @STATE@`. Exit 0 and two
   sample lines, each with `agents N flagged`. `$V state after-watch` lists `./samples/` files
   with mode `-rw-------`, and no `plans` or `audit.jsonl`. The history records hold
-  `"agents"` with identities, harness, RSS, CPU and open files only, never `suggestion`,
-  `candidate_reason`, `name` or `runaways_mode`.
+  `"agents"` with identities, harness, protection (when protected), RSS, CPU and open files
+  only, never `suggestion`, `candidate_reason`, `name` or `runaways_mode`.
 - **History in status.** Run `$V cli -- status --state-dir @STATE@`. The `History:` line reports
   the recorded samples.
 
