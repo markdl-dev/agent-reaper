@@ -100,3 +100,39 @@ func TestKernelZoneRateUnknownKeepsSubjectUnknown(t *testing.T) {
 		t.Fatalf("count over its threshold with unknown rate = %+v, want warning", o)
 	}
 }
+
+// Nothing is carried from stale alert state (another boot, or too old).
+func TestAgentCarryIgnoresStaleState(t *testing.T) {
+	pol := agentPolicy()
+	s := healthy()
+	s.Agents = &AgentView{Avail: Unavailable, Reason: "time budget"}
+	v := Evaluate(pol, s, agentState(alert.Warning, s.Time.Add(-24*time.Hour)), time.Minute)
+	if _, ok := v.State.Subjects["agent:7:1"]; ok || len(v.Transitions) != 0 && v.Transitions[0].Subject == "agent:7:1" {
+		t.Fatalf("stale agent subject carried: %+v %+v", v.State.Subjects["agent:7:1"], v.Transitions)
+	}
+	for _, o := range v.Observations {
+		if o.Subject == "agent:7:1" {
+			t.Fatal("observation derived from stale state")
+		}
+	}
+}
+
+// An exec in place (same pid and start time, new executable) starts a new
+// persistence streak.
+func TestPersistenceRequiresSameExecutable(t *testing.T) {
+	cur := cpuSample(t0, 1, map[int]float64{7: 1.5})
+	cur.Agents.Entries[0].Identity.ExeHash = "new"
+	past := series(1, 0.95, 5*time.Minute, 3)
+	for i := range past {
+		past[i].Agents.Entries[0].Identity.ExeHash = "old"
+	}
+	if persistent(cur, past)[AgentIdentity{PID: 7, StartUS: 1}.Key()] {
+		t.Fatal("persistence carried across an exec in place")
+	}
+	for i := range past {
+		past[i].Agents.Entries[0].Identity.ExeHash = "new"
+	}
+	if !persistent(cur, past)[AgentIdentity{PID: 7, StartUS: 1}.Key()] {
+		t.Fatal("same executable: want persistent")
+	}
+}

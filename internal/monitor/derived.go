@@ -151,7 +151,8 @@ func overCPU(cores, thresholdPct float64) bool { return cores*100 >= thresholdPc
 // PersistentHighCPU returns the identity keys of current agent entries at or
 // over the CPU threshold whose recorded history shows persistence (FR-015):
 // recorded samples of the same identity (pid and start time, so PID reuse
-// starts afresh) span at least persistence, each over the threshold, with no
+// starts afresh; an exec in place, with a new executable hash, also does)
+// span at least persistence, each over the threshold, with no
 // two consecutive samples further apart than maxGap. A recorded sample whose
 // agent view was available but lacks the identity counts as below the
 // threshold; a sample without an available agent view is skipped, so the gap
@@ -178,8 +179,10 @@ func PersistentHighCPU(cur Sample, past []Sample, thresholdPct float64, persiste
 			if last.Sub(p.Time) > maxGap {
 				break
 			}
+			// The same identity includes the same executable: an exec in place
+			// keeps pid and start time but starts a new streak.
 			pe, ok := p.Agents.Entry(key)
-			if !ok || !pe.CPUCores.OK() || !overCPU(pe.CPUCores.Num, thresholdPct) {
+			if !ok || pe.Identity.ExeHash != e.Identity.ExeHash || !pe.CPUCores.OK() || !overCPU(pe.CPUCores.Num, thresholdPct) {
 				break
 			}
 			start, last = p.Time, p.Time

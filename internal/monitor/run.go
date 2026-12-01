@@ -100,8 +100,11 @@ func Evaluate(p *policy.Policy, s Sample, hv HistoryView, interval time.Duration
 	}
 	obs := Observe(s, d, p.Monitor.Thresholds, p.Monitor.RecoveryMargin)
 	prev := hv.LatestState()
-	obs = append(obs, carryAgentSubjects(prev, s, obs)...)
 	stale := alert.IsStale(Params(p), prev, alert.Clock{Now: s.Time, Boot: s.Boot, Interval: interval})
+	if !stale {
+		// Stale state is ignored by alert.Evaluate; nothing is carried from it.
+		obs = append(obs, carryAgentSubjects(prev, s, obs)...)
+	}
 	st, ev := alert.Evaluate(Params(p), prev, obs, alert.Clock{Now: s.Time, Boot: s.Boot, Interval: interval})
 	return View{Sample: s, Derived: d, Observations: obs, State: st, Transitions: ev, Overall: alert.Overall(st),
 		History: hv, Stale: stale, Settings: p.Monitor.NonDefault()}
