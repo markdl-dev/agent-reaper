@@ -2,7 +2,9 @@
 
 `status` shows one read-only sample of host pressure and agent processes, with an alert state
 per subject, and `watch` samples in the foreground, recording each sample to history in the
-state directory. Nothing is reclaimed, restarted, planned, signalled or sent anywhere.
+state directory. Nothing is reclaimed, restarted, planned or sent anywhere, and no host
+workload is signalled; the only signals go to the command's own read-only helpers when their
+time limit expires.
 
 ## Sub-features
 
@@ -77,8 +79,11 @@ Preconditions:
   `unknown`.
 - Fill rate and time-to-full need recorded history older than a third of `rate_window` (20 min
   by default). A short run shows `insufficient history`, which is correct.
-- The agent view covers every agent process on the host, not only fixtures. Assert on fixture
-  pids only, and never copy other processes' entries into evidence notes.
+- The agent view covers every agent process on the host, not only fixtures. `$V cli` reduces
+  what it stores and prints to this run's fixtures: JSON entries, top lists, `agent:<pid>`
+  states and events; in text, other processes' lines are dropped and a top list that names one
+  shows `[withheld: includes processes outside this run]`. Harness totals are host-wide counts
+  without identities and stay. Assert on fixture pids only.
 - An idle orphan over a threshold is reported as planned in the `orphans` category, with no
   `--runaway` command; only a busy process (the `hog` kind) is a runaway candidate.
 - Lowering thresholds flags many real host processes too and adds `agent:<pid>:<start>`

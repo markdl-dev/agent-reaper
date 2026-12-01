@@ -34,9 +34,10 @@ before driving a feature.
   default behavior.
 - Stop only processes this run started. `cleanup` signals a fixture only when
   its pid, start time and executable still match. Never kill by name or pattern.
-- Evidence must not contain secrets. `scan` output is reduced to the run's
-  fixture pids before it is stored. Do not copy other host processes into
-  evidence.
+- Evidence must not contain secrets. `scan` output, and the agent view in
+  `status` and `watch` output (entries, top lists, `agent:<pid>` alert
+  subjects and events), are reduced to the run's fixture pids before they are
+  stored and shown. Do not copy other host processes into evidence.
 
 ## Helper
 

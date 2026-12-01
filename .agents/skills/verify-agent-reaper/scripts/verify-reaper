@@ -417,6 +417,41 @@ cmd_cli() {
         $1 == "PID" || ($1 in k)' "$RUN_DIR/logs/$seq.out" >"$EVIDENCE/$seq-$name.out"
     fi
     echo "(scan output reduced to this run's fixture pids)" >>"$EVIDENCE/$seq-$name.err"
+  elif [ "$PARSED_CMD" = status ] || [ "$PARSED_CMD" = watch ]; then
+    # The agent view lists every agent process on the host. Keep only this
+    # run's live fixtures in the evidence: entries, top lists, agent:<pid>
+    # alert subjects and events. Harness totals carry no identities and stay.
+    local pids="" fj
+    for a in $(fixture_pids); do live_fixture "$a" && pids="$pids $a"; done
+    if [ "$PARSED_JSON" = 1 ]; then
+      fj=$(printf '%s\n' $pids | awk 'NF {printf "%s\"%s\"", (n++ ? "," : ""), $1}')
+      jq $([ "$PARSED_CMD" = watch ] && echo -c) --argjson f "[$fj]" '
+        def fx($k): ($k | tostring | split(":")[0]) as $p | any($f[]; . == $p);
+        def agentkey($s): ($s | startswith("agent:"));
+        (if .sample.agents.entries then .sample.agents.entries |= map(select(fx(.identity.pid))) else . end)
+        | (if .sample.agents.top_rss then .sample.agents.top_rss |= map(select(fx(.))) else . end)
+        | (if .sample.agents.top_cpu then .sample.agents.top_cpu |= map(select(fx(.))) else . end)
+        | (if .sample.agents.top_files then .sample.agents.top_files |= map(select(fx(.))) else . end)
+        | (if .derived.persistent_high_cpu then .derived.persistent_high_cpu |= map(select(fx(.))) else . end)
+        | (if .states then .states |= with_entries(select((agentkey(.key) | not) or fx(.key | ltrimstr("agent:")))) else . end)
+        | (if .transitions then .transitions |= map(select((agentkey(.subject) | not) or fx(.subject | ltrimstr("agent:")))) else . end)
+        | (if .events then .events |= map(select((agentkey(.subject) | not) or fx(.subject | ltrimstr("agent:")))) else . end)' \
+        "$RUN_DIR/logs/$seq.out" >"$EVIDENCE/$seq-$name.out" 2>/dev/null ||
+        echo "(stdout was not JSON; $(wc -c <"$RUN_DIR/logs/$seq.out" | tr -d ' ') bytes not stored)" >"$EVIDENCE/$seq-$name.out"
+    else
+      awk -v pids="$pids" 'BEGIN { n = split(pids, a, " "); for (i = 1; i <= n; i++) k[a[i]] = 1 }
+        {
+          line = $0; other = 0; rest = line
+          while (match(rest, /\(pid [0-9]+\)|agent:[0-9]+:/)) {
+            t = substr(rest, RSTART, RLENGTH); gsub(/[^0-9:]/, "", t); sub(/^:/, "", t); split(t, q, ":")
+            if (!(q[1] in k)) other = 1
+            rest = substr(rest, RSTART + RLENGTH)
+          }
+          if (!other) { print line; next }
+          if (match(line, /^ +top (memory|cpu|files):/)) { print substr(line, 1, RLENGTH) " [withheld: includes processes outside this run]"; next }
+        }' "$RUN_DIR/logs/$seq.out" >"$EVIDENCE/$seq-$name.out"
+    fi
+    echo "(agent view reduced to this run's fixture pids)" >>"$EVIDENCE/$seq-$name.err"
   elif [ "$PARSED_CMD" = explain ] && [ $missing_only = 0 ] && [ "$code" = 0 ] && ! live_fixture "$PARSED_ARG1"; then
     # The fixture's identity no longer matches: the output may describe a
     # process that reused the pid; never keep it.
