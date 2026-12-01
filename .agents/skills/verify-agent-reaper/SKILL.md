@@ -127,7 +127,7 @@ $V doctor
 Read-only. Exit 0 when: the binary exists and prints its version, the checkout
 is still at the head that was built, the state directory is mode 0700, and
 `agent-reaper doctor` exits 0. It prints every `partial` and `unavailable`
-doctor row, keeps the full doctor output as `doctor-<time>.txt` in the
+doctor row, keeps the full doctor output as `doctor-NNN.txt` in the
 evidence, and lists each fixture as alive or gone. A
 `WARN checkout moved` line means relaunch before verifying the new code.
 `partial` and `unavailable` doctor rows are normal (for example
@@ -165,7 +165,8 @@ Everything goes to `.verify/evidence/<run>/` and survives `cleanup`:
 - `NNN-<command>.cmd|out|err|exit`: every `cli` call, numbered in order.
 - `fixtures.tsv`: label, pid, start time, executable and ps start time of each
   fixture.
-- `guard.txt`, `signals-*.txt`, `cleanup.txt`, and the run policies.
+- `doctor-NNN.txt`, `guard.txt`, `signals-NNN.txt`, `state-<tag>.txt`,
+  `cleanup.txt`, and the run policies.
 
 Proof standards:
 

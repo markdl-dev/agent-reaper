@@ -44,6 +44,17 @@ reaper_env() {
   env -i PATH=/usr/bin:/bin HOME="$RUN_HOME" XDG_CONFIG_HOME="$RUN_HOME/cfg" XDG_STATE_HOME="$RUN_HOME/state" "$@"
 }
 
+# evidence_name <prefix>: a new, unused evidence file <prefix>-NNN.txt
+# (created empty, so concurrent callers never get the same name).
+evidence_name() {
+  local i=1 f
+  while :; do
+    f=$EVIDENCE/$1-$(printf '%03d' $i).txt
+    ( set -o noclobber; : >"$f" ) 2>/dev/null && { echo "$f"; return; }
+    i=$((i + 1))
+  done
+}
+
 next_seq() {
   local n
   n=$(find "$EVIDENCE" -maxdepth 1 -name '[0-9][0-9][0-9]-*.cmd' | wc -l | tr -d ' ')
@@ -210,7 +221,8 @@ cmd_doctor() {
   grep '^merged:' "$EVIDENCE/checkout.txt"
   [ "$(stat -c %a "$STATE_DIR" 2>/dev/null || stat -f %Lp "$STATE_DIR")" = 700 ] && echo "ok   state dir $STATE_DIR is private" ||
     { echo "FAIL state dir not mode 0700"; ok=0; }
-  local d=$EVIDENCE/doctor-$(date -u +%H%M%S).txt
+  local d
+  d=$(evidence_name doctor)
   if reaper_env "$BIN" doctor --state-dir "$STATE_DIR" >"$d" 2>&1; then
     echo "ok   agent-reaper doctor exit 0 ($(grep -c '^available' "$d") available, $(grep -c '^partial' "$d") partial, $(grep -c '^unavailable' "$d") unavailable; full output: $d)"
   else
@@ -429,7 +441,7 @@ cmd_signals() {
     [ "$(identity "$pid")" = "$ident" ] && state=alive
     [ -f "$RUN_DIR/logs/$label.signals" ] && sig=$(tr '\n' ' ' <"$RUN_DIR/logs/$label.signals")
     printf '%s\tpid %s\t%s\tsignals: %s\n' "$label" "$pid" "$state" "${sig:-none}"
-  done <"$RUN_DIR/fixtures.tsv" | tee "$EVIDENCE/signals-$(date -u +%H%M%S).txt"
+  done <"$RUN_DIR/fixtures.tsv" | tee "$(evidence_name signals)"
 }
 
 # cleanup: stop only this run's fixtures whose identity is unchanged, then
@@ -453,7 +465,8 @@ cmd_cleanup() {
     done <"$RUN_DIR/fixtures.tsv"
   } | tee "$EVIDENCE/cleanup.txt"
   rm -rf "$RUN_DIR"
-  [ "$(cat "$VERIFY_ROOT/current" 2>/dev/null)" = "$RUN" ] && rm -f "$VERIFY_ROOT/current"
+  # `current` is left alone: deleting it could race with a parallel launch, and
+  # a pointer to a cleaned-up run only makes later commands say so.
   echo "run scratch removed; evidence kept at $EVIDENCE"
   ls "$EVIDENCE" >/dev/null
 }
