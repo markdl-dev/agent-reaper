@@ -102,14 +102,22 @@ parse_command() {
 # flag_values <name>: the values given for a value flag, one per line.
 flag_values() { printf '%s' "$PARSED_FLAGS" | awk -F'\t' -v n="$1" '$1==n {print $2}'; }
 
+# live_fixture <pid>: the pid is a fixture of this run whose recorded,
+# non-empty identity still matches the live process (a reused pid fails).
+live_fixture() {
+  local rec
+  rec=$(awk -F'\t' -v p="$1" '$2==p {print $3; exit}' "$RUN_DIR/fixtures.tsv")
+  [ -n "$rec" ] && [ "$(identity "$1")" = "$rec" ]
+}
+
 # check_fixture_pids <flag>: every comma-separated pid given with the flag is
-# a fixture of this run; prints how many were given.
+# a live fixture of this run; prints how many were given.
 check_fixture_pids() {
   local v pid n=0
   for v in $(flag_values "$1"); do
     for pid in ${v//,/ }; do
-      awk -F'\t' -v p="$pid" '$2==p {f=1} END {exit !f}' "$RUN_DIR/fixtures.tsv" ||
-        die "refused: --$1 $pid is not a fixture of run $RUN; nothing was run"
+      live_fixture "$pid" ||
+        die "refused: --$1 $pid is not a live fixture of run $RUN (unknown pid or changed identity); nothing was run"
       n=$((n + 1))
     done
   done
@@ -242,9 +250,11 @@ cmd_cli() {
   fi
   # explain prints one process's details: only this run's fixtures, or a pid
   # that does not exist (to verify the not-found path).
-  if [ "$PARSED_CMD" = explain ] && [ -n "$PARSED_ARG1" ] && kill -0 "$PARSED_ARG1" 2>/dev/null; then
-    awk -F'\t' -v p="$PARSED_ARG1" '$2==p {f=1} END {exit !f}' "$RUN_DIR/fixtures.tsv" ||
-      die "refused: explain $PARSED_ARG1 is a live process that is not a fixture of run $RUN; nothing was run"
+  # Existence comes from ps, which also sees other users' processes (kill -0
+  # would fail with EPERM for them).
+  if [ "$PARSED_CMD" = explain ] && [ -n "$PARSED_ARG1" ] && ps -p "$PARSED_ARG1" >/dev/null 2>&1; then
+    live_fixture "$PARSED_ARG1" ||
+      die "refused: explain $PARSED_ARG1 is a live process that is not a live fixture of run $RUN; nothing was run"
   fi
   if [ "$PARSED_CMD" = apply ]; then
     # Every apply goes through the guard first; a refusal runs nothing.
