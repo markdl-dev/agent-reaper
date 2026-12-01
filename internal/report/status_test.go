@@ -166,3 +166,90 @@ func TestKernelZoneLabelNoRestartAdvice(t *testing.T) {
 		}
 	}
 }
+
+func agentsView() monitor.View {
+	v := view(false)
+	no, yes := false, true
+	key := func(pid int) string { return monitor.AgentIdentity{PID: pid, StartUS: 1}.Key() }
+	e := func(pid int, flags []string, cand, reason, sugg string, permits *bool) monitor.AgentEntry {
+		return monitor.AgentEntry{Identity: monitor.AgentIdentity{PID: pid, StartUS: 1}, Name: "node", Harness: "claude-code",
+			RSS: monitor.Num(512 << 20), CPUCores: monitor.Num(0.1), OpenFiles: monitor.Missing(monitor.NotMeasured),
+			Flags: flags, Exceeded: []string{"rss ≥ 64 MiB"}, Candidate: cand, CandidateReason: reason, Suggestion: sugg, ModePermits: permits}
+	}
+	v.Sample.Agents = &monitor.AgentView{Avail: monitor.Avail, RunawaysMode: "report",
+		Harnesses: []monitor.HarnessTotal{{Harness: "claude-code", Processes: 3, Sessions: 1, RSS: monitor.Num(1 << 30)}},
+		TopRSS:    []string{key(1)}, TopCPU: []string{}, TopFiles: []string{},
+		Entries: []monitor.AgentEntry{
+			e(1, []string{monitor.FlagRSS}, monitor.CandidateRunaway, "meets …; plan re-checks it over its own stability window", "agent-reaper plan --runaway 1", &no),
+			e(2, []string{monitor.FlagRSS}, monitor.CandidateProtected, "protected (harness-supervised)", "use the owning harness's own controls (claude-code)", nil),
+			e(3, []string{monitor.FlagRSS}, monitor.CandidateNone, "has a terminal", "", nil),
+			e(4, []string{monitor.FlagHighCPU}, monitor.CandidateRunaway, "x", "agent-reaper plan --runaway 4", &yes),
+		}}
+	return v
+}
+
+// FR-012…FR-016: the agent section shows totals, top lists, and per flagged
+// process the matching advice; plain high CPU is not shown as a runaway.
+func TestAgentSectionText(t *testing.T) {
+	var b bytes.Buffer
+	if err := WriteStatusText(&b, agentsView(), ""); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	for _, want := range []string{
+		"AGENTS    claude-code 3 procs, 1 sessions, 1.0 GiB",
+		"top memory: node (pid 1) 512 MiB",
+		"runaway candidate: agent-reaper plan --runaway 1",
+		"the runaways category is in report mode; it must be in plan or apply mode",
+		"re-checks",
+		"protected (harness-supervised): use the owning harness's own controls (claude-code)",
+		"not a runaway candidate: has a terminal",
+		"high CPU (not persistent, not a runaway flag): node (pid 4)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "--runaway 4") {
+		t.Errorf("plain high CPU got a plan command:\n%s", out)
+	}
+	if n := strings.Count(out, "agent-reaper plan"); n != 1 {
+		t.Errorf("%d plan commands, want 1:\n%s", n, out)
+	}
+
+	v := view(false)
+	v.Sample.Agents = &monitor.AgentView{Avail: monitor.Unavailable, Reason: "time budget"}
+	b.Reset()
+	_ = WriteStatusText(&b, v, "")
+	if !strings.Contains(b.String(), "AGENTS    unavailable (time budget)") {
+		t.Errorf("unavailable view:\n%s", b.String())
+	}
+	b.Reset()
+	_ = WriteWatchLine(&b, agentsView(), "")
+	if !strings.Contains(b.String(), "agents 3 flagged") {
+		t.Errorf("watch line: %s", b.String())
+	}
+}
+
+func TestAgentSectionJSON(t *testing.T) {
+	var b bytes.Buffer
+	if err := WriteStatusJSON(&b, agentsView(), ""); err != nil {
+		t.Fatal(err)
+	}
+	var d struct {
+		Sample struct {
+			Agents struct {
+				Entries []struct {
+					Suggestion  string `json:"suggestion"`
+					ModePermits *bool  `json:"mode_permits"`
+				} `json:"entries"`
+			} `json:"agents"`
+		} `json:"sample"`
+	}
+	if err := json.Unmarshal(b.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if es := d.Sample.Agents.Entries; len(es) != 4 || es[0].Suggestion != "agent-reaper plan --runaway 1" || es[0].ModePermits == nil {
+		t.Errorf("agents JSON: %+v", d.Sample.Agents)
+	}
+}

@@ -216,6 +216,44 @@ func validMetrics(s Sample) bool {
 			return false
 		}
 	}
+	return validAgents(s.Agents)
+}
+
+// validAgents checks a recorded agent view: a known availability and, for
+// each entry, a positive pid and non-negative finite numbers.
+func validAgents(v *AgentView) bool {
+	if v == nil {
+		return true
+	}
+	switch v.Avail {
+	case Avail:
+	case Unavailable:
+		return v.Reason != ""
+	default:
+		return false
+	}
+	if v.FilesMeasured < 0 {
+		return false
+	}
+	num := func(x Value) bool {
+		switch x.Avail {
+		case Avail:
+			return x.Text == "" && !math.IsNaN(x.Num) && !math.IsInf(x.Num, 0) && x.Num >= 0
+		case Unavailable:
+			return x.Reason != ""
+		}
+		return false
+	}
+	for _, h := range v.Harnesses {
+		if h.Harness == "" || h.Processes < 0 || h.Sessions < 0 || !num(h.RSS) {
+			return false
+		}
+	}
+	for _, e := range v.Entries {
+		if e.Identity.PID <= 0 || e.Harness == "" || !num(e.RSS) || !num(e.CPUCores) || !num(e.OpenFiles) {
+			return false
+		}
+	}
 	return true
 }
 

@@ -94,6 +94,10 @@ type View struct {
 func Evaluate(p *policy.Policy, s Sample, hv HistoryView, interval time.Duration) View {
 	d := Derive(s, hv.Samples, p.Monitor.RateWindow)
 	d.Skipped += hv.Skipped
+	if s.Agents != nil {
+		d.PersistentHighCPU = PersistentHighCPU(s, hv.Samples, p.Cleanup.RunawayCPUPercent, p.Monitor.Persistence, p.Monitor.MaxGap)
+		s.Agents = applyPersistence(s.Agents, d.PersistentHighCPU)
+	}
 	obs := Observe(s, d, p.Monitor.Thresholds, p.Monitor.RecoveryMargin)
 	prev := hv.LatestState()
 	stale := alert.IsStale(Params(p), prev, alert.Clock{Now: s.Time, Boot: s.Boot, Interval: interval})

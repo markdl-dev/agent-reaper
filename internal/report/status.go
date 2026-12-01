@@ -324,6 +324,7 @@ func WriteStatusText(w io.Writer, v monitor.View, home string) error {
 		fmt.Fprintf(&b, "%-9s %-60s %s\n", "KERNEL", r.String(txt), st)
 		fmt.Fprintf(&b, "%-9s [%s]\n", "", monitor.KernelZoneLabel)
 	}
+	writeAgents(&b, r, v)
 	writeEvents(&b, r, "TRANSITIONS (this sample)", v.Transitions, !v.Recorded)
 	writeEvents(&b, r, "RECENT ALERTS (recorded)", monitor.RecentEvents(v.History, 10), false)
 	if len(v.History.Refused) > 0 {
@@ -407,6 +408,19 @@ func WriteWatchLine(w io.Writer, v monitor.View, home string) error {
 			parts = append(parts, "[history cap cannot be met]")
 		}
 	}
+	if a := s.Agents; a != nil {
+		if a.Avail != monitor.Avail {
+			parts = append(parts, "agents unavailable")
+		} else {
+			n := 0
+			for _, e := range a.Entries {
+				if e.Flagged() {
+					n++
+				}
+			}
+			parts = append(parts, fmt.Sprintf("agents %d flagged", n))
+		}
+	}
 	if s.Overrun {
 		parts = append(parts, "[overrun: "+strings.Join(s.BudgetReasons, ",")+"]")
 	}
@@ -417,4 +431,102 @@ func WriteWatchLine(w io.Writer, v monitor.View, home string) error {
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+func cores(x float64) string { return fmt.Sprintf("%.2f cores", x) }
+
+func count(x float64) string { return fmt.Sprintf("%.0f", x) }
+
+// writeAgents renders the agent-process section (FR-012…FR-016): harness
+// totals, the top lists, and each flagged or high-CPU process with its
+// suggestion. Suggestions are text only; nothing is planned or signalled.
+func writeAgents(b *strings.Builder, r *redact.Redactor, v monitor.View) {
+	a := v.Sample.Agents
+	if a == nil {
+		return
+	}
+	if a.Avail != monitor.Avail {
+		fmt.Fprintf(b, "%-9s %s\n", "AGENTS", r.String("unavailable ("+a.Reason+")"))
+		return
+	}
+	var totals []string
+	for _, h := range a.Harnesses {
+		t := fmt.Sprintf("%s %d procs, %d sessions, %s", h.Harness, h.Processes, h.Sessions, show(h.RSS, bytesH))
+		if h.RSSUnread > 0 {
+			t += fmt.Sprintf(" (%d unread)", h.RSSUnread)
+		}
+		totals = append(totals, t)
+	}
+	if len(totals) == 0 {
+		totals = []string{"no agent processes"}
+	}
+	fmt.Fprintf(b, "%-9s %s\n", "AGENTS", r.String(strings.Join(totals, " | ")))
+	label := func(e monitor.AgentEntry) string { return fmt.Sprintf("%s (pid %d)", e.Name, e.Identity.PID) }
+	top := func(title string, keys []string, val func(monitor.AgentEntry) string) {
+		if len(keys) == 0 {
+			return
+		}
+		var items []string
+		for _, k := range keys {
+			if e, ok := a.Entry(k); ok {
+				items = append(items, label(e)+" "+val(e))
+			}
+		}
+		fmt.Fprintf(b, "%-9s %s: %s\n", "", title, r.String(strings.Join(items, ", ")))
+	}
+	top("top memory", a.TopRSS, func(e monitor.AgentEntry) string { return show(e.RSS, bytesH) })
+	top("top cpu", a.TopCPU, func(e monitor.AgentEntry) string { return show(e.CPUCores, cores) })
+	top("top files", a.TopFiles, func(e monitor.AgentEntry) string { return show(e.OpenFiles, count) })
+	fmt.Fprintf(b, "%-9s open files measured for %d processes (monitor.fd_cap)\n", "", a.FilesMeasured)
+	var flagged, hot []monitor.AgentEntry
+	for _, e := range a.Entries {
+		switch {
+		case e.Flagged():
+			flagged = append(flagged, e)
+		case len(e.Flags) > 0:
+			hot = append(hot, e)
+		}
+	}
+	for _, e := range flagged {
+		st := stateOf(v, e.Identity.Subject())
+		desc := fmt.Sprintf("flagged %s: rss %s, cpu %s, open files %s [%s]", label(e), show(e.RSS, bytesH),
+			show(e.CPUCores, cores), show(e.OpenFiles, count), strings.Join(e.Exceeded, ", "))
+		if hasFlag(e.Flags, monitor.FlagPersistentHighCPU) {
+			desc += " persistent high CPU"
+		}
+		fmt.Fprintf(b, "%-9s %-60s %s\n", "", r.String(desc), st)
+		for _, l := range agentAdvice(e, a.RunawaysMode) {
+			fmt.Fprintf(b, "%-9s   %s\n", "", r.String(l))
+		}
+	}
+	for _, e := range hot {
+		fmt.Fprintf(b, "%-9s %s\n", "", r.String(fmt.Sprintf("high CPU (not persistent, not a runaway flag): %s %s [%s]",
+			label(e), show(e.CPUCores, cores), strings.Join(e.Exceeded, ", "))))
+	}
+}
+
+// agentAdvice is the FR-016 text for a flagged process.
+func agentAdvice(e monitor.AgentEntry, mode string) []string {
+	switch e.Candidate {
+	case monitor.CandidateRunaway:
+		out := []string{"runaway candidate: " + e.Suggestion}
+		if e.ModePermits != nil && *e.ModePermits {
+			out = append(out, "the runaways category is in "+mode+" mode, which permits planning it")
+		} else {
+			out = append(out, "the runaways category is in "+mode+" mode; it must be in plan or apply mode for a plan to include it")
+		}
+		return append(out, e.CandidateReason)
+	case monitor.CandidateProtected:
+		return []string{e.CandidateReason + ": " + e.Suggestion}
+	}
+	return []string{"not a runaway candidate: " + e.CandidateReason}
+}
+
+func hasFlag(flags []string, f string) bool {
+	for _, x := range flags {
+		if x == f {
+			return true
+		}
+	}
+	return false
 }

@@ -187,19 +187,22 @@ type KernelZone struct {
 
 // Sample is one observation (data-model.md Sample).
 type Sample struct {
-	Time          time.Time    `json:"time"`
-	Boot          string       `json:"boot"`
-	Platform      string       `json:"platform"`
-	CPUs          int          `json:"cpus"`
-	Load          Load         `json:"load"`
-	CPUUse        Value        `json:"cpu_use"`
-	Memory        Memory       `json:"memory"`
-	Swap          Swap         `json:"swap"`
-	Filesystems   []Filesystem `json:"filesystems"`
-	OpenFiles     OpenFiles    `json:"open_files"`
-	KernelZone    KernelZone   `json:"kernel_zone"`
-	Overrun       bool         `json:"overrun,omitempty"`
-	BudgetReasons []string     `json:"budget_reasons,omitempty"`
+	Time        time.Time    `json:"time"`
+	Boot        string       `json:"boot"`
+	Platform    string       `json:"platform"`
+	CPUs        int          `json:"cpus"`
+	Load        Load         `json:"load"`
+	CPUUse      Value        `json:"cpu_use"`
+	Memory      Memory       `json:"memory"`
+	Swap        Swap         `json:"swap"`
+	Filesystems []Filesystem `json:"filesystems"`
+	OpenFiles   OpenFiles    `json:"open_files"`
+	KernelZone  KernelZone   `json:"kernel_zone"`
+	// Agents is the agent-process view (increment B); absent in records
+	// written before it existed.
+	Agents        *AgentView `json:"agents,omitempty"`
+	Overrun       bool       `json:"overrun,omitempty"`
+	BudgetReasons []string   `json:"budget_reasons,omitempty"`
 }
 
 // NamedValue is a metric value with its dotted name (as in the JSON).

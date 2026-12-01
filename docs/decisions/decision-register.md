@@ -45,6 +45,7 @@ resolution arguments live with each review.
 | DR-010 | 2026-11-29 | governance | Proposal: state in Principle I that stopping a command's own timed-out helper is not a signal to a host workload | Needs Mark explicit (security policy is outside the delegation) | proposed; deferred to owner review | open (non-blocking) |
 | DR-014 | 2026-12-01 | governance | Binding documentation check after every pull-request merge (constitution v1.3.0) | Mark explicit | approved | n/a |
 | DR-015 | 2026-12-01 | verification | Project verification skill `verify-agent-reaper`, checked after every merge | Mark explicit | verified (PR #26) | n/a |
+| DR-016 | 2026-12-02 | F03 increment B | Agent-process view: membership, threshold comparison, alerting and what is recorded | Delegated project choice | implementing | n/a |
 
 ## Entries
 
@@ -367,3 +368,42 @@ resolution arguments live with each review.
 - **Status:** verified. PR #26 merged as 0903b05 (identical to the reviewed head 74599dd).
 - **Revisit if:** the helper's bash or `jq` needs fail on Linux CI hosts, or the map drifts
   from the CLI between merges.
+
+### DR-016 — Agent-process view choices (F03 increment B)
+
+- **Trigger and evidence:** implementing FR-012…FR-016 and FR-024 (tasks T033–T038) left
+  choices the spec does not settle.
+- **Decision and rationale:**
+  - Membership: the view counts every process the F01 classification marks agent-related, that
+    is, every recognized harness. This includes multiplexers, browsers and terminal apps, with
+    their own harness names. It adds no second rule set (research R12, Principle X).
+  - Threshold comparison: memory, open-file and CPU flags use "at or over" the
+    `cleanup.runaway` thresholds, as FR-015 states. F02 planning uses "over". A process exactly
+    at a threshold can be flagged here and then not planned; the suggestion text already says
+    that `plan` re-checks it over its own stability window.
+  - High CPU without recorded persistence is shown as "high CPU" and is not a runaway flag. It
+    raises no alert, and the text output gives it no plan command. The JSON entry still carries
+    its candidacy as data.
+  - Alerting: each listed process is its own subject, `agent:<pid>:<start>`. Memory, open-file
+    and persistent-CPU flags are warnings (FR-018). Agent subjects and the agent-view
+    availability subject (`agents`) are not host metrics, so they never make the overall state
+    unknown. When a process leaves the view (it exits, or falls out of the lists and below
+    every threshold), its subject is dropped without a recovery event.
+  - Collection: the agent view is its own group within the sample time budget. It uses the F01
+    collector with the policy sampling window. A failed or cut-off collection makes the view
+    unavailable with the reason, never empty.
+  - Recording: history stores only the data-model.md projection (identity with an executable
+    hash instead of the path, harness, protection, RSS, CPU and open files), plus the totals and
+    top lists. Names, roles, flags, reasons, suggestions and mode text are never recorded.
+- **Alternatives:** count only the four agent harnesses (rejected: it hides MCP servers, browsers
+  and multiplexers that FR-012 calls recognized harnesses); use F02's strict "over" (rejected:
+  FR-015 says "at or over"); keep agent subjects alive while a process is absent (rejected:
+  needs state outside the sample and gives no benefit for processes that exited).
+- **Trade-offs:** the per-process subjects can produce many events when thresholds are lowered
+  far below defaults. Status and watch remain read-only towards processes: no plan, no ledger
+  record, no signal (FR-016, SC-009).
+- **Authority:** delegated project choice (2026-11-29 delegation).
+- **Status:** implementing; verified once the increment-B PR merges with its review and CI.
+- **Revisit if:** F02 changes its threshold comparison, or operators find per-process subjects
+  too noisy.
+

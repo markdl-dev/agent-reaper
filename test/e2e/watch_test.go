@@ -338,8 +338,12 @@ func TestNoDesktopNotification(t *testing.T) {
 	if err := cmd.Wait(); err != nil {
 		t.Fatal(err)
 	}
+	// Only the trusted read-only helpers (internal/proc trustedHelpers):
+	// host statistics, the kernel-zone counter, and the agent view's process
+	// table, service map and open-file reads.
+	allowed := map[string]bool{"iostat": true, "vm_stat": true, "zprint": true, "ps": true, "launchctl": true, "lsof": true}
 	for name := range seen {
-		if name != "iostat" && name != "vm_stat" {
+		if !allowed[name] {
 			t.Errorf("watch started %q", name)
 		}
 	}

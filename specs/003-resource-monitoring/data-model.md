@@ -56,32 +56,42 @@ Derived values are computed at display and record time and are not stored in the
 
 | Field | Type | Rule |
 | --- | --- | --- |
-| `harnesses[]` | {`harness`, `processes`, `sessions`, `rss`} | FR-012 |
-| `top_rss[]`, `top_cpu[]`, `top_files[]` | AgentEntry ref (identity key) | FR-013, length `monitor.top` |
-| `entries[]` | AgentEntry | every process that is in a top list, flagged, or over the CPU threshold |
+| `availability`, `reason` | Value availability (`ok` or `unavailable`) and reason | an unavailable view has no entries; never shown as empty |
+| `harnesses[]` | {`harness`, `processes`, `sessions`, `rss` Value, `rss_unread` count} | FR-012; `rss` sums the readable values |
+| `top_rss[]`, `top_cpu[]`, `top_files[]` | AgentEntry identity key (`<pid>:<start_us>`) | FR-013, length `monitor.top` |
+| `entries[]` | AgentEntry | every process that is in a top list, flagged, or at or over the CPU threshold |
 | `files_measured` | int | ≤ `monitor.fd_cap` |
+| `runaways_mode` | string | the current `runaways` category mode; display-only |
+
+The view counts every process that F01 classification marks agent-related, that is, every
+recognized harness (DR-016).
 
 **AgentEntry** fields:
 
-- `identity`: pid, start time µs, exe hash.
+- `identity`: `pid`, `start_us` (start time in µs), `exe_hash` (a truncated SHA-256 of the
+  executable path, never the path).
 - `name`: display-sanitized.
 - `harness`, `role`.
 - `protected` (class or empty).
-- `rss` (bytes).
-- `cpu_cores`: CPU use in cores, where 1.0 = one full core; may exceed 1 (FR-040).
-- `open_files` (Value: `ok`, `not_measured` → `unavailable` with reason "not measured", or
-  `unavailable`).
-- `flags[]`: one or more of `rss`, `open_files`, `high_cpu`, `persistent_high_cpu`.
+- `rss` (Value, bytes).
+- `cpu_cores` (Value): CPU use in cores, where 1.0 = one full core; may exceed 1 (FR-040).
+- `open_files` (Value: `ok`; `unavailable` with reason "not measured" beyond `fd_cap`; or
+  `unavailable` when unreadable).
+- `flags[]`: one or more of `rss`, `open_files`, `high_cpu`, `persistent_high_cpu`, each at or
+  over its `cleanup.runaway` threshold. `high_cpu` alone is not a runaway flag (FR-015).
+- `exceeded[]`: the threshold met for each flag, for example `rss ≥ 4096 MiB`.
 - `candidate`: `runaway_candidate` | `protected` | `not_candidate`.
 - `candidate_reason`.
 - `suggestion`: the exact command, the harness-controls text, or empty.
-- `mode_permits`: bool.
+- `mode_permits`: bool, for runaway candidates only.
 
 No argv, no environment, no working directory.
 
 **Recorded agent entry** (the history projection, FR-024): `identity`, `harness`, `protected`,
 `rss`, `cpu_cores` and `open_files` only. Display-only fields are never recorded: name, role,
-flags, candidate, reason, suggestion and `mode_permits`.
+flags, exceeded, candidate, reason, suggestion and `mode_permits`. The recorded view keeps
+`availability`, `reason`, `harnesses`, the top lists and `files_measured`, and drops
+`runaways_mode`.
 
 ## ProbeResult (increment C)
 

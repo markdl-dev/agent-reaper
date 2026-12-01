@@ -349,7 +349,7 @@ increment, phases are grouped by user story:
   unlinked temporary files, so nothing remains after the fixture exits.
 - [x] T032 [US4] Implement modes `files` and `alloc` in `internal/testfixture/fixture/main.go`,
   with helpers in `internal/testfixture/testfixture.go`.
-- [ ] T033 [P] [US4] Write failing tests in `internal/monitor/agents_test.go`, with fake
+- [x] T033 [P] [US4] Write failing tests in `internal/monitor/agents_test.go`, with fake
   snapshots and classification:
   - per-harness process, session and RSS totals (`data-model.md` AgentView.harnesses);
   - top lists ordered by RSS, CPU and open files, sized by `monitor.top`;
@@ -362,7 +362,7 @@ increment, phases are grouped by user story:
     - a protected process gets harness-controls text and no plan command;
     - any other process gets the not-candidate reason and no command;
   - no plan file and no ledger record are written: the state-directory snapshot is unchanged.
-- [ ] T034 [US4] Implement `internal/monitor/agents.go`:
+- [x] T034 [US4] Implement `internal/monitor/agents.go`:
   - reuse `proc` collection, `classify.Classify` (normal pass), `classify.ClassifyWith(s, pol,
     classify.Options{IgnoreActivity: true})` (candidate pass) and `proc.OpenFiles`;
   - fields per `data-model.md` AgentView.harnesses, AgentView.top_rss, AgentView.top_cpu,
@@ -373,19 +373,30 @@ increment, phases are grouped by user story:
     and AgentEntry.mode_permits;
   - Sample.agents;
   - no argv and no environment.
-- [ ] T035 [P] [US4] Write failing tests in `internal/monitor/persist_test.go`:
+
+  As built: the view is an `agents` group of the host collector's time budget
+  (`AgentCollector`), wired in `internal/cli/monitor.go`. Choices the spec left open are in
+  DR-016.
+- [x] T035 [P] [US4] Write failing tests in `internal/monitor/persist_test.go`:
   - `persistent_high_cpu` only when recorded samples of the same identity span `persistence`,
     with every sample over the threshold and no gap greater than `max_gap`;
   - a gap breaks the streak;
   - PID reuse (a new start time) resets it;
   - absence from a recorded sample whose agent view was available counts as below the threshold;
   - otherwise the flag is `high_cpu`.
-- [ ] T036 [US4] Implement persistence in `internal/monitor/derived.go`. Add agent subjects
+- [x] T036 [US4] Implement persistence in `internal/monitor/derived.go`. Add agent subjects
   (`agent:<pid>:<start>`) to `internal/monitor/observe.go`. In `internal/monitor/recorder.go`,
   record only the data-model.md "Recorded agent entry" projection (FR-024).
-- [ ] T037 [US4] Render the agent section in text and JSON, in `internal/report/status.go` and
+
+  As built: `PersistentHighCPU` is in `derived.go` and is applied in `Evaluate`
+  (`internal/monitor/run.go`). The projection is tested in `recorder_test.go`, and recorded
+  agent values are validated on read (`record.go`).
+- [x] T037 [US4] Render the agent section in text and JSON, in `internal/report/status.go` and
   `internal/report/watch.go`.
-- [ ] T038 [P] [US4] Write e2e test `TestAgentViewFlags` in `test/e2e/agents_test.go`:
+
+  As built: both renderers are in `internal/report/status.go` (there is no `watch.go`), with
+  tests in `internal/report/status_test.go`.
+- [x] T038 [P] [US4] Write e2e test `TestAgentViewFlags` in `test/e2e/agents_test.go`:
   - fixture processes `files`, `alloc` and `hog`, orphaned so they are runaway candidates, plus
     one with a live parent (not a candidate);
   - a policy lowering `cleanup.runaway` thresholds;
@@ -397,6 +408,12 @@ increment, phases are grouped by user story:
     history.
 
   Write this test before T037.
+
+  As built: the live-parent fixture is classified `protected` (harness-supervised) rather than
+  `not_candidate`; the test accepts either and requires no plan command. The `hog` fixture is
+  `high_cpu` only, so the text gives it no plan command (FR-015). The H25 test
+  (`TestNoDesktopNotification`) now allows the agent view's trusted read-only helpers
+  (`ps`, `launchctl`, `lsof`) and `zprint`.
 
 ## Phase 7: User Story 6 — Kernel memory counters with honest labelling (P3)
 
@@ -432,7 +449,7 @@ increment, phases are grouped by user story:
   `internal/report/status_test.go` asserting:
   - the "unverified upstream hypothesis — not a diagnosis" label is present in text and JSON;
   - no output contains "restart" or "reboot" advice.
-- [ ] T042 Increment B verification: the same commands as T030. Record the results in
+- [x] T042 Increment B verification: the same commands as T030. Record the results in
   `specs/003-resource-monitoring/verification.md` under "Increment B".
 
 ---

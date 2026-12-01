@@ -40,6 +40,9 @@ type HostCollector struct {
 	Src         Sources
 	Budget      time.Duration
 	Filesystems []FSTarget
+	// Agents collects the agent-process view; nil leaves Sample.Agents
+	// absent.
+	Agents *AgentCollector
 
 	mu       sync.Mutex
 	inFlight map[string]bool // groups whose previous call has not returned yet
@@ -207,6 +210,8 @@ func merge(s *Sample, p Sample, g group) {
 		s.OpenFiles = p.OpenFiles
 	case "kernel_zone":
 		s.KernelZone = p.KernelZone
+	case "agents":
+		s.Agents = p.Agents
 	}
 }
 
@@ -256,6 +261,12 @@ func (c *HostCollector) groups() []group {
 			func(s *Sample, r string) { missAll(&s.OpenFiles.Used, &s.OpenFiles.Limit, &s.OpenFiles.Share)(r) }, -1},
 		{"kernel_zone", func(ctx context.Context, s *Sample) { s.KernelZone = c.kernelZone(ctx) },
 			func(s *Sample, r string) { s.KernelZone = KernelZone{Count: Missing(r), Label: KernelZoneLabel} }, -1},
+	}
+	if c.Agents != nil {
+		gs = append(gs, group{"agents", func(ctx context.Context, s *Sample) {
+			v := c.Agents.Collect(ctx)
+			s.Agents = &v
+		}, func(s *Sample, r string) { s.Agents = &AgentView{Avail: Unavailable, Reason: r} }, -1})
 	}
 	// One budget group per filesystem: a hung mount (statfs that ignores
 	// cancellation) never costs the other filesystems their readings.

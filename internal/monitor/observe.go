@@ -21,6 +21,9 @@ const (
 	SubjHostMetrics = "host.metrics"
 	// SubjKernelZone exists only when a kernel-zone threshold is configured.
 	SubjKernelZone = "kernel_zone"
+	// SubjAgents tracks the availability of the agent-process view. It is
+	// not a host metric and never makes the overall state unknown.
+	SubjAgents = "agents"
 )
 
 // FSFreeSubject, FSTTFSubject and FSRateSubject name per-filesystem subjects.
@@ -151,6 +154,8 @@ func Observe(s Sample, d Derived, th policy.Thresholds, margin float64) []alert.
 	if th.KernelZoneCountWarning != nil || th.KernelZoneRateWarning != nil {
 		obs = append(obs, kernelZoneObservation(s, d, th, margin))
 	}
+
+	obs = append(obs, agentObservations(s)...)
 
 	// Host metrics without an alert rule still count for availability: any
 	// unreadable applicable host metric makes the overall state unknown
@@ -303,4 +308,28 @@ func kernelZoneObservation(s Sample, d Derived, th policy.Thresholds, margin flo
 		return alert.Observation{Subject: SubjKernelZone, Readable: false, Reason: r}
 	}
 	return o
+}
+
+// agentObservations observes each agent entry under its own subject
+// (agent:<pid>:<start>): a flagged process (FR-015) is a warning (FR-018).
+// None is a host metric.
+func agentObservations(s Sample) []alert.Observation {
+	v := s.Agents
+	if v == nil {
+		return nil
+	}
+	if v.Avail != Avail {
+		return []alert.Observation{{Subject: SubjAgents, Readable: false, Reason: v.Reason}}
+	}
+	obs := []alert.Observation{{Subject: SubjAgents, Readable: true, Cond: alert.Conditions{WarnClear: true, CritClear: true}, Value: 0.0}}
+	for _, e := range v.Entries {
+		flagged := e.Flagged()
+		o := alert.Observation{Subject: e.Identity.Subject(), Readable: true,
+			Cond: alert.Conditions{Warn: flagged, WarnClear: !flagged, CritClear: true}, Value: strings.Join(e.Flags, ",")}
+		if flagged {
+			o.WarnThreshold = strings.Join(e.Exceeded, ", ")
+		}
+		obs = append(obs, o)
+	}
+	return obs
 }

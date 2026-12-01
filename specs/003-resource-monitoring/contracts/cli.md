@@ -50,8 +50,16 @@ DISK      ~ (/System/Volumes/Data)  free 210 GiB (23%)            ok
           filling 1.2 GiB/h  full in 7d 7h                        ok
 FILES     11,371 / 122,880 (9%)                                   ok
 KERNEL    kalloc.1024 in use 360,214 (+410/h)  [unverified upstream hypothesis — not a diagnosis]
-AGENTS    claude-code 14 procs, 3 sessions, 3.1 GiB | codex …     (increment B)
-          top memory / cpu / files …; flagged: … suggestion …
+AGENTS    claude-code 14 procs, 3 sessions, 3.1 GiB | codex 2 procs, 1 sessions, 410 MiB
+          top memory: node (pid 4242) 5.1 GiB, …
+          top cpu: …
+          top files: …
+          open files measured for 37 processes (monitor.fd_cap)
+          flagged node (pid 4242): rss 5.1 GiB, cpu 0.02 cores, open files 210 [rss ≥ 4096 MiB]  warning
+            runaway candidate: agent-reaper plan --runaway 4242
+            the runaways category is in report mode; it must be in plan or apply mode for a plan to include it
+            meets the runaway-candidate conditions on this sample; plan re-checks it over its own stability window
+          high CPU (not persistent, not a runaway flag): node (pid 5150) 1.40 cores [cpu ≥ 90%]
 GROWTH    caches  12.4 GiB  +5.6 GiB in 26h   WARNING             (increment C)
 GATEWAY   GET http://127.0.0.1:<port>/healthz (timeout 2s): ok 4 ms (increment C)
 RECENT ALERTS  <time> fs.free:<fs-key> ok→warning (14.8% < 15%) …

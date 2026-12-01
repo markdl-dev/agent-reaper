@@ -10,12 +10,16 @@ import (
 
 	"github.com/markdl-dev/agent-reaper/internal/monitor"
 	"github.com/markdl-dev/agent-reaper/internal/policy"
+	"github.com/markdl-dev/agent-reaper/internal/proc"
 	"github.com/markdl-dev/agent-reaper/internal/report"
 	"github.com/markdl-dev/agent-reaper/internal/state"
 )
 
-// newSources is replaceable in tests.
-var newSources = monitor.DefaultSources
+// newSources and newOpenFiles are replaceable in tests.
+var (
+	newSources   = monitor.DefaultSources
+	newOpenFiles = proc.OpenFiles
+)
 
 func monitorSetup(o *options, stderr io.Writer) (*policy.Policy, *monitor.HostCollector, string, int) {
 	pol, err := policy.Load(o.policy, o.policySet)
@@ -24,7 +28,8 @@ func monitorSetup(o *options, stderr io.Writer) (*policy.Policy, *monitor.HostCo
 		return nil, nil, "", ExitPolicy
 	}
 	home, _ := os.UserHomeDir()
-	c := &monitor.HostCollector{Src: newSources(), Budget: pol.Monitor.SampleBudget, Filesystems: monitor.FSTargets(pol, home)}
+	c := &monitor.HostCollector{Src: newSources(), Budget: pol.Monitor.SampleBudget, Filesystems: monitor.FSTargets(pol, home),
+		Agents: &monitor.AgentCollector{Procs: newCollector(), Policy: pol, Home: home, OpenFiles: newOpenFiles}}
 	return pol, c, home, ExitOK
 }
 

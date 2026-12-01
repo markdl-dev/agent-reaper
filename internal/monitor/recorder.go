@@ -83,7 +83,13 @@ func (r *Recorder) Record(s Sample, eval Evaluator) RecordResult {
 	}
 	v := eval(s, view)
 	next, events := alert.Evaluate(r.Params, view.LatestState(), v.Observations, alert.Clock{Now: s.Time, Boot: s.Boot, Interval: r.Interval})
-	rec := Record{V: RecordVersion, Type: "sample", Interval: r.Interval.Seconds(), Boot: s.Boot, Sample: s, Events: events, State: next}
+	// History keeps only the recorded agent projection (FR-024).
+	rs := s
+	if s.Agents != nil {
+		p := s.Agents.Recorded()
+		rs.Agents = &p
+	}
+	rec := Record{V: RecordVersion, Type: "sample", Interval: r.Interval.Seconds(), Boot: s.Boot, Sample: rs, Events: events, State: next}
 	if rec.Events == nil {
 		rec.Events = []alert.Event{}
 	}

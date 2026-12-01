@@ -94,3 +94,57 @@ Date: 2026-11-29. Base: `main` @ `553edc7` (governance v1.2.0 merged as PR #21).
 
 - Agent-process view and kernel-zone counter (increment B).
 - Growth targets and the OpenClaw probe (increment C).
+
+## Increment B — agent-process view and kernel-zone counter (T031–T042)
+
+Date: 2026-12-02. Branch `003-resource-monitoring-b`, with `main` @ `0159c12` merged in. This is
+branch-local work under review, not merged behavior.
+
+### Commands and results
+
+| Check | Result |
+| --- | --- |
+| `gofmt -l .` | no output |
+| `go vet ./...` | ok |
+| `staticcheck ./...` (darwin and `GOOS=linux`) | ok |
+| `go test -race -count=1 ./...` | every package ok; `test/e2e` 293.6 s |
+| Cross builds darwin/arm64, darwin/amd64, linux/amd64 | ok |
+
+### Safety and acceptance evidence
+
+- **SC-009** (e2e `TestAgentViewFlags`, macOS): orphaned `files`, `alloc` and `hog` fixtures and a
+  live-parent fixture, under a policy that lowers `cleanup.runaway`:
+  - each is flagged with the threshold it meets (`open files ≥ 32`, `rss ≥ 64 MiB`,
+    `cpu ≥ 50%`);
+  - the `agent-reaper plan --runaway <pid>` text appears only for runaway candidates, with
+    `mode_permits` false and the `report` mode note;
+  - plain high CPU is not a runaway flag and gets no command in the text;
+  - after `status` and `watch` there is no `plans/` directory and no `audit.jsonl`;
+  - every signal log is empty, and every fixture is still alive.
+- **SC-008 (agents):** a fixture whose executable path and argv carry a planted secret-shaped
+  string never shows it, or its argv, in `status`, `status --json`, `watch`, `watch --json` or
+  history.
+- **FR-024:** history stores only the recorded agent projection (`TestRecorderAgentProjection`);
+  recorded agent values are validated on read (`TestRecordAgentValuesValidated`).
+- **FR-015 persistence:** span, gap, PID reuse and absence rules (`persist_test.go`); `Evaluate`
+  never modifies the caller's sample.
+- **FR-014:** at most `fd_cap` processes are measured, largest memory first; the rest are
+  `not measured`, and unreadable counts are `unavailable` (`TestAgentViewFDCap`).
+- **H25:** `watch` starts only the trusted read-only helpers. The allowed set now includes
+  `zprint` and the agent view's `ps`, `launchctl` and `lsof` (`TestNoDesktopNotification`).
+- **Kernel-zone counter** (T039–T041): parser, rate, opt-in alert and the "unverified upstream
+  hypothesis — not a diagnosis" label with no restart or reboot advice (`kzone_test.go`,
+  `status_test.go`).
+- **Built-binary proof** with the project verifier (`verify-agent-reaper`), task-owned fixtures
+  and an isolated state directory: `status --json` reports an available agent view in `report`
+  mode with harness totals and `files_measured` within the default cap; every runaway suggestion
+  is the exact command and no other entry carries one; the text has an `AGENTS` section; `status`
+  leaves the state directory unchanged; `watch` reports flagged agents, creates no plans and no
+  ledger, and records the agent projection without display-only fields; the five decoy fixtures
+  stay alive with no signals. Run evidence is kept locally under `.verify/` (git-ignored).
+
+### Not covered by increment B
+
+- Linux: `TestAgentViewFlags` is skipped there, as for the other orphan-candidate fixtures.
+- Growth targets and the OpenClaw probe (increment C).
+
