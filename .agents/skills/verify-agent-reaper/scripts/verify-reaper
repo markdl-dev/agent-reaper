@@ -73,27 +73,23 @@ identity() {
 # parse_command mirrors the agent-reaper argument parser (internal/cli/cli.go
 # parse): the first argument that is not a flag is the command, flags may come
 # first, value flags consume the next argument unless written --flag=value,
-# and everything after "--" is positional. Sets PARSED_CMD and PARSED_ARG1
-# (the first positional argument after the command) and PARSED_STATE_DIRS
-# (every --state-dir value, newline-separated).
+# and everything after "--" is positional. Sets PARSED_CMD, PARSED_ARG1 (the
+# first positional argument after the command) and PARSED_FLAGS (one
+# "name<TAB>value" line per value flag).
 VALUE_FLAGS=" policy sample verdict only runaway state-dir plan since until outcome digest escalate interval count "
 parse_command() {
-  PARSED_CMD="" PARSED_ARG1="" PARSED_STATE_DIRS=""
-  local a name rest=0 skip=0 want_state=0
+  PARSED_CMD="" PARSED_ARG1="" PARSED_FLAGS=""
+  local a name rest=0 pending=""
   for a in "$@"; do
-    if [ $skip = 1 ]; then
-      skip=0
-      [ $want_state = 1 ] && PARSED_STATE_DIRS="$PARSED_STATE_DIRS$a"$'\n' && want_state=0
-      continue
+    if [ -n "$pending" ]; then
+      PARSED_FLAGS="$PARSED_FLAGS$pending"$'\t'"$a"$'\n'; pending=""; continue
     fi
     if [ $rest = 0 ] && [ "$a" = -- ]; then rest=1; continue; fi
     if [ $rest = 0 ] && [ "${a#-}" != "$a" ] && [ "$a" != - ]; then
       name=${a#"${a%%[!-]*}"}
       case $name in
-        state-dir=*) PARSED_STATE_DIRS="$PARSED_STATE_DIRS${name#state-dir=}"$'\n' ;;
-        *=*) ;;
-        state-dir) skip=1; want_state=1 ;;
-        *) case $VALUE_FLAGS in *" $name "*) skip=1 ;; esac ;;
+        *=*) case $VALUE_FLAGS in *" ${name%%=*} "*) PARSED_FLAGS="$PARSED_FLAGS${name%%=*}"$'\t'"${name#*=}"$'\n' ;; esac ;;
+        *) case $VALUE_FLAGS in *" $name "*) pending=$name ;; esac ;;
       esac
       continue
     fi
@@ -101,6 +97,23 @@ parse_command() {
     elif [ -z "$PARSED_ARG1" ]; then PARSED_ARG1=$a
     fi
   done
+}
+
+# flag_values <name>: the values given for a value flag, one per line.
+flag_values() { printf '%s' "$PARSED_FLAGS" | awk -F'\t' -v n="$1" '$1==n {print $2}'; }
+
+# check_fixture_pids <flag>: every comma-separated pid given with the flag is
+# a fixture of this run; prints how many were given.
+check_fixture_pids() {
+  local v pid n=0
+  for v in $(flag_values "$1"); do
+    for pid in ${v//,/ }; do
+      awk -F'\t' -v p="$pid" '$2==p {f=1} END {exit !f}' "$RUN_DIR/fixtures.tsv" ||
+        die "refused: --$1 $pid is not a fixture of run $RUN; nothing was run"
+      n=$((n + 1))
+    done
+  done
+  echo $n
 }
 
 cmd_launch() {
@@ -187,11 +200,14 @@ cmd_doctor() {
   grep '^merged:' "$EVIDENCE/checkout.txt"
   [ "$(stat -c %a "$STATE_DIR" 2>/dev/null || stat -f %Lp "$STATE_DIR")" = 700 ] && echo "ok   state dir $STATE_DIR is private" ||
     { echo "FAIL state dir not mode 0700"; ok=0; }
-  if reaper_env "$BIN" doctor --state-dir "$STATE_DIR" >"$RUN_DIR/logs/doctor.out" 2>&1; then
-    echo "ok   agent-reaper doctor exit 0 ($(grep -c '^available' "$RUN_DIR/logs/doctor.out") available, $(grep -c '^partial' "$RUN_DIR/logs/doctor.out") partial, $(grep -c '^unavailable' "$RUN_DIR/logs/doctor.out") unavailable)"
+  local d=$EVIDENCE/doctor-$(date -u +%H%M%S).txt
+  if reaper_env "$BIN" doctor --state-dir "$STATE_DIR" >"$d" 2>&1; then
+    echo "ok   agent-reaper doctor exit 0 ($(grep -c '^available' "$d") available, $(grep -c '^partial' "$d") partial, $(grep -c '^unavailable' "$d") unavailable; full output: $d)"
   else
-    echo "FAIL agent-reaper doctor exit $?"; ok=0
+    echo "FAIL agent-reaper doctor exit $? (full output: $d)"; ok=0
   fi
+  # Limitations decide what can be verified: show every non-available row.
+  grep -E '^(partial|unavailable)' "$d" | sed 's/^/     /' || true
   while IFS=$'\t' read -r label pid ident; do
     [ -n "$pid" ] || continue
     if [ "$(identity "$pid")" = "$ident" ]; then echo "ok   fixture $label pid $pid alive"; else echo "info fixture $label pid $pid gone"; fi
@@ -214,7 +230,22 @@ cmd_cli() {
   while IFS= read -r sd; do
     [ -z "$sd" ] || [ "$sd" = "$STATE_DIR" ] ||
       die "refused: --state-dir must be this run's @STATE@ ($STATE_DIR), not $sd; nothing was run"
-  done <<<"$PARSED_STATE_DIRS"
+  done <<<"$(flag_values state-dir)"
+  # Plan creation (not list, show or --escalate) is limited to this run's
+  # fixtures: a non-empty --only, and --runaway, may name only fixture pids.
+  if [ "$PARSED_CMD" = plan ] && [ "$PARSED_ARG1" != list ] && [ "$PARSED_ARG1" != show ] &&
+    [ -z "$(flag_values escalate)" ]; then
+    local n
+    n=$(check_fixture_pids only) || exit 1
+    [ "$n" -gt 0 ] || die "refused: plan needs --only with this run's fixture pids; nothing was run"
+    check_fixture_pids runaway >/dev/null || exit 1
+  fi
+  # explain prints one process's details: only this run's fixtures, or a pid
+  # that does not exist (to verify the not-found path).
+  if [ "$PARSED_CMD" = explain ] && [ -n "$PARSED_ARG1" ] && kill -0 "$PARSED_ARG1" 2>/dev/null; then
+    awk -F'\t' -v p="$PARSED_ARG1" '$2==p {f=1} END {exit !f}' "$RUN_DIR/fixtures.tsv" ||
+      die "refused: explain $PARSED_ARG1 is a live process that is not a fixture of run $RUN; nothing was run"
+  fi
   if [ "$PARSED_CMD" = apply ]; then
     # Every apply goes through the guard first; a refusal runs nothing.
     [ -n "$PARSED_ARG1" ] || die "apply needs a plan id"
@@ -243,6 +274,7 @@ cmd_cli() {
       awk -v pids="$pids" 'BEGIN { n = split(pids, a, " "); for (i = 1; i <= n; i++) k[a[i]] = 1 }
         NR == 1 || ($1 in k)' "$RUN_DIR/logs/$seq.out" >"$EVIDENCE/$seq-$name.out"
     fi
+    rm -f "$RUN_DIR/logs/$seq.out" # the raw host-wide listing is never kept
     echo "(scan output reduced to this run's fixture pids)" >>"$EVIDENCE/$seq-$name.err"
   else
     cp "$RUN_DIR/logs/$seq.out" "$EVIDENCE/$seq-$name.out"

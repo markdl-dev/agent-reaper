@@ -19,8 +19,10 @@ before driving a feature.
   nothing if it fails. The guard refuses unless every planned member is a live
   fixture of this run with its recorded, non-empty identity. Never run the
   binary outside the helper.
-- Always pass `--only <fixture pids>` to `plan`, so the plan cannot include
-  other processes.
+- `plan` needs `--only <fixture pids>`: `cli` refuses plan creation without a
+  non-empty `--only`, or with any `--only` or `--runaway` pid that is not a
+  fixture of the run. `explain` accepts only fixture pids or a pid that does
+  not exist.
 - Always pass `--state-dir @STATE@`. `cli` refuses any other `--state-dir`.
   Never use a real policy file, real harness settings, real worktrees, caches
   or backups.
@@ -124,7 +126,9 @@ $V doctor
 
 Read-only. Exit 0 when: the binary exists and prints its version, the checkout
 is still at the head that was built, the state directory is mode 0700, and
-`agent-reaper doctor` exits 0. It also lists each fixture as alive or gone. A
+`agent-reaper doctor` exits 0. It prints every `partial` and `unavailable`
+doctor row, keeps the full doctor output as `doctor-<time>.txt` in the
+evidence, and lists each fixture as alive or gone. A
 `WARN checkout moved` line means relaunch before verifying the new code.
 `partial` and `unavailable` doctor rows are normal (for example
 privacy-protected folders in an isolated HOME, or Linux limits); read them
