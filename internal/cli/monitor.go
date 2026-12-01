@@ -1,0 +1,141 @@
+package cli
+
+import (
+	"context"
+	"io"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/monitor"
+	"github.com/markdl-dev/agent-reaper/internal/policy"
+	"github.com/markdl-dev/agent-reaper/internal/report"
+	"github.com/markdl-dev/agent-reaper/internal/state"
+)
+
+// newSources is replaceable in tests.
+var newSources = monitor.DefaultSources
+
+func monitorSetup(o *options, stderr io.Writer) (*policy.Policy, *monitor.HostCollector, string, int) {
+	pol, err := policy.Load(o.policy, o.policySet)
+	if err != nil {
+		errOut(stderr, err)
+		return nil, nil, "", ExitPolicy
+	}
+	home, _ := os.UserHomeDir()
+	c := &monitor.HostCollector{Src: newSources(), Budget: pol.Monitor.SampleBudget, Filesystems: monitor.FSTargets(pol, home)}
+	return pol, c, home, ExitOK
+}
+
+// runStatus takes one read-only sample (spec 003 FR-037). It never creates
+// the state directory, never takes the lock and writes nothing (FR-001).
+func runStatus(o *options, stdout, stderr io.Writer) int {
+	pol, c, home, code := monitorSetup(o, stderr)
+	if code != ExitOK {
+		return code
+	}
+	sd, err := openStateDir(o, false)
+	stateDir := ""
+	switch {
+	case err != nil:
+		// An unusable state directory only makes history unavailable.
+		stateDir = ""
+	case sd != nil:
+		stateDir = sd.Path
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	v := monitor.Status(ctx, pol, c, stateDir)
+	if err != nil {
+		v.History.Reason = "state directory unusable: " + err.Error()
+	}
+	if o.json {
+		if err := report.WriteStatusJSON(stdout, v, home); err != nil {
+			errOut(stderr, err)
+			return ExitRuntime
+		}
+		return ExitOK
+	}
+	if err := report.WriteStatusText(stdout, v, home); err != nil {
+		errOut(stderr, err)
+		return ExitRuntime
+	}
+	return ExitOK
+}
+
+// runWatch samples in the foreground, recording each sample (FR-038). It
+// stops after --count samples or on interrupt and exits 0 either way.
+func runWatch(o *options, stdout, stderr io.Writer) int {
+	pol, c, home, code := monitorSetup(o, stderr)
+	if code != ExitOK {
+		return code
+	}
+	interval := pol.Monitor.Interval
+	if o.interval != nil {
+		interval = *o.interval
+	}
+	sd, err := openStateDir(o, true)
+	if err != nil {
+		return cleanupExit(stderr, err)
+	}
+	rec := &monitor.Recorder{Dir: sd, Params: monitor.Params(pol), Interval: interval, Retention: pol.Monitor.Retention,
+		Cap: pol.Monitor.HistoryCap, Window: monitor.HistoryWindow(pol)}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	start := time.Now()
+	for n := 0; o.count == 0 || n < o.count; n++ {
+		if n > 0 {
+			// Next interval boundary after the previous sample finished
+			// (never early).
+			elapsed := time.Since(start)
+			next := start.Add((elapsed/interval + 1) * interval)
+			t := time.NewTimer(time.Until(next))
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				return ExitOK
+			case <-t.C:
+			}
+		}
+		if ctx.Err() != nil {
+			return ExitOK
+		}
+		v := watchOnce(ctx, pol, c, rec, sd, interval)
+		interrupted := ctx.Err() != nil
+		if interrupted && !v.Recorded {
+			return ExitOK // interrupted mid-sample: nothing was written, nothing to show
+		}
+		var werr error
+		if o.json {
+			werr = report.WriteWatchJSON(stdout, v, home)
+		} else {
+			werr = report.WriteWatchLine(stdout, v, home)
+		}
+		if werr != nil {
+			errOut(stderr, werr)
+			return ExitRuntime
+		}
+		if interrupted {
+			return ExitOK // a sample recorded as the interrupt arrived is still shown
+		}
+	}
+	return ExitOK
+}
+
+func watchOnce(ctx context.Context, pol *policy.Policy, c *monitor.HostCollector, rec *monitor.Recorder, sd *state.Dir, interval time.Duration) monitor.View {
+	s := c.Collect(ctx)
+	hv := monitor.OpenHistory(sd.Path, s.Time.Add(-monitor.HistoryWindow(pol)), time.Now().UTC()) // read-time cutoff
+	v := monitor.Evaluate(pol, s, hv, interval)
+	if ctx.Err() != nil {
+		return v
+	}
+	res := rec.Record(s, func(s monitor.Sample, hv monitor.HistoryView) monitor.View {
+		return monitor.Evaluate(pol, s, hv, interval)
+	})
+	if res.Recorded && res.View != nil {
+		v = *res.View // evaluated from the history re-read under the lock
+	}
+	v.Recorded, v.RecordReason, v.CapUnmet = res.Recorded, res.Reason, res.Prune.CapUnmet
+	return v
+}

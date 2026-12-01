@@ -15,7 +15,12 @@ resolution arguments live with each review.
 
 - *Mark explicit*: the owner decided.
 - *Recommendation approved*: the owner approved a recommended option.
-- *Delegated project choice*: decided under the 2026-11-29 delegation.
+- *Delegated project choice*: decided under the 2026-11-29 delegation. On 2026-12-01 the owner
+  confirmed that this includes bounded, evidence-backed review-convergence choices, such as
+  reopening and fixing a deferred finding when a new case is demonstrated. Such choices are
+  recorded here and in the review cycle's decision files, without returning routine choices to
+  the owner. Genuine non-convergence, security or permission expansion, spending and other
+  out-of-scope matters are still escalated (DR-013).
 - *Pre-delegation implementer choice*: made before any delegation; see its entry.
 
 **Status** tracks the decision: proposed, approved, implementing, verified or deferred.
@@ -29,12 +34,14 @@ resolution arguments live with each review.
 | DR-002 | 2026-11-28 | review workflow | Reviewer model for project reviews | Mark explicit | verified | cleared |
 | DR-003 | 2026-11-28 | F02 | Deliver F02 in three increments | Pre-delegation implementer choice (within DR-001) | verified | n/a |
 | DR-004 | 2026-11-29 | F02 acceptance | Close an SC-001 evidence gap with a test-only task (T067) | Pre-delegation implementer choice | verified | cleared |
-| DR-005 | 2026-11-29 | F03 / governance | `watch` may prune its own expired monitoring history (constitution v1.2.0, Principles I and II) | Recommendation approved | approved; implementing | cleared on merge of the governance PR |
+| DR-005 | 2026-11-29 | F03 / governance | `watch` may prune its own expired monitoring history (constitution v1.2.0, Principles I and II) | Recommendation approved | approved; implementing | cleared (PR #21 merged) |
 | DR-006 | 2026-11-29 | F03 | `status` and `doctor` write nothing; only `watch` records | Delegated project choice | implementing | n/a |
 | DR-007 | 2026-11-29 | F03 | Generic, relative default alert thresholds | Delegated project choice | implementing | n/a |
 | DR-008 | 2026-11-29 | F03 | Deliver F03 in three increments (A host + history, B agents + kernel zone, C growth + probe) | Delegated project choice | implementing | n/a |
 | DR-009 | 2026-11-29 | F03 | Growth measurements in a separate, retention-only series | Delegated project choice | implementing | n/a |
 | DR-011 | 2026-11-29 | state (F02 code, reused by F03) | Harden default state-path ancestor creation against symlinked ancestors | Delegated project choice | proposed | open (non-blocking) |
+| DR-012 | 2026-12-01 | F03 increment A | Bounded history recovery: look back at most one more day for still-fresh alert state | Recommendation approved | approved; implementing | n/a |
+| DR-013 | 2026-12-01 | review workflow | Bounded review-convergence choices are delegated project decisions | Mark explicit | approved | n/a |
 | DR-010 | 2026-11-29 | governance | Proposal: state in Principle I that stopping a command's own timed-out helper is not a signal to a host workload | Needs Mark explicit (security policy is outside the delegation) | proposed; deferred to owner review | open (non-blocking) |
 | DR-014 | 2026-12-01 | governance | Binding documentation check after every pull-request merge (constitution v1.3.0) | Mark explicit | approved | n/a |
 
@@ -227,6 +234,55 @@ resolution arguments live with each review.
 - **Status:** proposed. Planned as a small state-hardening change, in F03 increment A or a
   follow-up PR.
 - **Revisit if:** the state directory is ever shared or reachable by another user.
+
+### DR-012 — Bounded history recovery for alert continuity
+
+- **Trigger and evidence:** during the F03 increment-A review, a case was demonstrated:
+  - with a `watch` interval of 33 minutes or more, recorded alert state stays fresh for up to
+    twice the interval (2 hours at a 1-hour interval);
+  - history was read back only about 65 minutes at the defaults;
+  - a crash just after the UTC day boundary can leave the newest history segment with only a
+    partial line.
+
+  In that case the still-fresh state in the previous day's segment was ignored. Hysteresis and
+  cooldown restarted, and a duplicate alert event could be emitted.
+- **Decision and rationale:** when the normal read window holds no valid record, history reading
+  looks back at most one more day for the latest valid record. Whether that state is stale is
+  still decided by the usual staleness rule. Alert continuity survives a crash at the day
+  boundary at the cost of one bounded extra read, which happens only in that case.
+- **Alternatives:** keep the earlier deferral and document the limitation (a one-time continuity
+  reset after a crash at the day boundary with long intervals). Rejected: the fix is small and
+  local, and the limitation would be visible as duplicate alerts.
+- **Trade-offs:** reads at most one extra day of history, and only when no valid record is in
+  the window. No effect on safety, deletion or recording rules.
+- **Regression evidence:** tests for recovering the previous day's state after a boundary crash,
+  for recording continuing after a crash remnant is rolled over, and for read-time cutoffs. The
+  remaining evidence is a fresh full-scope review and exact-head CI.
+- **Authority:** recommendation approved by the owner (2026-12-01).
+- **Status:** approved; implementing (F03 increment A, PR #22).
+- **Revisit if:** history retention or segment rollover changes, or very long intervals
+  (beyond 1 hour) are allowed.
+
+### DR-013 — Bounded review-convergence choices are delegated
+
+- **Trigger:** review convergence stops in the F03 increment-A review. A deferred finding was
+  reopened on a newly demonstrated case, and a spec-alignment correction reversed an earlier fix.
+- **Decision:** the implementing agent may select a supported, evidence-backed, bounded resolution
+  under the existing delegation:
+  - reopen and fix a finding with a demonstrated new case;
+  - accept a reversal that realigns code with the specification.
+
+  It records the decision here and in the review cycle's decision file, and resumes through the
+  review tool's supported route.
+- **Not delegated:**
+  - genuine non-convergence (the same issue failing again without progress);
+  - security or permission expansion, spending, and anything else outside the delegation.
+
+  These are escalated to the owner. Review guards, issue history, reviewer settings, exact-head
+  CI and independent full review are never relaxed.
+- **Authority:** Mark explicit (owner clarification, 2026-12-01).
+- **Status:** approved.
+- **Revisit if:** delegated convergence choices start to repeat for the same issue.
 
 ### DR-014 — Documentation check after every pull-request merge
 

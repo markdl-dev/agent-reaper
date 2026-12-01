@@ -1,0 +1,148 @@
+package report
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/alert"
+	"github.com/markdl-dev/agent-reaper/internal/monitor"
+)
+
+func TestDurHNoOverflow(t *testing.T) {
+	if got := durH(1e12); got != "more than 100 years" {
+		t.Fatalf("durH(1e12) = %q", got)
+	}
+	if got := durH(3 * 24 * 3600); got != "3d 0h" {
+		t.Fatalf("durH(3d) = %q", got)
+	}
+}
+
+func view(recorded bool) monitor.View {
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	old := alert.Event{Time: now.Add(-time.Hour), Subject: "load", Kind: alert.KindTier, From: "ok", To: "warning"}
+	cur := alert.Event{Time: now, Subject: "swap", Kind: alert.KindTier, From: "ok", To: "warning"}
+	return monitor.View{
+		Sample:      monitor.Sample{Time: now, Platform: "darwin/arm64"},
+		History:     monitor.HistoryView{Available: true, Events: []alert.Event{old}},
+		Transitions: []alert.Event{cur},
+		Recorded:    recorded,
+		CapUnmet:    recorded,
+		Overall:     "warning",
+	}
+}
+
+// Review pass 1/16: a recorded watch sample's own transitions appear in
+// "events" exactly once; status (not recorded) shows only recorded history.
+func TestEventsIncludeCurrentTransitionsWhenRecorded(t *testing.T) {
+	var b bytes.Buffer
+	rv := view(true)
+	rv.History.Events = append(rv.History.Events, rv.Transitions...) // the recorder's refreshed history
+	if err := WriteWatchJSON(&b, rv, ""); err != nil {
+		t.Fatal(err)
+	}
+	var d StatusJSON
+	if err := json.Unmarshal(b.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Events) != 2 || d.Events[1].Subject != "swap" || !d.CapUnmet {
+		t.Fatalf("recorded events = %+v cap_unmet=%v", d.Events, d.CapUnmet)
+	}
+	b.Reset()
+	WriteStatusJSON(&b, view(false), "")
+	d = StatusJSON{}
+	json.Unmarshal(b.Bytes(), &d)
+	if len(d.Events) != 1 || d.Events[0].Subject != "load" {
+		t.Fatalf("status events = %+v", d.Events)
+	}
+}
+
+func TestCapUnmetRendered(t *testing.T) {
+	var b bytes.Buffer
+	WriteWatchLine(&b, view(true), "")
+	if !strings.Contains(b.String(), "history cap cannot be met") {
+		t.Fatalf("watch line = %q", b.String())
+	}
+	b.Reset()
+	WriteStatusText(&b, view(true), "")
+	if !strings.Contains(b.String(), "history size cap cannot be met") {
+		t.Fatalf("status text = %q", b.String())
+	}
+}
+
+// Review pass 7: the CPU row and a configured fill-rate subject show states.
+func TestTextShowsCPUAndFillRateStates(t *testing.T) {
+	v := view(false)
+	v.Sample.CPUUse = monitor.Missing("iostat: permission denied")
+	limit := int64(1 << 30) // the fs.rate subject exists only when a limit is configured
+	v.Sample.Filesystems = []monitor.Filesystem{{Key: "~", Available: monitor.Num(1e9), FreeShare: monitor.Num(0.5), FillRateWarning: &limit}}
+	v.Derived.Filesystems = []monitor.FSDerived{{Key: "~", FillRate: monitor.Num(1e6), TimeToFull: monitor.Num(1e6)}}
+	v.State = alert.State{Subjects: map[string]alert.SubjectState{
+		monitor.FSRateSubject("~"): {Tier: alert.Warning, Readable: true},
+		monitor.FSTTFSubject("~"):  {Tier: alert.OK, Readable: true},
+	}}
+	var b bytes.Buffer
+	WriteStatusText(&b, v, "")
+	out := b.String()
+	if !strings.Contains(out, "unavailable (iostat: permission denied)") || !strings.Contains(out, "unknown") {
+		t.Fatalf("CPU row lacks its unknown state:\n%s", out)
+	}
+	if !strings.Contains(out, "configured limit") || !strings.Contains(out, "warning") {
+		t.Fatalf("fill-rate state not rendered:\n%s", out)
+	}
+}
+
+// Review pass 12: a recorded sample whose pruning failed says so in text.
+func TestWatchLineShowsPruneFailure(t *testing.T) {
+	v := view(true)
+	v.CapUnmet = false
+	v.RecordReason = "recorded; pruning failed: could not prune s-20261101-0001.jsonl"
+	var b bytes.Buffer
+	WriteWatchLine(&b, v, "")
+	if !strings.Contains(b.String(), "pruning failed") {
+		t.Fatalf("watch line = %q", b.String())
+	}
+}
+
+// Review pass 18: status says watch will not record over damaged history.
+func TestStatusSaysDamagedStopsRecording(t *testing.T) {
+	v := view(false)
+	v.History.Skipped = 2
+	var b bytes.Buffer
+	WriteStatusText(&b, v, "")
+	if !strings.Contains(b.String(), "watch will not record") {
+		t.Fatalf("status text = %q", b.String())
+	}
+}
+
+// Pass 20: not-applicable and insufficient-history subjects are reported.
+func TestStatesIncludeNAAndInsufficient(t *testing.T) {
+	v := view(false)
+	v.Sample.Memory.Pressure = monitor.NA("not available on Linux")
+	v.Sample.Filesystems = []monitor.Filesystem{{Key: "~", Available: monitor.Num(1), FreeShare: monitor.Num(0.5)}}
+	v.Derived.Filesystems = []monitor.FSDerived{{Key: "~", FillRate: monitor.NoHistory("x"), TimeToFull: monitor.NoHistory("x")}}
+	d := Status(v, "", "")
+	if d.States["memory.pressure"].State != "not_applicable" || d.States["fs.ttf:~"].State != "unknown" {
+		t.Fatalf("states = %+v", d.States)
+	}
+}
+
+// Pass 24: a configured fill-rate subject awaiting history and a time-to-full
+// without history show as unknown in JSON and text.
+func TestAwaitingHistoryShownUnknown(t *testing.T) {
+	v := view(false)
+	w := int64(10 << 30)
+	v.Sample.Filesystems = []monitor.Filesystem{{Key: "~", Available: monitor.Num(1), FreeShare: monitor.Num(0.5), FillRateWarning: &w}}
+	v.Derived.Filesystems = []monitor.FSDerived{{Key: "~", FillRate: monitor.NoHistory("x"), TimeToFull: monitor.NoHistory("x")}}
+	if d := Status(v, "", ""); d.States["fs.rate:~"].State != "unknown" {
+		t.Fatalf("states = %+v", d.States)
+	}
+	var b bytes.Buffer
+	WriteStatusText(&b, v, "")
+	out := b.String()
+	if !strings.Contains(out, "configured limit") || strings.Count(out, "unknown") < 2 {
+		t.Fatalf("text:\n%s", out)
+	}
+}

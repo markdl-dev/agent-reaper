@@ -11,7 +11,7 @@ import (
 )
 
 // ErrBusy means another agent-reaper command holds the state lock.
-var ErrBusy = errors.New("another agent-reaper plan or apply is running (state lock held)")
+var ErrBusy = errors.New("another agent-reaper command (plan, apply or watch) holds the state lock")
 
 // Lock is a held exclusive state lock. The kernel releases it when the
 // descriptor closes, including when the process dies; it is never broken by
