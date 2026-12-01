@@ -103,6 +103,7 @@ func Evaluate(p *policy.Policy, s Sample, hv HistoryView, interval time.Duration
 	stale := alert.IsStale(Params(p), prev, alert.Clock{Now: s.Time, Boot: s.Boot, Interval: interval})
 	if !stale {
 		// Stale state is ignored by alert.Evaluate; nothing is carried from it.
+		obs = holdAgentWarnings(prev, s, obs)
 		obs = append(obs, carryAgentSubjects(prev, s, obs)...)
 	}
 	st, ev := alert.Evaluate(Params(p), prev, obs, alert.Clock{Now: s.Time, Boot: s.Boot, Interval: interval})

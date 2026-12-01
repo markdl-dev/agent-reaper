@@ -206,3 +206,29 @@ func TestOpenFilesRevalidatesIdentity(t *testing.T) {
 		t.Fatalf("unchanged process lost its count: %+v", e)
 	}
 }
+
+// A listed, unflagged process whose threshold input is unreadable does not
+// recover a previous warning; with readings it recovers as usual.
+func TestAgentWarningHeldWhileInputUnreadable(t *testing.T) {
+	pol := agentPolicy()
+	pol.Monitor.ClearSamples = 1
+	s := healthy()
+	s.Agents = &AgentView{Avail: Avail, Entries: []AgentEntry{{Identity: AgentIdentity{PID: 7, StartUS: 1}, Harness: "claude-code",
+		RSS: Num(1), CPUCores: Num(0), OpenFiles: Missing("open-file count unreadable")}}}
+	hv := agentState(alert.Warning, s.Time.Add(-time.Minute))
+	v := Evaluate(pol, s, hv, time.Minute)
+	if st := v.State.Subjects["agent:7:1"]; st.Tier != alert.Warning || st.Readable {
+		t.Fatalf("unreadable input: %+v, want retained warning, unreadable", st)
+	}
+	s.Agents.Entries[0].OpenFiles = Num(3)
+	v = Evaluate(pol, s, hv, time.Minute)
+	if st := v.State.Subjects["agent:7:1"]; st.Tier != alert.OK {
+		t.Fatalf("readable below threshold: %+v, want recovered", st)
+	}
+	// A subject that was never warned is not made unreadable (no noise).
+	s.Agents.Entries[0].OpenFiles = Missing(NotMeasured)
+	v = Evaluate(pol, s, HistoryView{Available: true}, time.Minute)
+	if st := v.State.Subjects["agent:7:1"]; !st.Readable {
+		t.Fatalf("new subject made unreadable: %+v", st)
+	}
+}

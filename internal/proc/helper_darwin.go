@@ -32,22 +32,15 @@ var trustedHelpers = map[string]string{
 }
 
 func runHelper(ctx context.Context, name string, args ...string) ([]byte, error) {
-	bin, ok := trustedHelpers[name]
-	if !ok {
-		return nil, fmt.Errorf("helper %q is not allowlisted", name)
-	}
-	ctx, cancel := context.WithTimeout(ctx, helperTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w (%s)", name, err, strings.TrimSpace(stderr.String()))
-	}
-	return out, nil
+	// Bounded output (spec 003 FR-011): a process or service table larger
+	// than the cap is an error, so the caller reports it unavailable.
+	return RunTrustedHelper(ctx, name, helperTimeout, helperMaxOutput, args...)
 }
+
+// helperMaxOutput bounds the output of the process-table and service-map
+// helpers (ps, launchctl): far above any real table, far below memory
+// pressure.
+const helperMaxOutput = 32 << 20
 
 // runHelperStream runs an allowlisted helper with its standard output
 // written to w as it arrives (never buffered whole) and stderr capped. It

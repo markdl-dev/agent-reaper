@@ -380,3 +380,39 @@ func carryAgentSubjects(prev alert.State, s Sample, obs []alert.Observation) []a
 	}
 	return out
 }
+
+// holdAgentWarnings keeps a warned agent subject from recovering without a
+// reading (FR-021): when its process is listed but not flagged and one of
+// its threshold inputs (RSS, CPU or open files) is unavailable, the
+// observation becomes unreadable, so the tier is retained and shown as
+// unknown. Subjects not in a warning tier are left as observed.
+func holdAgentWarnings(prev alert.State, s Sample, obs []alert.Observation) []alert.Observation {
+	if s.Agents == nil || s.Agents.Avail != Avail {
+		return obs
+	}
+	for i, o := range obs {
+		if !strings.HasPrefix(o.Subject, "agent:") || !o.Readable || o.Cond.Warn {
+			continue
+		}
+		if st, ok := prev.Subjects[o.Subject]; !ok || st.Tier == alert.OK {
+			continue
+		}
+		e, ok := s.Agents.Entry(strings.TrimPrefix(o.Subject, "agent:"))
+		if !ok {
+			continue
+		}
+		var missing []string
+		for _, m := range []struct {
+			name string
+			v    Value
+		}{{"rss", e.RSS}, {"cpu", e.CPUCores}, {"open files", e.OpenFiles}} {
+			if !m.v.OK() {
+				missing = append(missing, m.name+": "+m.v.Reason)
+			}
+		}
+		if len(missing) > 0 {
+			obs[i] = alert.Observation{Subject: o.Subject, Readable: false, Reason: "unavailable " + strings.Join(missing, "; ")}
+		}
+	}
+	return obs
+}
