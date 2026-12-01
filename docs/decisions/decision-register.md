@@ -36,7 +36,7 @@ resolution arguments live with each review.
 | DR-009 | 2026-11-29 | F03 | Growth measurements in a separate, retention-only series | Delegated project choice | implementing | n/a |
 | DR-011 | 2026-11-29 | state (F02 code, reused by F03) | Harden default state-path ancestor creation against symlinked ancestors | Delegated project choice | proposed | open (non-blocking) |
 | DR-010 | 2026-11-29 | governance | Proposal: state in Principle I that stopping a command's own timed-out helper is not a signal to a host workload | Needs Mark explicit (security policy is outside the delegation) | proposed; deferred to owner review | open (non-blocking) |
-| DR-014 | 2026-12-01 | governance | Binding documentation check after every pull-request merge (constitution v1.3.0) | Owner approved | approved; implementing | n/a |
+| DR-014 | 2026-12-01 | governance | Binding documentation check after every pull-request merge (constitution v1.3.0) | Mark explicit | approved | n/a |
 
 ## Entries
 
@@ -249,6 +249,7 @@ resolution arguments live with each review.
     recursive, empty pull requests.
 - **Trade-offs:** a short check per merge in exchange for documentation that matches each
   merged result.
-- **Authority:** approved by the owner (2026-12-01).
-- **Status:** approved; implementing (this governance pull request).
+- **Authority:** Mark explicit (2026-12-01).
+- **Status:** approved. The rule takes effect when the pull request that adds this entry merges.
+  Its own post-merge documentation check is the first application.
 - **Revisit if:** the check routinely finds nothing, or its cost blocks small changes.
