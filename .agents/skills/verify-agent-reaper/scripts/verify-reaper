@@ -264,7 +264,13 @@ cmd_cli() {
   while IFS= read -r pol; do
     [ -z "$pol" ] && continue
     case $pol in
-      "$RUN_DIR"/*) case $pol in */../* | */..) die "refused: --policy must not contain ..; nothing was run" ;; esac ;;
+      "$RUN_DIR"/*)
+        case $pol in */../* | */..) die "refused: --policy must not contain ..; nothing was run" ;; esac
+        [ ! -L "$pol" ] || die "refused: --policy must not be a symlink; nothing was run"
+        local rdir
+        rdir=$(cd "$(dirname "$pol")" 2>/dev/null && pwd -P) || die "refused: --policy directory does not exist; nothing was run"
+        case "$rdir/" in "$(cd "$RUN_DIR" && pwd -P)"/*) ;; *) die "refused: --policy resolves outside this run; nothing was run" ;; esac
+        ;;
       *) die "refused: --policy must be a file inside this run ($RUN_DIR), such as @APPLY_POLICY@; nothing was run" ;;
     esac
   done <<<"$(flag_values policy)"
@@ -304,23 +310,32 @@ cmd_cli() {
   reaper_env "$BIN" "${args[@]}" >"$RUN_DIR/logs/$seq.out" 2>"$EVIDENCE/$seq-$name.err" || code=$?
   echo "$code" >"$EVIDENCE/$seq-$name.exit"
   if [ "$PARSED_CMD" = scan ]; then
-    local pids
-    pids=$(fixture_pids | tr '\n' ' ')
+    local pids ids
     if [ "$PARSED_JSON" = 1 ]; then
-      # Keep only fixture processes and recount the summary from them; output
-      # that is not JSON (an error) is not stored, only noted.
-      jq --argjson p "[${pids// /,}0]" '.processes |= map(select(.pid as $x | $p | index($x)))
+      # Keep only rows whose pid AND start time are a recorded fixture (a
+      # reused pid has another start time), recount the summary from them;
+      # output that is not JSON (an error) is not stored, only noted.
+      ids=$(awk -F'\t' '{split($3, a, "|"); printf "%s{\"pid\":%s,\"start\":\"%s\"}", (NR > 1 ? "," : ""), $2, a[1]}' "$RUN_DIR/fixtures.tsv")
+      jq --argjson f "[$ids]" '.processes |= map(. as $x | select(any($f[]; .pid == $x.pid and .start == $x.start_time)))
         | .summary = (.summary | with_entries(.value = 0)) + (reduce .processes[] as $x ({}; .[$x.verdict] += 1))' \
         "$RUN_DIR/logs/$seq.out" >"$EVIDENCE/$seq-$name.out" 2>/dev/null ||
         echo "(stdout was not JSON; $(wc -c <"$RUN_DIR/logs/$seq.out" | tr -d ' ') bytes not stored)" >"$EVIDENCE/$seq-$name.out"
     else
-      # The table header (first column PID) and the rows whose PID is a
-      # fixture pid. The summary and footer count host-wide processes and are
+      # The table header (first column PID) and the rows of fixtures whose
+      # identity still matches after the scan (so the row cannot belong to a
+      # reused pid). The summary and footer count host-wide processes and are
       # not kept; use --json for a fixture-only summary.
+      pids=""
+      for a in $(fixture_pids); do live_fixture "$a" && pids="$pids $a"; done
       awk -v pids="$pids" 'BEGIN { n = split(pids, a, " "); for (i = 1; i <= n; i++) k[a[i]] = 1 }
         $1 == "PID" || ($1 in k)' "$RUN_DIR/logs/$seq.out" >"$EVIDENCE/$seq-$name.out"
     fi
     echo "(scan output reduced to this run's fixture pids)" >>"$EVIDENCE/$seq-$name.err"
+  elif [ "$PARSED_CMD" = explain ] && [ $missing_only = 0 ] && [ "$code" = 0 ] && ! live_fixture "$PARSED_ARG1"; then
+    # The fixture's identity no longer matches: the output may describe a
+    # process that reused the pid; never keep it.
+    echo "(fixture $PARSED_ARG1 changed identity during explain; output discarded)" >"$EVIDENCE/$seq-$name.out"
+    : >"$EVIDENCE/$seq-$name.err"
   elif [ $missing_only = 1 ] && [ "$code" = 0 ]; then
     # The pid was allocated after the check: never keep another process's details.
     echo "(pid $PARSED_ARG1 appeared after the not-found check; output discarded)" >"$EVIDENCE/$seq-$name.out"
