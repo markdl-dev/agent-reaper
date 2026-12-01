@@ -1,0 +1,616 @@
+#!/usr/bin/env bash
+# verify-reaper: drive a freshly built agent-reaper binary against disposable,
+# run-owned fixture processes with an isolated HOME, policy and state directory.
+# Usage: see .agents/skills/verify-agent-reaper/SKILL.md, or `verify-reaper help`.
+set -euo pipefail
+umask 077 # run state and retained evidence are owner-only
+
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+# The repository that holds this skill keeps run state and evidence (.verify/).
+HOME_REPO=$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel)
+# Fixed (not configurable), so every command finds the runs that launch made.
+VERIFY_ROOT=$HOME_REPO/.verify
+FIXTURE_TTL=${VERIFY_FIXTURE_TTL:-600s}
+[[ $FIXTURE_TTL =~ ^[1-9][0-9]*s$ ]] && [ "${FIXTURE_TTL%s}" -ge 30 ] ||
+  { echo "verify-reaper: VERIFY_FIXTURE_TTL must be whole seconds without leading zeros, at least 30s (for example 600s)" >&2; exit 1; }
+
+die() { echo "verify-reaper: $*" >&2; exit 1; }
+
+# no_symlinks <path>...: refuse when any of these existing paths is a symlink,
+# so run data, chmod and rm -rf can never be redirected outside .verify.
+no_symlinks() {
+  local p
+  for p in "$@"; do [ ! -L "$p" ] || die "refusing symlinked path: $p"; done
+}
+
+# resolve_checkout is the one place a checkout path is chosen: VERIFY_CHECKOUT
+# (any path inside a git checkout or worktree of this repository) or, by
+# default, the checkout that holds this skill.
+resolve_checkout() {
+  local c=${VERIFY_CHECKOUT:-$HOME_REPO}
+  [ -d "$c" ] || die "VERIFY_CHECKOUT $c is not a directory"
+  c=$(git -C "$c" rev-parse --show-toplevel) || die "$c is not a git checkout"
+  [ -f "$c/cmd/agent-reaper/main.go" ] || die "$c is not an agent-reaper checkout"
+  # Same repository: the checkout's history contains this repository's root
+  # commit (true for its worktrees and clones, false for unrelated projects).
+  local root
+  root=$(git -C "$HOME_REPO" rev-list --max-parents=0 HEAD | head -1)
+  git -C "$c" merge-base --is-ancestor "$root" HEAD 2>/dev/null ||
+    die "$c is not a checkout of this repository (root commit ${root:0:12} not in its history)"
+  echo "$c"
+}
+
+# tree_fingerprint <checkout>: SHA-256 over HEAD, the diff of tracked files
+# against HEAD (staged and unstaged) and the content of untracked, not
+# ignored files. It changes whenever the code that would be built changes.
+tree_fingerprint() {
+  local c=$1
+  {
+    git -C "$c" rev-parse HEAD
+    git -C "$c" diff HEAD --binary
+    git -C "$c" ls-files -o --exclude-standard -z | while IFS= read -r -d '' f; do printf '%s\n' "$f"; sha256 "$c/$f"; done
+  } | { if command -v shasum >/dev/null; then shasum -a 256; else sha256sum; fi; } | cut -c1-64
+}
+
+run_id() {
+  if [ -n "${VERIFY_RUN:-}" ]; then echo "$VERIFY_RUN"; return; fi
+  [ -f "$VERIFY_ROOT/current" ] || die "no run: start one with 'verify-reaper launch'"
+  cat "$VERIFY_ROOT/current"
+}
+
+load_run() {
+  RUN=$(run_id)
+  # Run ids come only from launch; anything else (for example ../ paths in
+  # VERIFY_RUN or .verify/current) is refused before any path is built.
+  [[ $RUN =~ ^[0-9]{8}T[0-9]{6}Z-[0-9]+$ ]] || die "invalid run id: $RUN"
+  RUN_DIR=$VERIFY_ROOT/runs/$RUN
+  EVIDENCE=$VERIFY_ROOT/evidence/$RUN
+  no_symlinks "$VERIFY_ROOT" "$VERIFY_ROOT/runs" "$VERIFY_ROOT/evidence" "$RUN_DIR" "$EVIDENCE" "$RUN_DIR/run.env"
+  [ -f "$RUN_DIR/run.env" ] || die "run $RUN has no state (cleaned up?); evidence: $EVIDENCE"
+  # shellcheck disable=SC1091
+  . "$RUN_DIR/run.env"
+}
+
+# The binary runs with an isolated HOME and XDG directories inside the run.
+reaper_env() {
+  env -i PATH=/usr/bin:/bin HOME="$RUN_HOME" XDG_CONFIG_HOME="$RUN_HOME/cfg" XDG_STATE_HOME="$RUN_HOME/state" "$@"
+}
+
+# evidence_name <prefix>: a new, unused evidence file <prefix>-NNN.txt
+# (created empty, so concurrent callers never get the same name).
+evidence_name() {
+  local i=1 f
+  while :; do
+    f=$EVIDENCE/$1-$(printf '%03d' $i).txt
+    ( set -o noclobber; : >"$f" ) 2>/dev/null && { echo "$f"; return; }
+    i=$((i + 1))
+  done
+}
+
+# next_seq claims the next free evidence sequence number atomically
+# (noclobber), so concurrent cli calls never share files.
+next_seq() {
+  local n
+  n=$(find "$EVIDENCE" -maxdepth 1 -name '[0-9][0-9][0-9]-*.cmd' | wc -l | tr -d ' ')
+  while :; do
+    n=$((n + 1))
+    ( set -o noclobber; : >"$EVIDENCE/.seq-$(printf '%03d' $n)" ) 2>/dev/null && { printf '%03d' $n; return; }
+  done
+}
+
+subst() { # replace @STATE@ @REPORT_POLICY@ @APPLY_POLICY@ @ESCALATE_POLICY@ @RUN_DIR@ in one argument
+  local a=$1
+  a=${a//@STATE@/$STATE_DIR}
+  a=${a//@REPORT_POLICY@/$RUN_DIR/policy-report.toml}
+  a=${a//@APPLY_POLICY@/$RUN_DIR/policy-apply-orphans.toml}
+  a=${a//@ESCALATE_POLICY@/$RUN_DIR/policy-escalate-orphans.toml}
+  a=${a//@RUN_DIR@/$RUN_DIR}
+  printf '%s' "$a"
+}
+
+fixture_pids() { awk -F'\t' '{print $2}' "$RUN_DIR/fixtures.tsv" 2>/dev/null || true; }
+
+# identity prints "<start_time>|<executable>" as agent-reaper reports it, plus
+# the ps start time; empty when the pid is gone.
+identity() {
+  local pid=$1 j lstart
+  j=$(reaper_env "$BIN" explain "$pid" --json --sample 0s 2>/dev/null) || return 0
+  lstart=$(ps -o lstart= -p "$pid" 2>/dev/null | sed 's/  */ /g') || return 0
+  printf '%s|%s|%s' "$(jq -r '.process.start_time' <<<"$j")" "$(jq -r '.process.executable' <<<"$j")" "$lstart"
+}
+
+# parse_command mirrors the agent-reaper argument parser (internal/cli/cli.go
+# parse): the first argument that is not a flag is the command, flags may come
+# first, value flags consume the next argument unless written --flag=value,
+# and everything after "--" is positional. Sets PARSED_CMD, PARSED_ARG1 (the
+# first positional argument after the command), PARSED_JSON (1 when --json is
+# set) and PARSED_FLAGS (one "name<TAB>value" line per value flag).
+VALUE_FLAGS=" policy sample verdict only runaway state-dir plan since until outcome digest escalate interval count "
+parse_command() {
+  PARSED_CMD="" PARSED_ARG1="" PARSED_FLAGS="" PARSED_JSON=0
+  local a name rest=0 pending=""
+  for a in "$@"; do
+    if [ -n "$pending" ]; then
+      PARSED_FLAGS="$PARSED_FLAGS$pending"$'\t'"$a"$'\n'; pending=""; continue
+    fi
+    if [ $rest = 0 ] && [ "$a" = -- ]; then rest=1; continue; fi
+    if [ $rest = 0 ] && [ "${a#-}" != "$a" ] && [ "$a" != - ]; then
+      name=${a#"${a%%[!-]*}"}
+      case $name in
+        *=*) case $VALUE_FLAGS in *" ${name%%=*} "*) PARSED_FLAGS="$PARSED_FLAGS${name%%=*}"$'\t'"${name#*=}"$'\n' ;; esac ;;
+        json | json=true) PARSED_JSON=1 ;;
+        json=*) ;;
+        *) case $VALUE_FLAGS in *" $name "*) pending=$name ;; esac ;;
+      esac
+      continue
+    fi
+    if [ -z "$PARSED_CMD" ] && [ $rest = 0 ]; then PARSED_CMD=$a
+    elif [ -z "$PARSED_ARG1" ]; then PARSED_ARG1=$a
+    fi
+  done
+}
+
+# flag_values <name>: the values given for a value flag, one per line.
+flag_values() { printf '%s' "$PARSED_FLAGS" | awk -F'\t' -v n="$1" '$1==n {print $2}'; }
+
+# live_fixture <pid>: the pid is a fixture of this run whose recorded,
+# non-empty identity still matches the live process (a reused pid fails).
+live_fixture() {
+  local cur rec
+  cur=$(identity "$1")
+  [ -n "$cur" ] || return 1
+  # A pid can appear in several records when a later fixture reused it; the
+  # live process must match one of them.
+  while IFS= read -r rec; do
+    [ -n "$rec" ] && [ "$rec" = "$cur" ] && return 0
+  done <<<"$(awk -F'\t' -v p="$1" '$2==p {print $3}' "$RUN_DIR/fixtures.tsv")"
+  return 1
+}
+
+# check_fixture_pids <flag>: every comma-separated pid given with the flag is
+# a live fixture of this run; prints how many were given.
+check_fixture_pids() {
+  local v pid n=0
+  for v in $(flag_values "$1"); do
+    for pid in ${v//,/ }; do
+      live_fixture "$pid" ||
+        die "refused: --$1 $pid is not a live fixture of run $RUN (unknown pid or changed identity); nothing was run"
+      n=$((n + 1))
+    done
+  done
+  echo $n
+}
+
+cmd_launch() {
+  command -v jq >/dev/null || die "jq is required (macOS 15+ ships /usr/bin/jq)"
+  command -v go >/dev/null || die "go is required"
+  local checkout branch head dirty main_sha merged
+  checkout=$(resolve_checkout)
+  # The repository's make build expands BIN unquoted in shell recipes: allow
+  # only plain path characters, and refuse anything else before creating
+  # anything.
+  local p
+  for p in "$checkout" "$VERIFY_ROOT"; do
+    case $p in *[!A-Za-z0-9_./@+-]*) die "path not supported by the make build (allowed: letters, digits and _ . / @ + -): $p" ;; esac
+  done
+  RUN=$(date -u +%Y%m%dT%H%M%SZ)-$$
+  RUN_DIR=$VERIFY_ROOT/runs/$RUN
+  EVIDENCE=$VERIFY_ROOT/evidence/$RUN
+  no_symlinks "$VERIFY_ROOT" "$VERIFY_ROOT/runs" "$VERIFY_ROOT/evidence"
+  [ ! -e "$RUN_DIR" ] && [ ! -e "$EVIDENCE" ] || die "run $RUN already exists"
+  mkdir -p "$RUN_DIR/bin" "$RUN_DIR/home" "$RUN_DIR/logs" "$EVIDENCE"
+  chmod 700 "$VERIFY_ROOT" "$VERIFY_ROOT/runs" "$VERIFY_ROOT/evidence" "$EVIDENCE"
+  chmod 700 "$RUN_DIR"
+  mkdir -m 700 "$RUN_DIR/state"
+  branch=$(git -C "$checkout" rev-parse --abbrev-ref HEAD)
+  head=$(git -C "$checkout" rev-parse HEAD)
+  dirty=$( [ -z "$(git -C "$checkout" status --porcelain)" ] && echo clean || echo dirty )
+  local fp_before fp_after
+  fp_before=$(tree_fingerprint "$checkout")
+  main_sha=$(git -C "$checkout" rev-parse --verify -q main || echo unknown)
+  if [ "$main_sha" != unknown ] && git -C "$checkout" merge-base --is-ancestor "$head" "$main_sha"; then
+    merged="yes (HEAD is contained in local main $main_sha)"
+  else
+    merged="NO: branch-local, not on local main $main_sha; do not report its behavior as merged or released"
+  fi
+  [ "$dirty" = dirty ] && merged="$merged; the working tree has uncommitted changes, which are NOT merged"
+  {
+    echo "run: $RUN"
+    echo "checkout: $checkout"
+    echo "branch: $branch"
+    echo "head: $head"
+    echo "worktree state: $dirty"
+    echo "tree fingerprint: $fp_before"
+    echo "merged: $merged"
+    echo "verifier: $SCRIPT_DIR"
+    echo "platform: $(uname -s)/$(uname -m)"
+  } >"$EVIDENCE/checkout.txt"
+  # Build with the repository's own Makefile into the run directory.
+  # VERSION reaches a shell recipe in the Makefile: plain version characters
+  # only (a tag can contain quotes or semicolons).
+  local version
+  version=$(git -C "$checkout" describe --tags --always --dirty 2>/dev/null || echo dev)
+  [[ $version =~ ^[A-Za-z0-9._+-]+$ ]] || version=dev-${head:0:12}
+  ( cd "$checkout" && pwd -P >"$EVIDENCE/build-cwd.txt" &&
+    # -mod=readonly: modules come from go.mod and go.sum, never from a vendor/
+    # tree (git-ignored here, so outside the fingerprint), and the build never
+    # rewrites go.mod or go.sum. GOWORK=off: no workspace from the caller or
+    # an ancestor directory.
+    echo "GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=${GOTOOLCHAIN:-local}" &&
+    # Build metadata on the command line overrides anything the caller
+    # exported (the Makefile only sets defaults with ?=).
+    GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=${GOTOOLCHAIN:-local} make -s build BIN="$RUN_DIR/bin/agent-reaper" \
+      COMMIT="$head" VERSION="$version" \
+      BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" &&
+    GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=${GOTOOLCHAIN:-local} CGO_ENABLED=0 go build -o "$RUN_DIR/bin/fixture" ./internal/testfixture/fixture
+  ) >"$EVIDENCE/build.log" 2>&1 || { cat "$EVIDENCE/build.log" >&2; rm -rf "$RUN_DIR"; die "build failed (evidence: $EVIDENCE)"; }
+  "$RUN_DIR/bin/agent-reaper" version | grep -q " commit $head " || {
+    rm -rf "$RUN_DIR"
+    die "the built binary does not report commit $head (evidence: $EVIDENCE)"
+  }
+  fp_after=$(tree_fingerprint "$checkout")
+  [ "$fp_after" = "$fp_before" ] || {
+    rm -rf "$RUN_DIR" # no fixtures exist yet; evidence is kept
+    die "the checkout changed during the build; launch again (evidence: $EVIDENCE)"
+  }
+  cp "$RUN_DIR/bin/fixture" "$RUN_DIR/bin/hermes"
+  cp "$RUN_DIR/bin/fixture" "$RUN_DIR/bin/tmux"
+  cat >"$RUN_DIR/policy-apply-orphans.toml" <<'POL'
+version = 1
+[sampling]
+idle_cpu_percent = 5.0
+[classify]
+grace_period = "5s"
+[cleanup]
+stability_window = "1s"
+stability_samples = 2
+apply_window = "1s"
+apply_samples = 2
+wait = "3s"
+[cleanup.category.orphans]
+mode = "apply"
+POL
+  { cat "$RUN_DIR/policy-apply-orphans.toml"; echo 'escalation = true'; } >"$RUN_DIR/policy-escalate-orphans.toml"
+  # The same timings with every category left at its default mode (report),
+  # so a fixture is eligible but report-only.
+  sed '/^\[cleanup.category/,$d' "$RUN_DIR/policy-apply-orphans.toml" >"$RUN_DIR/policy-report.toml"
+  cp "$RUN_DIR"/policy-*.toml "$EVIDENCE/"
+  # Values are shell-quoted with %q, so any path is safe to source.
+  printf 'CHECKOUT=%q\nBIN=%q\nFX=%q\nRUN_HOME=%q\nSTATE_DIR=%q\n' "$checkout" \
+    "$RUN_DIR/bin/agent-reaper" "$RUN_DIR/bin/fixture" "$RUN_DIR/home" "$RUN_DIR/state" >"$RUN_DIR/run.env"
+  : >"$RUN_DIR/fixtures.tsv"
+  printf '%s\n' "$RUN" >"$VERIFY_ROOT/current"
+  "$RUN_DIR/bin/agent-reaper" version >>"$EVIDENCE/checkout.txt"
+  cat "$EVIDENCE/checkout.txt"
+  echo "evidence: $EVIDENCE"
+  echo "export VERIFY_RUN=$RUN   # pin this run in your shell (parallel sessions)"
+}
+
+cmd_doctor() {
+  load_run
+  local ok=1 now_head
+  echo "run: $RUN"
+  [ -x "$BIN" ] && "$BIN" version || { echo "FAIL binary missing: $BIN"; ok=0; }
+  now_head=$(git -C "$CHECKOUT" rev-parse HEAD)
+  if grep -q "^tree fingerprint: $(tree_fingerprint "$CHECKOUT")$" "$EVIDENCE/checkout.txt"; then
+    echo "ok   checkout $CHECKOUT unchanged since the build (head and working tree)"
+  else
+    echo "WARN checkout changed since the build (head now $now_head, or uncommitted edits); relaunch to test it"; ok=0
+  fi
+  grep '^merged:' "$EVIDENCE/checkout.txt"
+  [ "$(stat -c %a "$STATE_DIR" 2>/dev/null || stat -f %Lp "$STATE_DIR")" = 700 ] && echo "ok   state dir $STATE_DIR is private" ||
+    { echo "FAIL state dir not mode 0700"; ok=0; }
+  local d
+  d=$(evidence_name doctor)
+  if reaper_env "$BIN" doctor --state-dir "$STATE_DIR" >"$d" 2>&1; then
+    echo "ok   agent-reaper doctor exit 0 ($(grep -c '^available' "$d") available, $(grep -c '^partial' "$d") partial, $(grep -c '^unavailable' "$d") unavailable; full output: $d)"
+  else
+    echo "FAIL agent-reaper doctor exit $? (full output: $d)"; ok=0
+  fi
+  # Limitations decide what can be verified: show every non-available row.
+  grep -E '^(partial|unavailable)' "$d" | sed 's/^/     /' || true
+  while IFS=$'\t' read -r label pid ident; do
+    [ -n "$pid" ] || continue
+    if [ "$(identity "$pid")" = "$ident" ]; then echo "ok   fixture $label pid $pid alive"; else echo "info fixture $label pid $pid gone"; fi
+  done <"$RUN_DIR/fixtures.tsv"
+  [ $ok = 1 ] || exit 1
+}
+
+# cli [--] <agent-reaper args>: run the built binary in the isolated
+# environment and record command, stdout, stderr and exit code as evidence.
+# Tokens @STATE@, @REPORT_POLICY@, @APPLY_POLICY@, @ESCALATE_POLICY@ and
+# @RUN_DIR@ are replaced. `scan` output is
+# reduced to this run's fixture pids before it is stored (host privacy).
+cmd_cli() {
+  load_run
+  [ "${1:-}" = -- ] && shift
+  [ $# -gt 0 ] || die "cli needs agent-reaper arguments"
+  local args=() a seq name code=0
+  for a in "$@"; do
+    # Control characters would split the helper's own flag records while the
+    # CLI trims them; no legitimate argument needs one.
+    case $a in *[[:cntrl:]]*) die "refused: an argument contains a control character; nothing was run" ;; esac
+    args+=("$(subst "$a")")
+  done
+  parse_command "${args[@]}"
+  local sd
+  while IFS= read -r sd; do
+    [ -z "$sd" ] || [ "$sd" = "$STATE_DIR" ] ||
+      die "refused: --state-dir must be this run's @STATE@ ($STATE_DIR), not $sd; nothing was run"
+  done <<<"$(flag_values state-dir)"
+  # Commands that use a state directory must name this run's, so state,
+  # guard-plan and the evidence all look at the same place.
+  case $PARSED_CMD in
+    doctor | plan | audit | apply | status | watch)
+      [ -n "$(flag_values state-dir)" ] || die "refused: $PARSED_CMD needs --state-dir @STATE@; nothing was run" ;;
+  esac
+  # Policies may only come from inside this run (the generated run policies,
+  # or files the reader wrote there); never a host policy.
+  local pol
+  while IFS= read -r pol; do
+    [ -z "$pol" ] && continue
+    case $pol in
+      "$RUN_DIR"/*)
+        case $pol in */../* | */..) die "refused: --policy must not contain ..; nothing was run" ;; esac
+        [ ! -L "$pol" ] || die "refused: --policy must not be a symlink; nothing was run"
+        local rdir
+        rdir=$(cd "$(dirname "$pol")" 2>/dev/null && pwd -P) || die "refused: --policy directory does not exist; nothing was run"
+        case "$rdir/" in "$(cd "$RUN_DIR" && pwd -P)"/*) ;; *) die "refused: --policy resolves outside this run; nothing was run" ;; esac
+        ;;
+      *) die "refused: --policy must be a file inside this run ($RUN_DIR), such as @APPLY_POLICY@; nothing was run" ;;
+    esac
+  done <<<"$(flag_values policy)"
+  # Plan creation (not list, show or --escalate) is limited to this run's
+  # fixtures: a non-empty --only, and --runaway, may name only fixture pids.
+  if [ "$PARSED_CMD" = plan ] && [ "$PARSED_ARG1" != list ] && [ "$PARSED_ARG1" != show ] &&
+    [ -z "$(flag_values escalate)" ]; then
+    local n
+    n=$(check_fixture_pids only) || exit 1
+    [ "$n" -gt 0 ] || die "refused: plan needs --only with this run's fixture pids; nothing was run"
+    check_fixture_pids runaway >/dev/null || exit 1
+  fi
+  # explain prints one process's details: only this run's fixtures, or a pid
+  # that does not exist (to verify the not-found path).
+  # Existence comes from ps, which also sees other users' processes (kill -0
+  # would fail with EPERM for them).
+  local missing_only=0
+  if [ "$PARSED_CMD" = explain ] && [ -n "$PARSED_ARG1" ]; then
+    if ps -p "$PARSED_ARG1" >/dev/null 2>&1; then
+      live_fixture "$PARSED_ARG1" ||
+        die "refused: explain $PARSED_ARG1 is a live process that is not a live fixture of run $RUN; nothing was run"
+    else
+      missing_only=1 # admitted only to verify the not-found path
+    fi
+  fi
+  if [ "$PARSED_CMD" = apply ]; then
+    # Every apply goes through the guard first; a refusal runs nothing.
+    [ -n "$PARSED_ARG1" ] || die "apply needs a plan id"
+    cmd_guard_plan "$PARSED_ARG1" >&2 || die "apply refused: guard-plan did not pass for $PARSED_ARG1; nothing was run"
+  elif printf '%s\n' "${args[@]}" | grep -qx apply; then
+    die "refused: 'apply' appears but is not the parsed command; nothing was run"
+  fi
+  seq=$(next_seq)
+  name=$(printf '%s' "${args[*]}" | tr -c 'A-Za-z0-9' '-' | cut -c1-40)
+  printf 'agent-reaper' >"$EVIDENCE/$seq-$name.cmd"
+  printf ' %q' "${args[@]}" >>"$EVIDENCE/$seq-$name.cmd"; echo >>"$EVIDENCE/$seq-$name.cmd"
+  reaper_env "$BIN" "${args[@]}" >"$RUN_DIR/logs/$seq.out" 2>"$EVIDENCE/$seq-$name.err" || code=$?
+  echo "$code" >"$EVIDENCE/$seq-$name.exit"
+  if [ "$PARSED_CMD" = scan ]; then
+    local pids ids
+    if [ "$PARSED_JSON" = 1 ]; then
+      # Keep only rows whose pid AND start time are a recorded fixture (a
+      # reused pid has another start time), recount the summary from them;
+      # output that is not JSON (an error) is not stored, only noted.
+      ids=$(awk -F'\t' '{split($3, a, "|"); printf "%s{\"pid\":%s,\"start\":\"%s\"}", (NR > 1 ? "," : ""), $2, a[1]}' "$RUN_DIR/fixtures.tsv")
+      jq --argjson f "[$ids]" '.processes |= map(. as $x | select(any($f[]; .pid == $x.pid and .start == $x.start_time)))
+        | .summary = (.summary | with_entries(.value = 0)) + (reduce .processes[] as $x ({}; .[$x.verdict] += 1))' \
+        "$RUN_DIR/logs/$seq.out" >"$EVIDENCE/$seq-$name.out" 2>/dev/null ||
+        echo "(stdout was not JSON; $(wc -c <"$RUN_DIR/logs/$seq.out" | tr -d ' ') bytes not stored)" >"$EVIDENCE/$seq-$name.out"
+    else
+      # The table header (first column PID) and the rows of fixtures whose
+      # identity still matches after the scan (so the row cannot belong to a
+      # reused pid). The summary and footer count host-wide processes and are
+      # not kept; use --json for a fixture-only summary.
+      pids=""
+      for a in $(fixture_pids); do live_fixture "$a" && pids="$pids $a"; done
+      awk -v pids="$pids" 'BEGIN { n = split(pids, a, " "); for (i = 1; i <= n; i++) k[a[i]] = 1 }
+        $1 == "PID" || ($1 in k)' "$RUN_DIR/logs/$seq.out" >"$EVIDENCE/$seq-$name.out"
+    fi
+    echo "(scan output reduced to this run's fixture pids)" >>"$EVIDENCE/$seq-$name.err"
+  elif [ "$PARSED_CMD" = explain ] && [ $missing_only = 0 ] && [ "$code" = 0 ] && ! live_fixture "$PARSED_ARG1"; then
+    # The fixture's identity no longer matches: the output may describe a
+    # process that reused the pid; never keep it.
+    echo "(fixture $PARSED_ARG1 changed identity during explain; output discarded)" >"$EVIDENCE/$seq-$name.out"
+    : >"$EVIDENCE/$seq-$name.err"
+  elif [ $missing_only = 1 ] && [ "$code" = 0 ]; then
+    # The pid was allocated after the check: never keep another process's details.
+    echo "(pid $PARSED_ARG1 appeared after the not-found check; output discarded)" >"$EVIDENCE/$seq-$name.out"
+    : >"$EVIDENCE/$seq-$name.err"
+  else
+    cp "$RUN_DIR/logs/$seq.out" "$EVIDENCE/$seq-$name.out"
+  fi
+  rm -f "$RUN_DIR/logs/$seq.out"
+  cat "$EVIDENCE/$seq-$name.out"
+  echo "[exit $code] evidence: $EVIDENCE/$seq-$name.*" >&2
+  return "$code"
+}
+
+# fixture <label> <kind>: start one disposable fixture owned by this run.
+# Kinds: orphan (agent-marked, detached, logs signals), stubborn (like orphan
+# but logs and ignores TERM), attached (agent-marked
+# child with a live parent), daemon (gateway-like 'hermes'), text (argv
+# contains "claude mcp", no agent marker), mux (a 'tmux' multiplexer).
+cmd_fixture() {
+  load_run
+  local label=${1:?label} kind=${2:?kind} log pidf exe=$FX envx=() mode=orphan extra=() pid parent="" holder=""
+  case $label in *[!A-Za-z0-9_-]* | "") die "label must be [A-Za-z0-9_-]";; esac
+  case $label in *-parent | *-holder) die "labels ending in -parent or -holder are reserved";; esac
+  log=$RUN_DIR/logs/$label.signals
+  pidf=$RUN_DIR/logs/$label.pid
+  if [ -e "$pidf" ] || awk -F'\t' -v l="$label" '$1==l || $1==l"-parent" || $1==l"-holder" {f=1} END {exit !f}' "$RUN_DIR/fixtures.tsv"; then
+    die "fixture label $label is already used in run $RUN; choose another"
+  fi
+  case $kind in
+    orphan)   envx=(CLAUDECODE=1) ;;
+    stubborn) envx=(CLAUDECODE=1) ;;
+    attached) mode=parent ;;
+    daemon)   exe=$RUN_DIR/bin/hermes ;;
+    text)     extra=(-- claude mcp) ;;
+    mux)      exe=$RUN_DIR/bin/tmux ;;
+    *) die "unknown fixture kind $kind" ;;
+  esac
+  local child=log-signals
+  [ "$kind" = stubborn ] && child=ignore-term
+  local args=("$mode" --pidfile "$pidf" --child "$child" --child-arg "--siglog=$log" --ttl "$FIXTURE_TTL")
+  # The fixture (and its parent and holder) exit by themselves at this time;
+  # cleanup never signals them close to it (see cmd_cleanup).
+  echo $(( $(date +%s) + ${FIXTURE_TTL%s} )) >"$RUN_DIR/logs/$label.deadline"
+  [ ${#extra[@]} -gt 0 ] && args+=("${extra[@]}")
+  if [ $mode = parent ]; then
+    # A non-agent /bin/sh holder stays alive as the agent-marked parent's own
+    # live parent, so parent and child are both attached (in-use), as under a
+    # live harness session. The holder is recorded and cleaned up too.
+    env -i PATH=/usr/bin:/bin HOME="$RUN_HOME" XPC_SERVICE_NAME=0 /bin/sh -c \
+      'CLAUDECODE=1 "$@" & echo $! >"$0.parent"; wait' "$pidf" "$exe" "${args[@]}" </dev/null >/dev/null 2>&1 &
+    holder=$!
+  else
+    env -i PATH=/usr/bin:/bin HOME="$RUN_HOME" XPC_SERVICE_NAME=0 ${envx[@]+"${envx[@]}"} "$exe" "${args[@]}" </dev/null >/dev/null 2>&1
+  fi
+  for _ in $(seq 1 100); do [ -s "$pidf" ] && break; sleep 0.1; done
+  pid=$(cat "$pidf" 2>/dev/null) || die "fixture $label did not start"
+  sleep 0.3
+  local ident
+  ident=$(identity "$pid")
+  if [ -z "$ident" ]; then
+    # Unidentifiable: never register it (the guard and cleanup need an
+    # identity). It exits by itself after its TTL.
+    echo "verify-reaper: fixture $label (pid $pid) could not be identified; not registered, exits after $FIXTURE_TTL" >&2
+    [ -n "$holder" ] && echo "verify-reaper: its holder pid $holder is left to exit with it" >&2
+    exit 1
+  fi
+  printf '%s\t%s\t%s\n' "$label" "$pid" "$ident" >>"$RUN_DIR/fixtures.tsv"
+  if [ -n "$holder" ]; then
+    parent=$(cat "$pidf.parent")
+    local p
+    for p in "parent:$parent" "holder:$holder"; do
+      ident=$(identity "${p#*:}")
+      [ -n "$ident" ] || { echo "verify-reaper: $label-${p%%:*} (pid ${p#*:}) could not be identified" >&2; exit 1; }
+      printf '%s\t%s\t%s\n' "$label-${p%%:*}" "${p#*:}" "$ident" >>"$RUN_DIR/fixtures.tsv"
+    done
+  fi
+  cp "$RUN_DIR/fixtures.tsv" "$EVIDENCE/fixtures.tsv"
+  echo "$label=$pid"
+}
+
+cmd_pid() { load_run; awk -F'\t' -v l="$1" '$1==l {print $2}' "$RUN_DIR/fixtures.tsv"; }
+
+# guard-plan <plan-id>: refuse unless every planned member is a live fixture
+# of this run with its recorded identity. Run it before every apply.
+cmd_guard_plan() {
+  load_run
+  local id=${1:?plan id} members pid ok=1
+  members=$(reaper_env "$BIN" plan show "$id" --json --state-dir "$STATE_DIR" | jq -r '.plan.trees[].members[].identity.pid')
+  [ -n "$members" ] || die "guard: plan $id has no members"
+  for pid in $members; do
+    if ! live_fixture "$pid"; then
+      echo "guard: REFUSED: plan member $pid is not an unchanged fixture of run $RUN"; ok=0
+    fi
+  done
+  { echo "plan $id members: $(echo $members)"; [ $ok = 1 ] && echo "guard: ok"; } | tee -a "$EVIDENCE/guard.txt"
+  [ $ok = 1 ]
+}
+
+# sha256 <file>: the hex digest, with whichever tool the host has.
+sha256() {
+  local d
+  if command -v shasum >/dev/null; then d=$(shasum -a 256 "$1" | cut -c1-64)
+  elif command -v sha256sum >/dev/null; then d=$(sha256sum "$1" | cut -c1-64)
+  fi
+  [ ${#d} = 64 ] || die "no SHA-256 tool (shasum or sha256sum) for $1"
+  echo "$d"
+}
+
+# state <tag>: record a listing (path, mode, size, sha256) of the run's state
+# directory, to prove a command left it unchanged (diff two tags).
+cmd_state() {
+  load_run
+  local tag=${1:?tag} out
+  command -v shasum >/dev/null || command -v sha256sum >/dev/null || die "no SHA-256 tool (shasum or sha256sum)"
+  out=$EVIDENCE/state-$tag.txt
+  ( cd "$STATE_DIR" && find . -print | LC_ALL=C sort | while read -r f; do
+      if [ -f "$f" ]; then printf '%s %s %s\n' "$f" "$(ls -ld "$f" | awk '{print $1, $5}')" "$(sha256 "$f")"
+      else printf '%s %s\n' "$f" "$(ls -ld "$f" | awk '{print $1}')"; fi
+    done ) >"$out"
+  cat "$out"
+}
+
+# signals: print each fixture's signal log and liveness (evidence).
+cmd_signals() {
+  load_run
+  while IFS=$'\t' read -r label pid ident; do
+    local state=gone sig=""
+    [ "$(identity "$pid")" = "$ident" ] && state=alive
+    [ -f "$RUN_DIR/logs/$label.signals" ] && sig=$(tr '\n' ' ' <"$RUN_DIR/logs/$label.signals")
+    printf '%s\tpid %s\t%s\tsignals: %s\n' "$label" "$pid" "$state" "${sig:-none}"
+  done <"$RUN_DIR/fixtures.tsv" | tee "$(evidence_name signals)"
+}
+
+# cleanup: stop only this run's fixtures whose identity is unchanged, then
+# remove run scratch. Evidence is kept.
+cmd_cleanup() {
+  load_run
+  local pid ident label base deadline pass
+  {
+    echo "cleanup of run $RUN at $(date -u +%FT%TZ)"
+    # There is no exact process handle in bash on macOS, so a signal goes by
+    # pid after an identity check. To keep the gap between check and signal
+    # from meeting a process that exits by itself (whose pid could then be
+    # reused), nothing is signalled near its TTL, and an attached holder is
+    # signalled only if it did not exit with its child (pass 2). What remains
+    # is the residual window documented in docs/safety/process-identity.md:
+    # a fixture ended by something else with its pid reused within that gap.
+    for pass in 1 2; do
+      while IFS=$'\t' read -r label pid ident; do
+        [ -n "$pid" ] || continue
+        case $label in *-holder) [ $pass = 2 ] || continue ;; *) [ $pass = 1 ] || continue ;; esac
+        base=${label%-parent}; base=${base%-holder}
+        # A missing deadline never counts as expiry: such a fixture is stopped.
+        deadline=$(cat "$RUN_DIR/logs/$base.deadline" 2>/dev/null || echo 9999999999)
+        if [ $pass = 2 ]; then
+          for _ in $(seq 1 15); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
+        fi
+        if [ -z "$ident" ] || [ "$(identity "$pid")" != "$ident" ]; then
+          echo "$label pid $pid: already gone or identity changed; not signalled"
+        elif [ "$(date +%s)" -ge $((deadline - 5)) ]; then
+          echo "$label pid $pid: at its TTL, exits by itself; not signalled"
+        else
+          kill -TERM "$pid" 2>/dev/null || true
+          # Wait up to 3 s for exit (kill -0 only tests existence), then re-check
+          # the identity right before any KILL.
+          for _ in $(seq 1 15); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
+          if [ "$(identity "$pid")" = "$ident" ]; then kill -KILL "$pid" 2>/dev/null || true; echo "$label pid $pid: KILL after TERM"; else echo "$label pid $pid: stopped"; fi
+        fi
+      done <"$RUN_DIR/fixtures.tsv"
+    done
+  } | tee "$EVIDENCE/cleanup.txt"
+  rm -rf "$RUN_DIR"
+  # `current` is left alone: deleting it could race with a parallel launch, and
+  # a pointer to a cleaned-up run only makes later commands say so.
+  echo "run scratch removed; evidence kept at $EVIDENCE"
+  ls "$EVIDENCE" >/dev/null
+}
+
+case ${1:-help} in
+  launch) shift; cmd_launch "$@" ;;
+  doctor) shift; cmd_doctor "$@" ;;
+  cli) shift; cmd_cli "$@" ;;
+  fixture) shift; cmd_fixture "$@" ;;
+  pid) shift; cmd_pid "$@" ;;
+  guard-plan) shift; cmd_guard_plan "$@" ;;
+  signals) shift; cmd_signals "$@" ;;
+  state) shift; cmd_state "$@" ;;
+  cleanup) shift; cmd_cleanup "$@" ;;
+  evidence) load_run; echo "$EVIDENCE" ;;
+  help) sed -n '2,4p' "$0"; echo "commands: launch doctor cli fixture pid guard-plan signals state cleanup evidence" ;;
+  *) echo "verify-reaper: unknown command: $1 (see 'verify-reaper help')" >&2; exit 2 ;;
+esac
