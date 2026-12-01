@@ -76,7 +76,8 @@ func TestCapUnmetRendered(t *testing.T) {
 func TestTextShowsCPUAndFillRateStates(t *testing.T) {
 	v := view(false)
 	v.Sample.CPUUse = monitor.Missing("iostat: permission denied")
-	v.Sample.Filesystems = []monitor.Filesystem{{Key: "~", Available: monitor.Num(1e9), FreeShare: monitor.Num(0.5)}}
+	limit := int64(1 << 30) // the fs.rate subject exists only when a limit is configured
+	v.Sample.Filesystems = []monitor.Filesystem{{Key: "~", Available: monitor.Num(1e9), FreeShare: monitor.Num(0.5), FillRateWarning: &limit}}
 	v.Derived.Filesystems = []monitor.FSDerived{{Key: "~", FillRate: monitor.Num(1e6), TimeToFull: monitor.Num(1e6)}}
 	v.State = alert.State{Subjects: map[string]alert.SubjectState{
 		monitor.FSRateSubject("~"): {Tier: alert.Warning, Readable: true},
@@ -125,5 +126,23 @@ func TestStatesIncludeNAAndInsufficient(t *testing.T) {
 	d := Status(v, "", "")
 	if d.States["memory.pressure"].State != "not_applicable" || d.States["fs.ttf:~"].State != "unknown" {
 		t.Fatalf("states = %+v", d.States)
+	}
+}
+
+// Pass 24: a configured fill-rate subject awaiting history and a time-to-full
+// without history show as unknown in JSON and text.
+func TestAwaitingHistoryShownUnknown(t *testing.T) {
+	v := view(false)
+	w := int64(10 << 30)
+	v.Sample.Filesystems = []monitor.Filesystem{{Key: "~", Available: monitor.Num(1), FreeShare: monitor.Num(0.5), FillRateWarning: &w}}
+	v.Derived.Filesystems = []monitor.FSDerived{{Key: "~", FillRate: monitor.NoHistory("x"), TimeToFull: monitor.NoHistory("x")}}
+	if d := Status(v, "", ""); d.States["fs.rate:~"].State != "unknown" {
+		t.Fatalf("states = %+v", d.States)
+	}
+	var b bytes.Buffer
+	WriteStatusText(&b, v, "")
+	out := b.String()
+	if !strings.Contains(out, "configured limit") || strings.Count(out, "unknown") < 2 {
+		t.Fatalf("text:\n%s", out)
 	}
 }

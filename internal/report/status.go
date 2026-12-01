@@ -107,6 +107,11 @@ func Status(v monitor.View, home string, docType string) StatusJSON {
 	for _, fd := range v.Derived.Filesystems {
 		addNA(r.String(monitor.FSTTFSubject(fd.Key)), fd.TimeToFull)
 	}
+	for _, f := range v.Sample.Filesystems {
+		if fd, ok := v.Derived.FS(f.Key); ok && f.FillRateWarning != nil {
+			addNA(r.String(monitor.FSRateSubject(f.Key)), fd.FillRate) // configured, awaiting history
+		}
+	}
 	settings := v.Settings
 	if settings == nil {
 		settings = []string{}
@@ -288,9 +293,17 @@ func WriteStatusText(w io.Writer, v monitor.View, home string) error {
 				txt = "freeing " + bytesH(-fd.FillRate.Num*3600) + "/h"
 			}
 			txt += "  full in " + show(fd.TimeToFull, durH)
-			line("", txt, monitor.FSTTFSubject(f.Key))
-			if st := stateOf(v, monitor.FSRateSubject(f.Key)); st != "" {
-				line("", "fill rate against the configured limit", monitor.FSRateSubject(f.Key))
+			ttfState := stateOf(v, monitor.FSTTFSubject(f.Key))
+			if ttfState == "" && fd.TimeToFull.Avail == monitor.InsufficientHx {
+				ttfState = "unknown" // values lacking history are unknown (FR-017)
+			}
+			fmt.Fprintf(&b, "%-9s %-60s %s\n", "", r.String(txt), ttfState)
+			if f.FillRateWarning != nil {
+				rateState := stateOf(v, monitor.FSRateSubject(f.Key))
+				if rateState == "" {
+					rateState = "unknown" // configured, awaiting history
+				}
+				fmt.Fprintf(&b, "%-9s %-60s %s\n", "", "fill rate against the configured limit", rateState)
 			}
 		}
 	}
