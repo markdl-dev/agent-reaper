@@ -330,14 +330,17 @@ resolution arguments live with each review.
   - records checkout, branch, head, clean or dirty state, a tree fingerprint, and whether head
     is on `main`, so branch-local work is never reported as merged or released;
   - runs every command with an isolated HOME, policy and 0700 state directory;
-  - drives only fixtures it started: `plan` needs `--only` pids that are live fixtures with
-    their recorded identity, and every `apply` first runs `guard-plan`, which confirms every
-    planned member is an unchanged fixture of the run;
+  - drives only fixtures it started: creating a cleanup plan needs `--only` pids that are live
+    fixtures with their recorded identity (`plan list`, `plan show` and `plan --escalate` are
+    exempt; an escalation plan holds only survivors of an earlier plan), and every `apply`
+    first runs `guard-plan`, which confirms every planned member is an unchanged fixture of the
+    run;
   - in `cleanup`, stops fixtures only after an identity match, never by name and never close
     to their own TTL exit (a plan's `apply` signals through agent-reaper's own revalidation
     after `guard-plan`, without that deadline rule);
   - keeps owner-only evidence under `.verify/evidence/<run>/` (git-ignored) after cleanup, and
-    reduces host-wide `scan` output to the run's fixtures before it is stored.
+    reduces host-wide `scan` output to the run's fixtures before it is kept as evidence (the
+    raw output in run scratch is deleted right after).
 
   After every merge, the post-merge check in `CLAUDE.md` decides whether the merged change
   could make the verifier stale (commands, options, output, defaults, policy, safety behavior,
