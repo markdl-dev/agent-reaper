@@ -164,7 +164,9 @@ func Observe(s Sample, d Derived, th policy.Thresholds, margin float64) []alert.
 	// (FR-017). They share one availability-only subject.
 	var missing []string
 	for _, m := range s.Metrics() {
-		if m.Value.Avail == Unavailable && m.Name != "kernel_zone.count" { // FR-009: not part of the overall state
+		// The kernel-zone count is included: alerting on it is opt-in, but an
+		// unreadable counter is unknown like any other metric (FR-011, FR-017).
+		if m.Value.Avail == Unavailable {
 			missing = append(missing, m.Name)
 		}
 	}

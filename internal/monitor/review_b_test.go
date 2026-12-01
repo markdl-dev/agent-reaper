@@ -168,3 +168,18 @@ func TestViewExcludesUnrecognizedHarness(t *testing.T) {
 		}
 	}
 }
+
+// FR-011/FR-017: an unreadable kernel-zone counter is unknown even without a
+// threshold, so the host availability subject is unreadable.
+func TestKernelZoneUnavailableCountsForAvailability(t *testing.T) {
+	s := healthy()
+	s.KernelZone.Count = Missing("zprint: permission denied")
+	o := byS(Observe(s, Derived{}, defaults(), 0.1))[SubjHostMetrics]
+	if o.Readable || !strings.Contains(o.Reason, "kernel_zone.count") {
+		t.Fatalf("host.metrics = %+v, want unreadable naming kernel_zone.count", o)
+	}
+	s.KernelZone.Count = NA("macOS only")
+	if o := byS(Observe(s, Derived{}, defaults(), 0.1))[SubjHostMetrics]; !o.Readable {
+		t.Fatalf("not applicable counter made host metrics unreadable: %+v", o)
+	}
+}

@@ -105,10 +105,15 @@ func Status(v monitor.View, home string, docType string) StatusJSON {
 	addNA(monitor.SubjPressure, s.Memory.Pressure)
 	if _, ok := states[monitor.SubjKernelZone]; !ok {
 		reason := "no kernel-zone threshold configured (" + monitor.KernelZoneLabel + ")"
-		if kc := s.KernelZone.Count; kc.Avail == monitor.NotApplicable {
+		state := "not_applicable"
+		switch kc := s.KernelZone.Count; kc.Avail {
+		case monitor.NotApplicable:
 			reason = r.String(kc.Reason) + " (" + monitor.KernelZoneLabel + ")"
+		case monitor.Unavailable:
+			// FR-011: an unreadable counter is unknown, threshold or not.
+			state, reason = "unknown", r.String(kc.Reason)+" ("+monitor.KernelZoneLabel+")"
 		}
-		states[monitor.SubjKernelZone] = subjectJSON{State: "not_applicable", Tier: "ok", Reason: reason}
+		states[monitor.SubjKernelZone] = subjectJSON{State: state, Tier: "ok", Reason: reason}
 	}
 	addNA(monitor.SubjWired, s.Memory.WiredShare)
 	for _, fd := range v.Derived.Filesystems {
@@ -316,13 +321,19 @@ func WriteStatusText(w io.Writer, v monitor.View, home string) error {
 	}
 	line("FILES", fmt.Sprintf("%s / %s (%s)", show(s.OpenFiles.Used, func(x float64) string { return fmt.Sprintf("%.0f", x) }),
 		show(s.OpenFiles.Limit, func(x float64) string { return fmt.Sprintf("%.0f", x) }), show(s.OpenFiles.Share, pct)), monitor.SubjOpenFiles)
-	if kzc := s.KernelZone.Count; kzc.Avail != "" && kzc.Avail != monitor.NotApplicable {
+	if kzc := s.KernelZone.Count; kzc.Avail != "" {
 		txt := "kalloc.1024 in use " + show(kzc, func(x float64) string { return fmt.Sprintf("%.0f", x) })
 		if rt := v.Derived.KernelZoneRate; rt.OK() {
 			txt += fmt.Sprintf(" (%+.0f/h)", rt.Num)
 		}
 		st := stateOf(v, monitor.SubjKernelZone)
-		if st == "" {
+		switch {
+		case st != "":
+		case kzc.Avail == monitor.NotApplicable:
+			st = "n/a"
+		case kzc.Avail == monitor.Unavailable:
+			st = "unknown" // FR-011
+		default:
 			st = "n/a (no threshold configured)"
 		}
 		fmt.Fprintf(&b, "%-9s %-60s %s\n", "KERNEL", r.String(txt), st)
@@ -502,6 +513,21 @@ func writeAgents(b *strings.Builder, r *redact.Redactor, v monitor.View) {
 		for _, l := range agentAdvice(e, a.RunawaysMode) {
 			fmt.Fprintf(b, "%-9s   %s\n", "", r.String(l))
 		}
+	}
+	// Warned agent subjects whose process is no longer listed keep their tier
+	// until clear_samples recoveries (DR-016); show them so the overall
+	// state is explained.
+	var retained []string
+	for k, st := range v.State.Subjects {
+		if strings.HasPrefix(k, "agent:") && st.Tier > alert.OK {
+			if _, listed := a.Entry(strings.TrimPrefix(k, "agent:")); !listed {
+				retained = append(retained, k)
+			}
+		}
+	}
+	sort.Strings(retained)
+	for _, k := range retained {
+		fmt.Fprintf(b, "%-9s %-60s %s\n", "", r.String(k+": no longer listed; the warning clears after the recovery samples"), stateOf(v, k))
 	}
 	for _, e := range hot {
 		fmt.Fprintf(b, "%-9s %s\n", "", r.String(fmt.Sprintf("high CPU (not persistent, not a runaway flag): %s %s [%s]",

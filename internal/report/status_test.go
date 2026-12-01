@@ -253,3 +253,35 @@ func TestAgentSectionJSON(t *testing.T) {
 		t.Errorf("agents JSON: %+v", d.Sample.Agents)
 	}
 }
+
+// The KERNEL line is shown as n/a with its reason and label on Linux, and as
+// unknown when the counter is unreadable; JSON states agree.
+func TestKernelLineNAAndUnknown(t *testing.T) {
+	v := view(false)
+	v.Sample.KernelZone = monitor.KernelZone{Count: monitor.NA("macOS only"), Label: monitor.KernelZoneLabel}
+	var b bytes.Buffer
+	_ = WriteStatusText(&b, v, "")
+	if !strings.Contains(b.String(), "kalloc.1024 in use n/a (macOS only)") || !strings.Contains(b.String(), monitor.KernelZoneLabel) {
+		t.Fatalf("linux kernel line:\n%s", b.String())
+	}
+	v.Sample.KernelZone.Count = monitor.Missing("zprint: permission denied")
+	b.Reset()
+	_ = WriteStatusText(&b, v, "")
+	if !strings.Contains(b.String(), "unavailable (zprint: permission denied)") || !strings.Contains(b.String(), "unknown") {
+		t.Fatalf("unavailable kernel line:\n%s", b.String())
+	}
+	if st := Status(v, "", "").States[monitor.SubjKernelZone]; st.State != "unknown" {
+		t.Fatalf("kernel_zone state = %+v, want unknown", st)
+	}
+}
+
+// A retained agent warning whose process is no longer listed is rendered.
+func TestRetainedAgentWarningRendered(t *testing.T) {
+	v := agentsView()
+	v.State.Subjects = map[string]alert.SubjectState{"agent:99:5": {Tier: alert.Warning, Readable: true}}
+	var b bytes.Buffer
+	_ = WriteStatusText(&b, v, "")
+	if !strings.Contains(b.String(), "agent:99:5: no longer listed") {
+		t.Fatalf("retained warning not shown:\n%s", b.String())
+	}
+}
