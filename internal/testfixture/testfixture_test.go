@@ -147,3 +147,40 @@ func TestForkOnSpawnsChild(t *testing.T) {
 	}
 	t.Fatal("fork-on did not spawn a child")
 }
+
+// files N holds N open descriptors on (unlinked) temporary files until
+// signalled, and logs signals with --siglog.
+func TestFilesModeHoldsDescriptors(t *testing.T) {
+	exe := Binary(t)
+	dir := t.TempDir()
+	log, ready := filepath.Join(dir, "sig.log"), filepath.Join(dir, "ready")
+	f := Start(t, exe, CleanEnv(), "files", "--n", "40", "--ready", ready, "--siglog", log, "--ttl", "60s")
+	WaitReady(t, ready)
+	n, ok := proc.OpenFiles(context.Background(), []int{f.PID})[f.PID]
+	if !ok || n < 40 {
+		t.Fatalf("open files = %d (measured %v), want >= 40", n, ok)
+	}
+	f.term(t)
+	waitFor(t, func() bool { return !live(t, f) })
+	if got := SignalLog(t, log); len(got) != 1 || got[0] != "TERM" {
+		t.Fatalf("signal log = %v, want [TERM]", got)
+	}
+}
+
+// alloc N touches N MiB of resident memory until signalled.
+func TestAllocModeHoldsMemory(t *testing.T) {
+	exe := Binary(t)
+	dir := t.TempDir()
+	log, ready := filepath.Join(dir, "sig.log"), filepath.Join(dir, "ready")
+	f := Start(t, exe, CleanEnv(), "alloc", "--n", "96", "--ready", ready, "--siglog", log, "--ttl", "60s")
+	WaitReady(t, ready)
+	p := procOf(t, f.PID)
+	if p == nil || p.RSSKiB == nil || *p.RSSKiB < 96*1024 {
+		t.Fatalf("alloc fixture rss = %+v, want >= 96 MiB", p)
+	}
+	f.term(t)
+	waitFor(t, func() bool { return !live(t, f) })
+	if got := SignalLog(t, log); len(got) != 1 || got[0] != "TERM" {
+		t.Fatalf("signal log = %v, want [TERM]", got)
+	}
+}

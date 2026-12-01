@@ -339,13 +339,15 @@ increment, phases are grouped by user story:
 
 **Independent test**: e2e T038.
 
-- [ ] T031 [P] [US4] Write failing tests in `internal/testfixture/testfixture_test.go` for new
+- [x] T031 [P] [US4] Write failing tests in `internal/testfixture/testfixture_test.go` for new
   fixture modes:
   - `files N` holds N open file descriptors on temporary files;
   - `alloc N` touches N MiB of resident memory.
 
-  Both run until signalled and support `log-signals`.
-- [ ] T032 [US4] Implement modes `files` and `alloc` in `internal/testfixture/fixture/main.go`,
+  Both run until signalled and support `log-signals`. As built, the modes take `--n N`
+  and `--ready <path>` (created once the resources are held), and the descriptors are on
+  unlinked temporary files, so nothing remains after the fixture exits.
+- [x] T032 [US4] Implement modes `files` and `alloc` in `internal/testfixture/fixture/main.go`,
   with helpers in `internal/testfixture/testfixture.go`.
 - [ ] T033 [P] [US4] Write failing tests in `internal/monitor/agents_test.go`, with fake
   snapshots and classification:
@@ -402,7 +404,7 @@ increment, phases are grouped by user story:
 
 **Independent test**: T039 and T041.
 
-- [ ] T039 [P] [US6] Write failing tests in `internal/monitor/kzone_test.go`:
+- [x] T039 [P] [US6] Write failing tests in `internal/monitor/kzone_test.go`:
   - `zprint kalloc.1024` golden input: the larger of the `data.kalloc.1024` and
     `data_shared.kalloc.1024` in-use counts;
   - neither row present ⇒ `unavailable` "zone not present", never 0;
@@ -412,7 +414,7 @@ increment, phases are grouped by user story:
     evaluated;
   - the rendered text and JSON carry the "unverified upstream hypothesis — not a diagnosis"
     label, and contain no "restart" or "reboot" advice (H26; written before T040 and T041).
-- [ ] T040 [US6] Implement the kernel-zone counter:
+- [x] T040 [US6] Implement the kernel-zone counter:
   - `internal/monitor/kzone_darwin.go`, with a stub in `internal/monitor/kzone_other.go`
     returning `not_applicable`;
   - add `zprint` (`/usr/bin/zprint`) to the allowlist in `internal/proc/helper_darwin.go`;
@@ -422,7 +424,11 @@ increment, phases are grouped by user story:
     `internal/policy/monitor_test.go`;
   - the kernel-zone rate in `internal/monitor/derived.go`;
   - fields per `data-model.md` Sample.kernel_zone.
-- [ ] T041 [US6] Render the kernel-zone line in `internal/report/status.go`. Add a test in
+
+  As built: the counter is a `kernel_zone` budget group in `internal/monitor/collector.go`, with
+  the parser in `internal/monitor/parse.go`. Linux returns `not_applicable` from the same group,
+  so there are no separate `kzone_darwin.go`/`kzone_other.go` files.
+- [x] T041 [US6] Render the kernel-zone line in `internal/report/status.go`. Add a test in
   `internal/report/status_test.go` asserting:
   - the "unverified upstream hypothesis — not a diagnosis" label is present in text and JSON;
   - no output contains "restart" or "reboot" advice.

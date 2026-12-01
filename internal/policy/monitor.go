@@ -22,7 +22,11 @@ type Monitor struct {
 	Cooldown       time.Duration
 	Persistence    time.Duration
 	MaxGap         time.Duration
-	Thresholds     Thresholds
+	// Top is the length of each agent top list; FDCap is the most agent
+	// processes whose open files are counted per sample (FR-013, FR-014).
+	Top        int
+	FDCap      int
+	Thresholds Thresholds
 	// Filesystems are monitored in addition to the home directory's.
 	Filesystems []MonitorFilesystem
 
@@ -96,6 +100,8 @@ func defaultMonitor() Monitor {
 		Cooldown:       time.Hour,
 		Persistence:    15 * time.Minute,
 		MaxGap:         5 * time.Minute,
+		Top:            5,
+		FDCap:          100,
 		Thresholds: Thresholds{
 			LoadPerCPUWarning: 2.0, LoadPerCPUCritical: 4.0,
 			MemoryAvailableWarning: 0.10, MemoryAvailableCritical: 0.05, MemoryCompressedShare: 0.50,
@@ -143,6 +149,8 @@ type fileMonitor struct {
 	Cooldown       *string          `toml:"cooldown"`
 	Persistence    *string          `toml:"persistence"`
 	MaxGap         *string          `toml:"max_gap"`
+	Top            *int             `toml:"top"`
+	FDCap          *int             `toml:"fd_cap"`
 	Thresholds     fileThresholds   `toml:"thresholds"`
 	Filesystem     []fileFilesystem `toml:"filesystem"`
 }
@@ -246,6 +254,8 @@ func (p *Policy) applyMonitor(f fileMonitor) error {
 	mp.dur(f.Persistence, "persistence", time.Minute, 24*time.Hour, &m.Persistence)
 	mp.dur(f.MaxGap, "max_gap", 10*time.Second, time.Hour, &m.MaxGap)
 	mp.check(m.MaxGap <= m.Persistence, "monitor.max_gap must not exceed monitor.persistence")
+	mp.integer(f.Top, "top", 1, 50, &m.Top)
+	mp.integer(f.FDCap, "fd_cap", 0, 1000, &m.FDCap)
 
 	th, ft := &m.Thresholds, f.Thresholds
 	mp.num(ft.LoadPerCPUWarning, "load_per_cpu_warning", 0.1, 64, &th.LoadPerCPUWarning)

@@ -21,7 +21,8 @@ func TestMonitorDefaults(t *testing.T) {
 	m := p.Monitor
 	if m.Interval != time.Minute || m.SampleBudget != 10*time.Second || m.Retention != 336*time.Hour ||
 		m.HistoryCap != 64<<20 || m.RateWindow != time.Hour || m.ClearSamples != 2 || m.RecoveryMargin != 0.10 ||
-		m.Cooldown != time.Hour || m.Persistence != 15*time.Minute || m.MaxGap != 5*time.Minute {
+		m.Cooldown != time.Hour || m.Persistence != 15*time.Minute || m.MaxGap != 5*time.Minute ||
+		m.Top != 5 || m.FDCap != 100 {
 		t.Fatalf("defaults = %+v", m)
 	}
 	th := m.Thresholds
@@ -59,6 +60,10 @@ func TestMonitorBoundsAndOrdering(t *testing.T) {
 		"[monitor]\nmax_gap = \"5s\"",
 		"[monitor]\npersistence = \"2m\"\nmax_gap = \"3m\"", // max_gap > persistence
 		"[monitor]\ninterval = \"forever\"",
+		"[monitor]\ntop = 0",
+		"[monitor]\ntop = 51",
+		"[monitor]\nfd_cap = -1",
+		"[monitor]\nfd_cap = 1001",
 		"[monitor.thresholds]\nload_per_cpu_warning = 5.0",      // warning >= critical (4.0)
 		"[monitor.thresholds]\nmemory_available_critical = 0.2", // critical >= warning (0.10)
 		"[monitor.thresholds]\nfs_free_warning = 1.5",
@@ -92,8 +97,6 @@ func TestMonitorBoundsAndOrdering(t *testing.T) {
 func TestMonitorUnknownKeysRejected(t *testing.T) {
 	for _, b := range []string{
 		"[monitor]\nbogus = 1",
-		"[monitor]\ntop = 5",
-		"[monitor]\nfd_cap = 100",
 		"[monitor]\ngrowth_interval = \"6h\"",
 		"[[monitor.growth]]\nlabel = \"x\"\npath = \"/tmp\"",
 		"[monitor.openclaw]\nhealth_url = \"http://127.0.0.1:9000/healthz\"",
@@ -225,5 +228,19 @@ func TestKernelZoneThresholds(t *testing.T) {
 	}
 	if d, _ := parseMon(t, ""); d.Monitor.Thresholds.KernelZoneCountWarning != nil {
 		t.Fatal("default kernel-zone threshold set")
+	}
+}
+
+func TestMonitorTopAndFDCap(t *testing.T) {
+	p, err := parseMon(t, "[monitor]\ntop = 50\nfd_cap = 0\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Monitor.Top != 50 || p.Monitor.FDCap != 0 {
+		t.Fatalf("top/fd_cap = %d/%d", p.Monitor.Top, p.Monitor.FDCap)
+	}
+	nd := strings.Join(p.Monitor.NonDefault(), ",")
+	if !strings.Contains(nd, "top=50") || !strings.Contains(nd, "fd_cap=0") {
+		t.Fatalf("non-default = %s", nd)
 	}
 }

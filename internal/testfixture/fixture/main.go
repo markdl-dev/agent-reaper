@@ -16,6 +16,11 @@
 //	fork-on          sleep until --trigger exists, then spawn one `sleep` child
 //	orphan           spawn a child (--child mode), write its pid to --pidfile, exit
 //	parent           spawn a child (--child mode), write its pid to --pidfile, stay alive
+//	files            hold --n open descriptors on unlinked temporary files, then sleep
+//	alloc            touch --n MiB of resident memory, then sleep
+//
+// With --ready <path>, files and alloc create that file once their resources
+// are held.
 //
 // With --siglog <path>, every mode appends the name of each received catchable
 // signal to that file (flushed) before acting on it; TERM, INT, HUP and QUIT
@@ -62,6 +67,8 @@ func main() {
 	spinHog := fs.Bool("spin", false, "hog mode: also spin a CPU core")
 	trigger := fs.String("trigger", "", "exec-on/fork-on: act when this file exists")
 	execAs := fs.String("exec-as", "", "exec-on: program to exec in place")
+	n := fs.Int("n", 0, "files: descriptors to hold; alloc: MiB to touch")
+	ready := fs.String("ready", "", "files/alloc: create this file once resources are held")
 	var childArgs multi
 	fs.Var(&childArgs, "child-arg", "extra flag for the child (repeatable)")
 	_ = fs.Parse(os.Args[2:])
@@ -75,6 +82,11 @@ func main() {
 	}
 	if mode == "ignore-term" && *siglog == "" {
 		signal.Ignore(syscall.SIGTERM)
+	}
+
+	if (mode == "files" || mode == "alloc") && *n <= 0 {
+		fmt.Fprintln(os.Stderr, mode, "requires --n > 0")
+		os.Exit(2)
 	}
 
 	switch mode {
@@ -122,6 +134,30 @@ func main() {
 			time.Sleep(time.Until(deadline))
 		}
 		_ = hold[len(hold)-1]
+	case "files":
+		var held []*os.File
+		for i := 0; i < *n; i++ {
+			f, err := os.CreateTemp("", "ar-fixture-")
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			_ = os.Remove(f.Name()) // the descriptor stays open; nothing is left behind
+			held = append(held, f)
+		}
+		markReady(*ready)
+		time.Sleep(time.Until(deadline))
+		for _, f := range held {
+			_ = f.Close()
+		}
+	case "alloc":
+		hold := make([]byte, *n<<20)
+		for i := 0; i < len(hold); i += 4096 {
+			hold[i] = 1
+		}
+		markReady(*ready)
+		time.Sleep(time.Until(deadline))
+		_ = hold[len(hold)-1]
 	case "tree":
 		var cs []*exec.Cmd
 		for i := 0; i < *children; i++ {
@@ -150,6 +186,17 @@ func main() {
 	default:
 		fmt.Fprintln(os.Stderr, "unknown mode", mode)
 		os.Exit(2)
+	}
+}
+
+// markReady creates path (when set) to tell the test the resources are held.
+func markReady(path string) {
+	if path == "" {
+		return
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 }
 
