@@ -22,6 +22,12 @@ resolve_checkout() {
   [ -d "$c" ] || die "VERIFY_CHECKOUT $c is not a directory"
   c=$(git -C "$c" rev-parse --show-toplevel) || die "$c is not a git checkout"
   [ -f "$c/cmd/agent-reaper/main.go" ] || die "$c is not an agent-reaper checkout"
+  # Same repository: the checkout's history contains this repository's root
+  # commit (true for its worktrees and clones, false for unrelated projects).
+  local root
+  root=$(git -C "$HOME_REPO" rev-list --max-parents=0 HEAD | head -1)
+  git -C "$c" merge-base --is-ancestor "$root" HEAD 2>/dev/null ||
+    die "$c is not a checkout of this repository (root commit ${root:0:12} not in its history)"
   echo "$c"
 }
 
@@ -213,9 +219,17 @@ cmd_launch() {
     # rewrites go.mod or go.sum. GOWORK=off: no workspace from the caller or
     # an ancestor directory.
     echo "GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=${GOTOOLCHAIN:-local}" &&
-    GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=${GOTOOLCHAIN:-local} make -s build BIN="$RUN_DIR/bin/agent-reaper" &&
+    # Build metadata on the command line overrides anything the caller
+    # exported (the Makefile only sets defaults with ?=).
+    GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=${GOTOOLCHAIN:-local} make -s build BIN="$RUN_DIR/bin/agent-reaper" \
+      COMMIT="$head" VERSION="$(git describe --tags --always --dirty 2>/dev/null || echo dev)" \
+      BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" &&
     GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=${GOTOOLCHAIN:-local} CGO_ENABLED=0 go build -o "$RUN_DIR/bin/fixture" ./internal/testfixture/fixture
   ) >"$EVIDENCE/build.log" 2>&1 || { cat "$EVIDENCE/build.log" >&2; rm -rf "$RUN_DIR"; die "build failed (evidence: $EVIDENCE)"; }
+  "$RUN_DIR/bin/agent-reaper" version | grep -q " commit $head " || {
+    rm -rf "$RUN_DIR"
+    die "the built binary does not report commit $head (evidence: $EVIDENCE)"
+  }
   fp_after=$(tree_fingerprint "$checkout")
   [ "$fp_after" = "$fp_before" ] || {
     rm -rf "$RUN_DIR" # no fixtures exist yet; evidence is kept
