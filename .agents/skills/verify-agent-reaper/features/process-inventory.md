@@ -22,7 +22,11 @@ read-only.
 
 Preconditions:
 
-- A launched run; fixtures `orphan`, `attached`, `daemon`, `text` and `mux` started 6 s ago.
+- A launched run on macOS; fixtures `orphan`, `attached`, `daemon`, `text` and `mux` started 6 s
+  ago. The verdicts below are the macOS expectations. On Linux, detached processes can be
+  `unknown` because service-manager membership cannot be established. There, record the
+  observed verdicts and the `explain` evidence as Linux results; they are not covered by these
+  expectations and have not been verified by this map.
 
 - **Verdicts.** Run `$V cli -- scan --json --policy @APPLY_POLICY@`. Exit 0. The stored output
   (reduced to fixture pids) shows `orphan` as `orphan-candidate`, `attached` and its parent as

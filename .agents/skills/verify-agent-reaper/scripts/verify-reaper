@@ -232,7 +232,12 @@ cmd_cli() {
   [ "${1:-}" = -- ] && shift
   [ $# -gt 0 ] || die "cli needs agent-reaper arguments"
   local args=() a seq name code=0
-  for a in "$@"; do args+=("$(subst "$a")"); done
+  for a in "$@"; do
+    # Control characters would split the helper's own flag records while the
+    # CLI trims them; no legitimate argument needs one.
+    case $a in *[[:cntrl:]]*) die "refused: an argument contains a control character; nothing was run" ;; esac
+    args+=("$(subst "$a")")
+  done
   parse_command "${args[@]}"
   local sd
   while IFS= read -r sd; do
