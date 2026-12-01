@@ -203,6 +203,12 @@ func validMetrics(s Sample) bool {
 				return false
 			}
 		case Unavailable, InsufficientHx, NotApplicable:
+		case "":
+			// Records written before the kernel-zone counter existed (increment
+			// A) have no kernel_zone; they stay valid.
+			if m.Name != "kernel_zone.count" {
+				return false
+			}
 		default:
 			return false
 		}

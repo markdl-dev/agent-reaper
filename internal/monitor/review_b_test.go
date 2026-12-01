@@ -1,0 +1,102 @@
+package monitor
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/alert"
+)
+
+// Records written by increment A carry no kernel_zone (and no agents); they
+// stay valid, so upgrading never stops recording.
+func TestPreKernelZoneRecordValid(t *testing.T) {
+	s := healthy()
+	st := alert.State{Time: s.Time, Boot: s.Boot, Interval: time.Minute, Subjects: map[string]alert.SubjectState{}}
+	b, err := json.Marshal(Record{V: RecordVersion, Type: "sample", Interval: 60, Boot: s.Boot, Sample: s, Events: []alert.Event{}, State: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	_ = json.Unmarshal(b, &m)
+	delete(m["sample"].(map[string]any), "kernel_zone")
+	b, _ = json.Marshal(m)
+	var r Record
+	if err := json.Unmarshal(b, &r); err != nil {
+		t.Fatal(err)
+	}
+	if !validRecord(r) {
+		t.Fatal("increment-A record without kernel_zone rejected")
+	}
+	// Any other metric without availability is still invalid.
+	s.Load.M5 = Value{}
+	if validMetrics(s) {
+		t.Fatal("metric without availability accepted")
+	}
+}
+
+func agentState(tier alert.Tier, at time.Time) HistoryView {
+	st := alert.State{Time: at, Boot: "b", Subjects: map[string]alert.SubjectState{
+		"agent:7:1": {Tier: tier, Readable: true, Since: at, ReportedTier: tier, ReportedAt: at},
+	}}
+	return HistoryView{Available: true, Latest: &Record{State: st}}
+}
+
+// A warned agent subject is not silently dropped: an unavailable view keeps
+// its tier (unknown with the retained tier), and absence from an available
+// view clears it only after clear_samples recoveries.
+func TestAgentSubjectContinuity(t *testing.T) {
+	pol := agentPolicy()
+	pol.Monitor.ClearSamples = 2
+	s := healthy()
+	hv := agentState(alert.Warning, s.Time.Add(-time.Minute))
+
+	s.Agents = &AgentView{Avail: Unavailable, Reason: "time budget"}
+	v := Evaluate(pol, s, hv, time.Minute)
+	got, ok := v.State.Subjects["agent:7:1"]
+	if !ok || got.Tier != alert.Warning || got.Readable {
+		t.Fatalf("unavailable view: %+v (present %v), want retained warning, unreadable", got, ok)
+	}
+
+	s.Agents = &AgentView{Avail: Avail}
+	v = Evaluate(pol, s, hv, time.Minute)
+	if got := v.State.Subjects["agent:7:1"]; got.Tier != alert.Warning || got.Recovery != 1 {
+		t.Fatalf("first absent sample: %+v, want warning with one recovery", got)
+	}
+
+	// At ok, an absent subject is dropped.
+	v = Evaluate(pol, s, agentState(alert.OK, s.Time.Add(-time.Minute)), time.Minute)
+	if _, ok := v.State.Subjects["agent:7:1"]; ok {
+		t.Fatal("an ok agent subject absent from the view was kept")
+	}
+}
+
+// FR-017: a configured kernel-zone threshold on a platform without the
+// counter stays not applicable (no observation, so no unknown state).
+func TestKernelZoneNotApplicableWithThreshold(t *testing.T) {
+	s := healthy()
+	s.KernelZone.Count = NA("macOS only")
+	th := defaults()
+	cw := 10.0
+	th.KernelZoneCountWarning = &cw
+	if _, ok := byS(Observe(s, Derived{KernelZoneRate: NA("macOS only")}, th, 0.1))[SubjKernelZone]; ok {
+		t.Fatal("kernel zone observed where it is not applicable")
+	}
+}
+
+// FR-017: with a rate threshold configured and no rate history, a normal
+// count does not make the subject ok; a count warning still wins.
+func TestKernelZoneRateUnknownKeepsSubjectUnknown(t *testing.T) {
+	s := healthy() // count 1000
+	th := defaults()
+	cw, rw := 5000.0, 100.0
+	th.KernelZoneCountWarning, th.KernelZoneRateWarning = &cw, &rw
+	d := Derived{KernelZoneRate: NoHistory("needs a recorded sample from this boot")}
+	if o := byS(Observe(s, d, th, 0.1))[SubjKernelZone]; o.Readable {
+		t.Fatalf("normal count with unknown rate = %+v, want unreadable", o)
+	}
+	s.KernelZone.Count = Num(9000)
+	if o := byS(Observe(s, d, th, 0.1))[SubjKernelZone]; tier(o) != "warning" {
+		t.Fatalf("count over its threshold with unknown rate = %+v, want warning", o)
+	}
+}

@@ -387,8 +387,10 @@ resolution arguments live with each review.
   - Alerting: each listed process is its own subject, `agent:<pid>:<start>`. Memory, open-file
     and persistent-CPU flags are warnings (FR-018). Agent subjects and the agent-view
     availability subject (`agents`) are not host metrics, so they never make the overall state
-    unknown. When a process leaves the view (it exits, or falls out of the lists and below
-    every threshold), its subject is dropped without a recovery event.
+    unknown. A subject in a warning tier is not dropped when its process leaves the view: while
+    the view is unavailable it keeps its tier and shows as unknown, and when the process is
+    absent from an available view (it exited, or fell below every threshold) it recovers through
+    the usual `clear_samples`. Subjects at `ok` that leave the view are dropped.
   - Collection: the agent view is its own group within the sample time budget. It uses the F01
     collector with the policy sampling window. A failed or cut-off collection makes the view
     unavailable with the reason, never empty.
@@ -397,8 +399,8 @@ resolution arguments live with each review.
     top lists. Names, roles, flags, reasons, suggestions and mode text are never recorded.
 - **Alternatives:** count only the four agent harnesses (rejected: it hides MCP servers, browsers
   and multiplexers that FR-012 calls recognized harnesses); use F02's strict "over" (rejected:
-  FR-015 says "at or over"); keep agent subjects alive while a process is absent (rejected:
-  needs state outside the sample and gives no benefit for processes that exited).
+  FR-015 says "at or over"); drop a warned subject as soon as its process leaves the view
+  (rejected in review: it bypasses retained tiers and `clear_samples`).
 - **Trade-offs:** the per-process subjects can produce many events when thresholds are lowered
   far below defaults. Status and watch remain read-only towards processes: no plan, no ledger
   record, no signal (FR-016, SC-009).

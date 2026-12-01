@@ -104,7 +104,11 @@ func Status(v monitor.View, home string, docType string) StatusJSON {
 	}
 	addNA(monitor.SubjPressure, s.Memory.Pressure)
 	if _, ok := states[monitor.SubjKernelZone]; !ok {
-		states[monitor.SubjKernelZone] = subjectJSON{State: "not_applicable", Tier: "ok", Reason: "no kernel-zone threshold configured (" + monitor.KernelZoneLabel + ")"}
+		reason := "no kernel-zone threshold configured (" + monitor.KernelZoneLabel + ")"
+		if kc := s.KernelZone.Count; kc.Avail == monitor.NotApplicable {
+			reason = r.String(kc.Reason) + " (" + monitor.KernelZoneLabel + ")"
+		}
+		states[monitor.SubjKernelZone] = subjectJSON{State: "not_applicable", Tier: "ok", Reason: reason}
 	}
 	addNA(monitor.SubjWired, s.Memory.WiredShare)
 	for _, fd := range v.Derived.Filesystems {

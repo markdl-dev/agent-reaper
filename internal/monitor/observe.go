@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"sort"
 	"strings"
 	"time"
 
@@ -151,7 +152,8 @@ func Observe(s Sample, d Derived, th policy.Thresholds, margin float64) []alert.
 
 	// Kernel-zone counter: alert only when the operator configured a
 	// threshold (FR-009); never a host metric for the overall state.
-	if th.KernelZoneCountWarning != nil || th.KernelZoneRateWarning != nil {
+	// On a platform without the counter it stays not applicable (FR-017).
+	if (th.KernelZoneCountWarning != nil || th.KernelZoneRateWarning != nil) && s.KernelZone.Count.Avail != NotApplicable {
 		obs = append(obs, kernelZoneObservation(s, d, th, margin))
 	}
 
@@ -300,6 +302,12 @@ func kernelZoneObservation(s Sample, d Derived, th policy.Thresholds, margin flo
 		o.Cond.Warn = o.Cond.Warn || c.Warn
 		o.Cond.WarnClear = o.Cond.WarnClear && c.WarnClear
 	}
+	// A configured rate that cannot be evaluated keeps the subject unknown
+	// unless the count already warns (FR-017): a normal count alone must not
+	// clear it.
+	if th.KernelZoneRateWarning != nil && !d.KernelZoneRate.OK() && !o.Cond.Warn {
+		readable = false
+	}
 	if !readable {
 		r := s.KernelZone.Count.Reason
 		if r == "" {
@@ -332,4 +340,41 @@ func agentObservations(s Sample) []alert.Observation {
 		obs = append(obs, o)
 	}
 	return obs
+}
+
+// carryAgentSubjects reconciles agent subjects recorded in prev that this
+// sample does not observe (alert.Evaluate drops absent subjects). A subject
+// still in a warning tier, or recovering, is kept: unreadable (retaining its
+// tier, FR-021) when the agent view is unavailable, or as a recovery
+// observation when the process is absent from an available view, so the
+// warning clears only through clear_samples. Subjects at ok are dropped.
+func carryAgentSubjects(prev alert.State, s Sample, obs []alert.Observation) []alert.Observation {
+	if s.Agents == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, o := range obs {
+		seen[o.Subject] = true
+	}
+	var keys []string
+	for k, st := range prev.Subjects {
+		if strings.HasPrefix(k, "agent:") && !seen[k] && (st.Tier > alert.OK || st.Recovery > 0) {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	var out []alert.Observation
+	for _, k := range keys {
+		if s.Agents.Avail != Avail {
+			r := s.Agents.Reason
+			if r == "" {
+				r = "agent view unavailable"
+			}
+			out = append(out, alert.Observation{Subject: k, Readable: false, Reason: r})
+			continue
+		}
+		out = append(out, alert.Observation{Subject: k, Readable: true,
+			Cond: alert.Conditions{WarnClear: true, CritClear: true}, Value: "not listed (below every threshold, or exited)"})
+	}
+	return out
 }
