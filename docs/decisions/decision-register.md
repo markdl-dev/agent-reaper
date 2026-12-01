@@ -333,9 +333,11 @@ resolution arguments live with each review.
   - drives only fixtures it started: `plan` needs `--only` pids that are live fixtures with
     their recorded identity, and every `apply` first runs `guard-plan`, which confirms every
     planned member is an unchanged fixture of the run;
-  - stops fixtures only after an identity match, never by name and never close to their own
-    exit, and keeps owner-only evidence under `.verify/evidence/<run>/` (git-ignored) after
-    cleanup; host-wide `scan` output is reduced to the run's fixtures before it is stored.
+  - in `cleanup`, stops fixtures only after an identity match, never by name and never close
+    to their own TTL exit (a plan's `apply` signals through agent-reaper's own revalidation
+    after `guard-plan`, without that deadline rule);
+  - keeps owner-only evidence under `.verify/evidence/<run>/` (git-ignored) after cleanup, and
+    reduces host-wide `scan` output to the run's fixtures before it is stored.
 
   After every merge, the post-merge check in `CLAUDE.md` decides whether the merged change
   could make the verifier stale (commands, options, output, defaults, policy, safety behavior,
