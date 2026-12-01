@@ -69,11 +69,40 @@ identity() {
   printf '%s|%s|%s' "$(jq -r '.process.start_time' <<<"$j")" "$(jq -r '.process.executable' <<<"$j")" "$lstart"
 }
 
+# parse_command mirrors the agent-reaper argument parser (internal/cli/cli.go
+# parse): the first argument that is not a flag is the command, flags may come
+# first, value flags consume the next argument unless written --flag=value,
+# and everything after "--" is positional. Sets PARSED_CMD and PARSED_ARG1
+# (the first positional argument after the command).
+VALUE_FLAGS=" policy sample verdict only runaway state-dir plan since until outcome digest escalate interval count "
+parse_command() {
+  PARSED_CMD="" PARSED_ARG1=""
+  local a name rest=0 skip=0
+  for a in "$@"; do
+    if [ $skip = 1 ]; then skip=0; continue; fi
+    if [ $rest = 0 ] && [ "$a" = -- ]; then rest=1; continue; fi
+    if [ $rest = 0 ] && [ "${a#-}" != "$a" ] && [ "$a" != - ]; then
+      name=${a#"${a%%[!-]*}"}
+      case $name in *=*) ;; *) case $VALUE_FLAGS in *" $name "*) skip=1 ;; esac ;; esac
+      continue
+    fi
+    if [ -z "$PARSED_CMD" ] && [ $rest = 0 ]; then PARSED_CMD=$a
+    elif [ -z "$PARSED_ARG1" ]; then PARSED_ARG1=$a
+    fi
+  done
+}
+
 cmd_launch() {
   command -v jq >/dev/null || die "jq is required (macOS 15+ ships /usr/bin/jq)"
   command -v go >/dev/null || die "go is required"
   local checkout branch head dirty main_sha merged
   checkout=$(resolve_checkout)
+  # make (the repository's build) cannot handle these characters in BIN or -C
+  # paths; refuse before creating anything.
+  local p
+  for p in "$checkout" "$VERIFY_ROOT"; do
+    case $p in *[[:space:]\'\"\$\`\\]*) die "path not supported by the make build (whitespace, quote, \$, backtick or backslash): $p" ;; esac
+  done
   RUN=$(date -u +%Y%m%dT%H%M%SZ)-$$
   RUN_DIR=$VERIFY_ROOT/runs/$RUN
   EVIDENCE=$VERIFY_ROOT/evidence/$RUN
@@ -124,13 +153,9 @@ mode = "apply"
 POL
   { cat "$RUN_DIR/policy-apply-orphans.toml"; echo 'escalation = true'; } >"$RUN_DIR/policy-escalate-orphans.toml"
   cp "$RUN_DIR"/policy-*.toml "$EVIDENCE/"
-  cat >"$RUN_DIR/run.env" <<ENV
-CHECKOUT='$checkout'
-BIN='$RUN_DIR/bin/agent-reaper'
-FX='$RUN_DIR/bin/fixture'
-RUN_HOME='$RUN_DIR/home'
-STATE_DIR='$RUN_DIR/state'
-ENV
+  # Values are shell-quoted with %q, so any path is safe to source.
+  printf 'CHECKOUT=%q\nBIN=%q\nFX=%q\nRUN_HOME=%q\nSTATE_DIR=%q\n' "$checkout" \
+    "$RUN_DIR/bin/agent-reaper" "$RUN_DIR/bin/fixture" "$RUN_DIR/home" "$RUN_DIR/state" >"$RUN_DIR/run.env"
   : >"$RUN_DIR/fixtures.tsv"
   printf '%s\n' "$RUN" >"$VERIFY_ROOT/current"
   "$RUN_DIR/bin/agent-reaper" version >>"$EVIDENCE/checkout.txt"
@@ -172,10 +197,13 @@ cmd_cli() {
   [ $# -gt 0 ] || die "cli needs agent-reaper arguments"
   local args=() a seq name code=0
   for a in "$@"; do args+=("$(subst "$a")"); done
-  if [ "${args[0]}" = apply ]; then
+  parse_command "${args[@]}"
+  if [ "$PARSED_CMD" = apply ]; then
     # Every apply goes through the guard first; a refusal runs nothing.
-    [ -n "${args[1]:-}" ] || die "apply needs a plan id"
-    cmd_guard_plan "${args[1]}" >&2 || die "apply refused: guard-plan did not pass for ${args[1]}; nothing was run"
+    [ -n "$PARSED_ARG1" ] || die "apply needs a plan id"
+    cmd_guard_plan "$PARSED_ARG1" >&2 || die "apply refused: guard-plan did not pass for $PARSED_ARG1; nothing was run"
+  elif printf '%s\n' "${args[@]}" | grep -qx apply; then
+    die "refused: 'apply' appears but is not the parsed command; nothing was run"
   fi
   seq=$(next_seq)
   name=$(printf '%s' "${args[*]}" | tr -c 'A-Za-z0-9' '-' | cut -c1-40)

@@ -98,7 +98,10 @@ $V launch                                         # default: this checkout
 VERIFY_CHECKOUT=../agent-reaper-feature $V launch  # another worktree, same helper
 ```
 
-Later commands use the paths recorded at launch, not the environment. Run state
+Checkout and `VERIFY_ROOT` paths must not contain whitespace, quotes, `$`,
+backticks or backslashes; `launch` refuses them, because the `make` build
+cannot handle them. Later commands use the paths recorded at launch, not the
+environment. Run state
 and evidence always live under `.verify/` of the repository that holds the
 helper (git-ignored), whichever checkout was built.
 
