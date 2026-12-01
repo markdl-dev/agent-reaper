@@ -9,6 +9,7 @@ import (
 
 	"github.com/markdl-dev/agent-reaper/internal/alert"
 	"github.com/markdl-dev/agent-reaper/internal/policy"
+	"github.com/markdl-dev/agent-reaper/internal/proc"
 )
 
 // Records written by increment A carry no kernel_zone (and no agents); they
@@ -181,5 +182,27 @@ func TestKernelZoneUnavailableCountsForAvailability(t *testing.T) {
 	s.KernelZone.Count = NA("macOS only")
 	if o := byS(Observe(s, Derived{}, defaults(), 0.1))[SubjHostMetrics]; !o.Readable {
 		t.Fatalf("not applicable counter made host metrics unreadable: %+v", o)
+	}
+}
+
+// A pid reused between the snapshot and the open-file count never has the
+// replacement's count attributed to the old identity.
+func TestOpenFilesRevalidatesIdentity(t *testing.T) {
+	p := orphanWorker(101, 10, 0)
+	q := orphanWorker(102, 10, 0)
+	files := func(context.Context, []int) map[int]int { return map[int]int{101: 500, 102: 500} }
+	ident := func(pid int) (*proc.LiveIdentity, error) {
+		start := p.StartTime
+		if pid == 101 {
+			start = start.Add(time.Second) // reused pid: a new start time
+		}
+		return &proc.LiveIdentity{PID: pid, UID: 501, StartTime: start, Exe: p.Executable}, nil
+	}
+	v := BuildAgentViewChecked(context.Background(), agentSnapshot(p, q), agentPolicy(), files, ident)
+	if e := entry(t, v, 101); e.OpenFiles.OK() || hasFlag(e, FlagOpenFiles) {
+		t.Fatalf("reused pid kept the count: %+v", e)
+	}
+	if e := entry(t, v, 102); !e.OpenFiles.OK() || e.OpenFiles.Num != 500 || !hasFlag(e, FlagOpenFiles) {
+		t.Fatalf("unchanged process lost its count: %+v", e)
 	}
 }

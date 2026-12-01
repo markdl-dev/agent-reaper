@@ -29,7 +29,7 @@ func monitorSetup(o *options, stderr io.Writer) (*policy.Policy, *monitor.HostCo
 	}
 	home, _ := os.UserHomeDir()
 	c := &monitor.HostCollector{Src: newSources(), Budget: pol.Monitor.SampleBudget, Filesystems: monitor.FSTargets(pol, home),
-		Agents: &monitor.AgentCollector{Procs: newCollector(), Policy: pol, Home: home, OpenFiles: newOpenFiles}}
+		Agents: &monitor.AgentCollector{Procs: newCollector(), Policy: pol, Home: home, OpenFiles: newOpenFiles, Identity: proc.ReadIdentity}}
 	return pol, c, home, ExitOK
 }
 

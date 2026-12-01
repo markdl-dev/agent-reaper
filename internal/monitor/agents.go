@@ -159,6 +159,9 @@ type AgentCollector struct {
 	Policy    *policy.Policy
 	Home      string
 	OpenFiles func(ctx context.Context, pids []int) map[int]int
+	// Identity re-reads a process's identity after its open files were
+	// counted (proc.ReadIdentity in production).
+	Identity func(pid int) (*proc.LiveIdentity, error)
 }
 
 // Collect returns the agent view of one fresh snapshot. A failed collection
@@ -171,7 +174,7 @@ func (a *AgentCollector) Collect(ctx context.Context) AgentView {
 	if snap == nil {
 		return AgentView{Avail: Unavailable, Reason: "process collection returned nothing"}
 	}
-	return BuildAgentView(ctx, snap, a.Policy, a.OpenFiles)
+	return BuildAgentViewChecked(ctx, snap, a.Policy, a.OpenFiles, a.Identity)
 }
 
 type agentProc struct {
@@ -186,6 +189,15 @@ type agentProc struct {
 // ignores activity decides runaway candidacy. It writes nothing and signals
 // nothing (FR-016).
 func BuildAgentView(ctx context.Context, snap *proc.Snapshot, pol *policy.Policy, openFiles func(context.Context, []int) map[int]int) AgentView {
+	return BuildAgentViewChecked(ctx, snap, pol, openFiles, nil)
+}
+
+// BuildAgentViewChecked is BuildAgentView with an identity re-read after the
+// open-file count: a count is kept only when the pid still names the same
+// process (pid, start time, uid and executable), so a pid reused between
+// the snapshot and the count is never attributed to the old identity. A nil
+// identity reader skips the check (tests with fake snapshots only).
+func BuildAgentViewChecked(ctx context.Context, snap *proc.Snapshot, pol *policy.Policy, openFiles func(context.Context, []int) map[int]int, identity func(int) (*proc.LiveIdentity, error)) AgentView {
 	normal := classify.Classify(snap, pol)
 	ign := classify.ClassifyWith(snap, pol, classify.Options{IgnoreActivity: true})
 	var ps []*agentProc
@@ -200,7 +212,7 @@ func BuildAgentView(ctx context.Context, snap *proc.Snapshot, pol *policy.Policy
 	}
 	sort.Slice(ps, func(i, j int) bool { return ps[i].p.PID < ps[j].p.PID })
 	mon := pol.Monitor
-	measureFiles(ctx, ps, mon.FDCap, openFiles)
+	measureFiles(ctx, ps, mon.FDCap, openFiles, identity)
 
 	v := AgentView{Avail: Avail, Harnesses: harnessTotals(ps), TopRSS: []string{}, TopCPU: []string{}, TopFiles: []string{},
 		Entries: []AgentEntry{}, RunawaysMode: string(pol.CategoryPolicy(policy.CategoryRunaways).Mode)}
@@ -262,7 +274,7 @@ func BuildAgentView(ctx context.Context, snap *proc.Snapshot, pol *policy.Policy
 // measureFiles counts open files for at most fdCap processes, largest RSS
 // first (FR-014). Processes beyond the cap are "not measured"; a count the
 // helper could not read is unavailable, never 0.
-func measureFiles(ctx context.Context, ps []*agentProc, fdCap int, openFiles func(context.Context, []int) map[int]int) {
+func measureFiles(ctx context.Context, ps []*agentProc, fdCap int, openFiles func(context.Context, []int) map[int]int, identity func(int) (*proc.LiveIdentity, error)) {
 	order := append([]*agentProc(nil), ps...)
 	sort.SliceStable(order, func(i, j int) bool {
 		a, b := order[i].p.RSSKiB, order[j].p.RSSKiB
@@ -290,10 +302,14 @@ func measureFiles(ctx context.Context, ps []*agentProc, fdCap int, openFiles fun
 		got = openFiles(ctx, pids)
 	}
 	for _, a := range order[:len(pids)] {
-		if n, ok := got[a.p.PID]; ok && n >= 0 {
-			a.files = Num(float64(n))
-		} else {
+		n, ok := got[a.p.PID]
+		switch {
+		case !ok || n < 0:
 			a.files = Missing("open-file count unreadable")
+		case identity != nil && !sameLive(a.p, identity):
+			a.files = Missing("process changed while its open files were counted")
+		default:
+			a.files = Num(float64(n))
 		}
 	}
 }
@@ -404,4 +420,13 @@ func exeHash(exe string) string {
 	}
 	h := sha256.Sum256([]byte(exe))
 	return hex.EncodeToString(h[:8])
+}
+
+// sameLive reports whether pid still names the snapshot's process.
+func sameLive(p *proc.Process, identity func(int) (*proc.LiveIdentity, error)) bool {
+	li, err := identity(p.PID)
+	if err != nil || li == nil {
+		return false
+	}
+	return p.Identity.SameProcess(proc.Identity{PID: li.PID, StartTime: li.StartTime, UID: li.UID, Executable: li.Exe})
 }
