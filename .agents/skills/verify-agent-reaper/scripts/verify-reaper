@@ -16,6 +16,13 @@ FIXTURE_TTL=${VERIFY_FIXTURE_TTL:-600s}
 
 die() { echo "verify-reaper: $*" >&2; exit 1; }
 
+# no_symlinks <path>...: refuse when any of these existing paths is a symlink,
+# so run data, chmod and rm -rf can never be redirected outside .verify.
+no_symlinks() {
+  local p
+  for p in "$@"; do [ ! -L "$p" ] || die "refusing symlinked path: $p"; done
+}
+
 # resolve_checkout is the one place a checkout path is chosen: VERIFY_CHECKOUT
 # (any path inside a git checkout or worktree of this repository) or, by
 # default, the checkout that holds this skill.
@@ -58,6 +65,7 @@ load_run() {
   [[ $RUN =~ ^[0-9]{8}T[0-9]{6}Z-[0-9]+$ ]] || die "invalid run id: $RUN"
   RUN_DIR=$VERIFY_ROOT/runs/$RUN
   EVIDENCE=$VERIFY_ROOT/evidence/$RUN
+  no_symlinks "$VERIFY_ROOT" "$VERIFY_ROOT/runs" "$VERIFY_ROOT/evidence" "$RUN_DIR" "$EVIDENCE" "$RUN_DIR/run.env"
   [ -f "$RUN_DIR/run.env" ] || die "run $RUN has no state (cleaned up?); evidence: $EVIDENCE"
   # shellcheck disable=SC1091
   . "$RUN_DIR/run.env"
@@ -187,6 +195,8 @@ cmd_launch() {
   RUN=$(date -u +%Y%m%dT%H%M%SZ)-$$
   RUN_DIR=$VERIFY_ROOT/runs/$RUN
   EVIDENCE=$VERIFY_ROOT/evidence/$RUN
+  no_symlinks "$VERIFY_ROOT" "$VERIFY_ROOT/runs" "$VERIFY_ROOT/evidence"
+  [ ! -e "$RUN_DIR" ] && [ ! -e "$EVIDENCE" ] || die "run $RUN already exists"
   mkdir -p "$RUN_DIR/bin" "$RUN_DIR/home" "$RUN_DIR/logs" "$EVIDENCE"
   chmod 700 "$VERIFY_ROOT" "$VERIFY_ROOT/runs" "$VERIFY_ROOT/evidence" "$EVIDENCE"
   chmod 700 "$RUN_DIR"
@@ -428,7 +438,8 @@ cmd_cli() {
 cmd_fixture() {
   load_run
   local label=${1:?label} kind=${2:?kind} log pidf exe=$FX envx=() mode=orphan extra=() pid parent="" holder=""
-  case $label in *[!A-Za-z0-9_-]*) die "label must be [A-Za-z0-9_-]";; esac
+  case $label in *[!A-Za-z0-9_-]* | "") die "label must be [A-Za-z0-9_-]";; esac
+  case $label in *-parent | *-holder) die "labels ending in -parent or -holder are reserved";; esac
   log=$RUN_DIR/logs/$label.signals
   pidf=$RUN_DIR/logs/$label.pid
   if [ -e "$pidf" ] || awk -F'\t' -v l="$label" '$1==l || $1==l"-parent" || $1==l"-holder" {f=1} END {exit !f}' "$RUN_DIR/fixtures.tsv"; then
@@ -558,7 +569,8 @@ cmd_cleanup() {
         [ -n "$pid" ] || continue
         case $label in *-holder) [ $pass = 2 ] || continue ;; *) [ $pass = 1 ] || continue ;; esac
         base=${label%-parent}; base=${base%-holder}
-        deadline=$(cat "$RUN_DIR/logs/$base.deadline" 2>/dev/null || echo 0)
+        # A missing deadline never counts as expiry: such a fixture is stopped.
+        deadline=$(cat "$RUN_DIR/logs/$base.deadline" 2>/dev/null || echo 9999999999)
         if [ $pass = 2 ]; then
           for _ in $(seq 1 15); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
         fi
