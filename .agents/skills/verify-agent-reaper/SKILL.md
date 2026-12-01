@@ -112,7 +112,10 @@ helper (git-ignored), whichever checkout was built.
 ### Merged or branch-local
 
 `launch` records in `checkout.txt`: checkout, branch, head, whether the working
-tree is clean, and whether head is contained in the local `main` ref. Refresh
+tree is clean, a tree fingerprint (head, uncommitted diff and untracked files),
+and whether head is contained in the local `main` ref. It refuses a build
+during which the checkout changed, and `doctor` warns when the checkout no
+longer matches the fingerprint. Refresh
 `main` first (`git fetch origin main:main`, which only fast-forwards) when that
 matters. When it says `NO: branch-local` or reports uncommitted changes, label
 the result as branch-local work under review, not as merged or released
@@ -125,11 +128,11 @@ $V doctor
 ```
 
 Read-only. Exit 0 when: the binary exists and prints its version, the checkout
-is still at the head that was built, the state directory is mode 0700, and
+still matches the fingerprint of what was built, the state directory is mode 0700, and
 `agent-reaper doctor` exits 0. It prints every `partial` and `unavailable`
 doctor row, keeps the full doctor output as `doctor-NNN.txt` in the
 evidence, and lists each fixture as alive or gone. A
-`WARN checkout moved` line means relaunch before verifying the new code.
+`WARN checkout changed` line means relaunch before verifying the new code.
 `partial` and `unavailable` doctor rows are normal (for example
 privacy-protected folders in an isolated HOME, or Linux limits); read them
 before deciding that a feature is broken.

@@ -24,6 +24,18 @@ resolve_checkout() {
   echo "$c"
 }
 
+# tree_fingerprint <checkout>: SHA-256 over HEAD, the diff of tracked files
+# against HEAD (staged and unstaged) and the content of untracked, not
+# ignored files. It changes whenever the code that would be built changes.
+tree_fingerprint() {
+  local c=$1
+  {
+    git -C "$c" rev-parse HEAD
+    git -C "$c" diff HEAD --binary
+    git -C "$c" ls-files -o --exclude-standard -z | while IFS= read -r -d '' f; do printf '%s\n' "$f"; sha256 "$c/$f"; done
+  } | { if command -v shasum >/dev/null; then shasum -a 256; else sha256sum; fi; } | cut -c1-64
+}
+
 run_id() {
   if [ -n "${VERIFY_RUN:-}" ]; then echo "$VERIFY_RUN"; return; fi
   [ -f "$VERIFY_ROOT/current" ] || die "no run: start one with 'verify-reaper launch'"
@@ -32,6 +44,9 @@ run_id() {
 
 load_run() {
   RUN=$(run_id)
+  # Run ids come only from launch; anything else (for example ../ paths in
+  # VERIFY_RUN or .verify/current) is refused before any path is built.
+  [[ $RUN =~ ^[0-9]{8}T[0-9]{6}Z-[0-9]+$ ]] || die "invalid run id: $RUN"
   RUN_DIR=$VERIFY_ROOT/runs/$RUN
   EVIDENCE=$VERIFY_ROOT/evidence/$RUN
   [ -f "$RUN_DIR/run.env" ] || die "run $RUN has no state (cleaned up?); evidence: $EVIDENCE"
@@ -158,6 +173,8 @@ cmd_launch() {
   branch=$(git -C "$checkout" rev-parse --abbrev-ref HEAD)
   head=$(git -C "$checkout" rev-parse HEAD)
   dirty=$( [ -z "$(git -C "$checkout" status --porcelain)" ] && echo clean || echo dirty )
+  local fp_before fp_after
+  fp_before=$(tree_fingerprint "$checkout")
   main_sha=$(git -C "$checkout" rev-parse --verify -q main || echo unknown)
   if [ "$main_sha" != unknown ] && git -C "$checkout" merge-base --is-ancestor "$head" "$main_sha"; then
     merged="yes (HEAD is contained in local main $main_sha)"
@@ -171,6 +188,7 @@ cmd_launch() {
     echo "branch: $branch"
     echo "head: $head"
     echo "worktree state: $dirty"
+    echo "tree fingerprint: $fp_before"
     echo "merged: $merged"
     echo "verifier: $SCRIPT_DIR"
     echo "platform: $(uname -s)/$(uname -m)"
@@ -179,7 +197,12 @@ cmd_launch() {
   ( cd "$checkout" && pwd -P >"$EVIDENCE/build-cwd.txt" &&
     GOTOOLCHAIN=${GOTOOLCHAIN:-local} make -s build BIN="$RUN_DIR/bin/agent-reaper" &&
     GOTOOLCHAIN=${GOTOOLCHAIN:-local} CGO_ENABLED=0 go build -o "$RUN_DIR/bin/fixture" ./internal/testfixture/fixture
-  ) >"$EVIDENCE/build.log" 2>&1 || { cat "$EVIDENCE/build.log" >&2; die "build failed (evidence: $EVIDENCE)"; }
+  ) >"$EVIDENCE/build.log" 2>&1 || { cat "$EVIDENCE/build.log" >&2; rm -rf "$RUN_DIR"; die "build failed (evidence: $EVIDENCE)"; }
+  fp_after=$(tree_fingerprint "$checkout")
+  [ "$fp_after" = "$fp_before" ] || {
+    rm -rf "$RUN_DIR" # no fixtures exist yet; evidence is kept
+    die "the checkout changed during the build; launch again (evidence: $EVIDENCE)"
+  }
   cp "$RUN_DIR/bin/fixture" "$RUN_DIR/bin/hermes"
   cp "$RUN_DIR/bin/fixture" "$RUN_DIR/bin/tmux"
   cat >"$RUN_DIR/policy-apply-orphans.toml" <<'POL'
@@ -216,8 +239,11 @@ cmd_doctor() {
   echo "run: $RUN"
   [ -x "$BIN" ] && "$BIN" version || { echo "FAIL binary missing: $BIN"; ok=0; }
   now_head=$(git -C "$CHECKOUT" rev-parse HEAD)
-  grep -q "^head: $now_head$" "$EVIDENCE/checkout.txt" && echo "ok   checkout $CHECKOUT still at the built head" ||
-    { echo "WARN checkout moved since launch (now $now_head); relaunch to test it"; ok=0; }
+  if grep -q "^tree fingerprint: $(tree_fingerprint "$CHECKOUT")$" "$EVIDENCE/checkout.txt"; then
+    echo "ok   checkout $CHECKOUT unchanged since the build (head and working tree)"
+  else
+    echo "WARN checkout changed since the build (head now $now_head, or uncommitted edits); relaunch to test it"; ok=0
+  fi
   grep '^merged:' "$EVIDENCE/checkout.txt"
   [ "$(stat -c %a "$STATE_DIR" 2>/dev/null || stat -f %Lp "$STATE_DIR")" = 700 ] && echo "ok   state dir $STATE_DIR is private" ||
     { echo "FAIL state dir not mode 0700"; ok=0; }
@@ -507,5 +533,6 @@ case ${1:-help} in
   state) shift; cmd_state "$@" ;;
   cleanup) shift; cmd_cleanup "$@" ;;
   evidence) load_run; echo "$EVIDENCE" ;;
-  help|*) sed -n '2,4p' "$0"; echo "commands: launch doctor cli fixture pid guard-plan signals state cleanup evidence" ;;
+  help) sed -n '2,4p' "$0"; echo "commands: launch doctor cli fixture pid guard-plan signals state cleanup evidence" ;;
+  *) echo "verify-reaper: unknown command: $1 (see 'verify-reaper help')" >&2; exit 2 ;;
 esac
