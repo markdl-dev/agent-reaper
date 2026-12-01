@@ -14,3 +14,31 @@
   disposable task-owned fixtures only.
 - Verification (once code exists): `gofmt -l .`, `go vet ./...`, `staticcheck ./...`,
   `go test -race ./...`, cross builds for darwin/arm64, darwin/amd64, linux/amd64.
+
+## After every pull request merge
+
+Before completing the delivery handoff:
+
+1. Read back the pull request's merged state and merge commit. Check the actual merged change,
+   not just the proposed diff or the branch name. Do not switch or reset a busy worktree.
+2. Check the affected documentation. Start with `README.md`, the feature's spec, plan, tasks,
+   contracts and quickstart, `docs/spec-kit-feature-roadmap.md`, safety notes and the decision
+   register. Read what the change affects; do not rewrite unrelated files or historical records.
+3. Correct stale commands, options, defaults, examples and safety descriptions. Update task and
+   feature status only where the required evidence supports it. Keep remaining increments,
+   acceptance checks and known limitations visible. A merge does not imply a release.
+4. Record material decisions and recommendations in `docs/decisions/decision-register.md`, or
+   link the existing ADR. Include the reason, alternatives, behavior/safety/resource implications,
+   actual authority, status, verification references and conditions for revisiting the decision.
+   Keep private instructions, credentials and raw review transcripts out of the public repository.
+5. Apply `unslop` to prose you change when that skill is available. Otherwise use the same plain
+   writing checks: remove filler and promotional claims, use sentence-case headings, avoid
+   decorative formatting, and state what happened. Do not alter identifiers or weaken a safety
+   requirement to make a sentence smoother.
+6. Record the PR number, merge commit, documents checked, corrections and remaining gaps in the
+   existing delivery/acceptance evidence. Use the task-private handoff if no versioned record
+   fits. If no documentation edit is needed, record that conclusion and why.
+
+Include known documentation changes in the original PR. Any correction found after merge goes
+through a reviewed follow-up PR with the usual exact-head CI and independent review. Apply this
+check to that follow-up too, but do not open another PR when the docs are already accurate.
