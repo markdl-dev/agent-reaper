@@ -146,3 +146,23 @@ func TestAwaitingHistoryShownUnknown(t *testing.T) {
 		t.Fatalf("text:\n%s", out)
 	}
 }
+
+// T041 / H26: the kernel-zone line carries the label; no output advises a
+// restart or reboot.
+func TestKernelZoneLabelNoRestartAdvice(t *testing.T) {
+	v := view(false)
+	v.Sample.KernelZone = monitor.KernelZone{Count: monitor.Num(360214), Label: monitor.KernelZoneLabel}
+	v.Derived.KernelZoneRate = monitor.Num(410)
+	var b bytes.Buffer
+	WriteStatusText(&b, v, "")
+	j, _ := json.Marshal(Status(v, "", ""))
+	for name, out := range map[string]string{"text": b.String(), "json": string(j)} {
+		if !strings.Contains(out, "unverified upstream hypothesis") {
+			t.Errorf("%s lacks the label:\n%s", name, out)
+		}
+		low := strings.ToLower(out)
+		if strings.Contains(low, "restart") || strings.Contains(low, "reboot") {
+			t.Errorf("%s advises a restart:\n%s", name, out)
+		}
+	}
+}

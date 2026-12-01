@@ -97,7 +97,6 @@ func TestMonitorUnknownKeysRejected(t *testing.T) {
 		"[monitor]\ngrowth_interval = \"6h\"",
 		"[[monitor.growth]]\nlabel = \"x\"\npath = \"/tmp\"",
 		"[monitor.openclaw]\nhealth_url = \"http://127.0.0.1:9000/healthz\"",
-		"[monitor.thresholds]\nkernel_zone_count_warning = 4000000",
 		"[[monitor.filesystem]]\npath = \"/tmp\"\ncolour = \"red\"",
 	} {
 		_, err := parseMon(t, b)
@@ -210,5 +209,21 @@ func TestNonDefaultListsFSThresholds(t *testing.T) {
 	nd := strings.Join(p.Monitor.NonDefault(), ";")
 	if !strings.Contains(nd, "filesystem=/Volumes/X free_bytes_warning=2097152 fill_rate_warning=1048576") {
 		t.Fatalf("non-default = %q", nd)
+	}
+}
+
+// T040: optional kernel-zone thresholds, bounded 1..2^53.
+func TestKernelZoneThresholds(t *testing.T) {
+	p, err := parseMon(t, "[monitor.thresholds]\nkernel_zone_count_warning = 4000000\nkernel_zone_rate_warning = 20000\n")
+	if err != nil || *p.Monitor.Thresholds.KernelZoneCountWarning != 4e6 || *p.Monitor.Thresholds.KernelZoneRateWarning != 20000 {
+		t.Fatalf("thresholds = %+v %v", p.Monitor.Thresholds, err)
+	}
+	for _, b := range []string{"kernel_zone_count_warning = 0", "kernel_zone_rate_warning = 1e20", "kernel_zone_count_warning = nan"} {
+		if _, err := parseMon(t, "[monitor.thresholds]\n"+b+"\n"); err == nil {
+			t.Errorf("accepted %s", b)
+		}
+	}
+	if d, _ := parseMon(t, ""); d.Monitor.Thresholds.KernelZoneCountWarning != nil {
+		t.Fatal("default kernel-zone threshold set")
 	}
 }

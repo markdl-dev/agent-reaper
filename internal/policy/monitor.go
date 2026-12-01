@@ -44,6 +44,10 @@ type Thresholds struct {
 	TimeToFullCritical      time.Duration
 	OpenFilesWarning        float64
 	OpenFilesCritical       float64
+	// Optional kernel-zone thresholds (count, and count per hour); no alert
+	// unless configured (FR-009).
+	KernelZoneCountWarning *float64
+	KernelZoneRateWarning  *float64
 }
 
 // MonitorFilesystem is an extra monitored filesystem with optional absolute
@@ -117,6 +121,8 @@ type fileThresholds struct {
 	TimeToFullCritical      *string  `toml:"time_to_full_critical"`
 	OpenFilesWarning        *float64 `toml:"open_files_warning"`
 	OpenFilesCritical       *float64 `toml:"open_files_critical"`
+	KernelZoneCountWarning  *float64 `toml:"kernel_zone_count_warning"`
+	KernelZoneRateWarning   *float64 `toml:"kernel_zone_rate_warning"`
 }
 
 type fileFilesystem struct {
@@ -260,6 +266,22 @@ func (p *Policy) applyMonitor(f fileMonitor) error {
 	mp.num(ft.OpenFilesWarning, "open_files_warning", 0, 1, &th.OpenFilesWarning)
 	mp.num(ft.OpenFilesCritical, "open_files_critical", 0, 1, &th.OpenFilesCritical)
 	mp.check(th.OpenFilesWarning < th.OpenFilesCritical, "monitor.thresholds: open_files_warning must be below open_files_critical")
+	for _, kv := range []struct {
+		key string
+		v   *float64
+		dst **float64
+	}{{"kernel_zone_count_warning", ft.KernelZoneCountWarning, &th.KernelZoneCountWarning}, {"kernel_zone_rate_warning", ft.KernelZoneRateWarning, &th.KernelZoneRateWarning}} {
+		if kv.v == nil || mp.err != nil {
+			continue
+		}
+		if math.IsNaN(*kv.v) || math.IsInf(*kv.v, 0) || *kv.v < 1 || *kv.v > 1<<53 {
+			mp.err = errf("monitor.thresholds.%s must be between 1 and 2^53", kv.key)
+			continue
+		}
+		v := *kv.v
+		*kv.dst = &v
+		mp.nd = append(mp.nd, fmt.Sprintf("%s=%g", kv.key, v))
+	}
 	if mp.err != nil {
 		return mp.err
 	}

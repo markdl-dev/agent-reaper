@@ -175,6 +175,16 @@ type OpenFiles struct {
 	Share Value `json:"share"`
 }
 
+// KernelZoneLabel accompanies every kernel-zone output (spec FR-009, H26).
+const KernelZoneLabel = "unverified upstream hypothesis — not a diagnosis"
+
+// KernelZone is the in-use element count of the 1 KiB general-purpose kernel
+// allocation zone (data-model.md Sample.kernel_zone).
+type KernelZone struct {
+	Count Value  `json:"count"`
+	Label string `json:"label"`
+}
+
 // Sample is one observation (data-model.md Sample).
 type Sample struct {
 	Time          time.Time    `json:"time"`
@@ -187,6 +197,7 @@ type Sample struct {
 	Swap          Swap         `json:"swap"`
 	Filesystems   []Filesystem `json:"filesystems"`
 	OpenFiles     OpenFiles    `json:"open_files"`
+	KernelZone    KernelZone   `json:"kernel_zone"`
 	Overrun       bool         `json:"overrun,omitempty"`
 	BudgetReasons []string     `json:"budget_reasons,omitempty"`
 }
@@ -207,6 +218,7 @@ func (s Sample) Metrics() []NamedValue {
 		{"memory.compressed", s.Memory.Compressed}, {"memory.wired", s.Memory.Wired}, {"memory.wired_share", s.Memory.WiredShare},
 		{"swap.total", s.Swap.Total}, {"swap.used", s.Swap.Used}, {"swap.swapouts", s.Swap.Swapouts},
 		{"open_files.used", s.OpenFiles.Used}, {"open_files.limit", s.OpenFiles.Limit}, {"open_files.share", s.OpenFiles.Share},
+		{"kernel_zone.count", s.KernelZone.Count},
 	}
 	for _, f := range s.Filesystems {
 		p := "filesystem:" + f.Key + "."

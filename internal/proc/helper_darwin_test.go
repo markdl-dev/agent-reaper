@@ -28,7 +28,7 @@ func TestHelpersUseTrustedPaths(t *testing.T) {
 }
 
 func TestRunTrustedHelperMonitoringAllowlist(t *testing.T) {
-	for name, want := range map[string]string{"vm_stat": "/usr/bin/vm_stat", "iostat": "/usr/sbin/iostat"} {
+	for name, want := range map[string]string{"vm_stat": "/usr/bin/vm_stat", "iostat": "/usr/sbin/iostat", "zprint": "/usr/bin/zprint"} {
 		if p, ok := TrustedHelper(name); !ok || p != want {
 			t.Errorf("TrustedHelper(%q) = %q, %v; want %q", name, p, ok, want)
 		}

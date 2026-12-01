@@ -19,6 +19,8 @@ const (
 	// SubjHostMetrics tracks the availability of every host metric, including
 	// those without an alert rule (CPU use, load m5/m15, totals).
 	SubjHostMetrics = "host.metrics"
+	// SubjKernelZone exists only when a kernel-zone threshold is configured.
+	SubjKernelZone = "kernel_zone"
 )
 
 // FSFreeSubject, FSTTFSubject and FSRateSubject name per-filesystem subjects.
@@ -144,12 +146,18 @@ func Observe(s Sample, d Derived, th policy.Thresholds, margin float64) []alert.
 		obs = append(obs, fsObservations(f, d, th, margin)...)
 	}
 
+	// Kernel-zone counter: alert only when the operator configured a
+	// threshold (FR-009); never a host metric for the overall state.
+	if th.KernelZoneCountWarning != nil || th.KernelZoneRateWarning != nil {
+		obs = append(obs, kernelZoneObservation(s, d, th, margin))
+	}
+
 	// Host metrics without an alert rule still count for availability: any
 	// unreadable applicable host metric makes the overall state unknown
 	// (FR-017). They share one availability-only subject.
 	var missing []string
 	for _, m := range s.Metrics() {
-		if m.Value.Avail == Unavailable {
+		if m.Value.Avail == Unavailable && m.Name != "kernel_zone.count" { // FR-009: not part of the overall state
 			missing = append(missing, m.Name)
 		}
 	}
@@ -266,4 +274,33 @@ func fsObservations(f Filesystem, d Derived, th policy.Thresholds, margin float6
 		}
 	}
 	return obs
+}
+
+func kernelZoneObservation(s Sample, d Derived, th policy.Thresholds, margin float64) alert.Observation {
+	o := alert.Observation{Subject: SubjKernelZone, Readable: true, Cond: alert.Conditions{WarnClear: true, CritClear: true}}
+	readable := false
+	if th.KernelZoneCountWarning != nil && s.KernelZone.Count.OK() {
+		readable = true
+		c := alert.Rule{Direction: alert.Higher, Warning: th.KernelZoneCountWarning, Margin: margin}.Eval(s.KernelZone.Count.Num)
+		o.Cond.Warn = o.Cond.Warn || c.Warn
+		o.Cond.WarnClear = o.Cond.WarnClear && c.WarnClear
+		o.Value, o.WarnThreshold = s.KernelZone.Count.Num, *th.KernelZoneCountWarning
+	}
+	if th.KernelZoneRateWarning != nil && d.KernelZoneRate.OK() {
+		readable = true
+		c := alert.Rule{Direction: alert.Higher, Warning: th.KernelZoneRateWarning, Margin: margin}.Eval(d.KernelZoneRate.Num)
+		if c.Warn && !o.Cond.Warn {
+			o.Value, o.WarnThreshold = d.KernelZoneRate.Num, *th.KernelZoneRateWarning
+		}
+		o.Cond.Warn = o.Cond.Warn || c.Warn
+		o.Cond.WarnClear = o.Cond.WarnClear && c.WarnClear
+	}
+	if !readable {
+		r := s.KernelZone.Count.Reason
+		if r == "" {
+			r = "kernel-zone rate lacks history"
+		}
+		return alert.Observation{Subject: SubjKernelZone, Readable: false, Reason: r}
+	}
+	return o
 }

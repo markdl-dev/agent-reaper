@@ -281,3 +281,30 @@ func parseFileNr(b []byte) (used, limit int64, err error) {
 	}
 	return alloc - unused, l, nil // allocated minus allocated-but-unused handles
 }
+
+// parseZprint returns the larger in-use element count (7th column) of the
+// data.kalloc.1024 and data_shared.kalloc.1024 zones from
+// `/usr/bin/zprint kalloc.1024`. Without root the size columns read 0K but the
+// counts are real (research R3). Neither zone present is an error.
+func parseZprint(out []byte) (int64, error) {
+	found := false
+	var best int64
+	for _, ln := range strings.Split(string(out), "\n") {
+		f := strings.Fields(ln)
+		if len(f) < 7 || (f[0] != "data.kalloc.1024" && f[0] != "data_shared.kalloc.1024") {
+			continue
+		}
+		n, err := strconv.ParseInt(f[6], 10, 64)
+		if err != nil || n < 0 {
+			return 0, fmt.Errorf("zprint: bad in-use count %q for %s", f[6], f[0])
+		}
+		found = true
+		if n > best {
+			best = n
+		}
+	}
+	if !found {
+		return 0, errors.New("zprint: zone not present")
+	}
+	return best, nil
+}

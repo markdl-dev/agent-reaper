@@ -103,6 +103,9 @@ func Status(v monitor.View, home string, docType string) StatusJSON {
 		}
 	}
 	addNA(monitor.SubjPressure, s.Memory.Pressure)
+	if _, ok := states[monitor.SubjKernelZone]; !ok {
+		states[monitor.SubjKernelZone] = subjectJSON{State: "not_applicable", Tier: "ok", Reason: "no kernel-zone threshold configured (" + monitor.KernelZoneLabel + ")"}
+	}
 	addNA(monitor.SubjWired, s.Memory.WiredShare)
 	for _, fd := range v.Derived.Filesystems {
 		addNA(r.String(monitor.FSTTFSubject(fd.Key)), fd.TimeToFull)
@@ -309,6 +312,18 @@ func WriteStatusText(w io.Writer, v monitor.View, home string) error {
 	}
 	line("FILES", fmt.Sprintf("%s / %s (%s)", show(s.OpenFiles.Used, func(x float64) string { return fmt.Sprintf("%.0f", x) }),
 		show(s.OpenFiles.Limit, func(x float64) string { return fmt.Sprintf("%.0f", x) }), show(s.OpenFiles.Share, pct)), monitor.SubjOpenFiles)
+	if kzc := s.KernelZone.Count; kzc.Avail != "" && kzc.Avail != monitor.NotApplicable {
+		txt := "kalloc.1024 in use " + show(kzc, func(x float64) string { return fmt.Sprintf("%.0f", x) })
+		if rt := v.Derived.KernelZoneRate; rt.OK() {
+			txt += fmt.Sprintf(" (%+.0f/h)", rt.Num)
+		}
+		st := stateOf(v, monitor.SubjKernelZone)
+		if st == "" {
+			st = "n/a (no threshold configured)"
+		}
+		fmt.Fprintf(&b, "%-9s %-60s %s\n", "KERNEL", r.String(txt), st)
+		fmt.Fprintf(&b, "%-9s [%s]\n", "", monitor.KernelZoneLabel)
+	}
 	writeEvents(&b, r, "TRANSITIONS (this sample)", v.Transitions, !v.Recorded)
 	writeEvents(&b, r, "RECENT ALERTS (recorded)", monitor.RecentEvents(v.History, 10), false)
 	if len(v.History.Refused) > 0 {

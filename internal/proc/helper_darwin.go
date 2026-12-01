@@ -26,6 +26,8 @@ var trustedHelpers = map[string]string{
 	// Monitoring (spec 003 research R1, R2): read-only host statistics.
 	"vm_stat": "/usr/bin/vm_stat",
 	"iostat":  "/usr/sbin/iostat",
+	// Kernel-zone counter (spec 003 FR-009, research R3); read-only.
+	"zprint": "/usr/bin/zprint",
 }
 
 func runHelper(ctx context.Context, name string, args ...string) ([]byte, error) {

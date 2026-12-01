@@ -18,6 +18,9 @@ type FSDerived struct {
 type Derived struct {
 	Filesystems  []FSDerived `json:"filesystems"`
 	SwapoutsGrew Value       `json:"swapouts_grew"` // "yes" or "no"
+	// KernelZoneRate is the kernel-zone count change per hour within the same
+	// boot (FR-009; labelled as an unverified hypothesis wherever shown).
+	KernelZoneRate Value `json:"kernel_zone_rate"`
 	// Skipped counts history samples ignored for derivation (future-dated).
 	Skipped int `json:"skipped,omitempty"`
 }
@@ -76,6 +79,7 @@ func Derive(cur Sample, past []Sample, rateWindow time.Duration) Derived {
 		}
 		d.Filesystems = append(d.Filesystems, fd)
 	}
+	d.KernelZoneRate = kernelZoneRate(cur, usable)
 	d.SwapoutsGrew = NoHistory("needs a recorded sample from this boot")
 	if !cur.Swap.Swapouts.OK() {
 		d.SwapoutsGrew = Missing("swap-out count unavailable")
@@ -106,4 +110,31 @@ func (d Derived) FS(key string) (FSDerived, bool) {
 		}
 	}
 	return FSDerived{}, false
+}
+
+// kernelZoneRate compares with the latest recorded sample of the same boot;
+// a falling count (a reboot the boot identity missed, or a reset) yields
+// insufficient history, never a negative rate.
+func kernelZoneRate(cur Sample, past []Sample) Value {
+	switch {
+	case cur.KernelZone.Count.Avail == NotApplicable:
+		return NA(cur.KernelZone.Count.Reason)
+	case !cur.KernelZone.Count.OK():
+		return Missing("kernel-zone count unavailable")
+	}
+	var prev *Sample
+	for i := range past {
+		p := &past[i]
+		if p.Boot == cur.Boot && cur.Boot != "" && p.KernelZone.Count.OK() && (prev == nil || p.Time.After(prev.Time)) {
+			prev = p
+		}
+	}
+	if prev == nil {
+		return NoHistory("needs a recorded sample from this boot")
+	}
+	dc := cur.KernelZone.Count.Num - prev.KernelZone.Count.Num
+	if dc < 0 {
+		return NoHistory("count fell since the previous sample")
+	}
+	return Num(dc / cur.Time.Sub(prev.Time).Hours())
 }
