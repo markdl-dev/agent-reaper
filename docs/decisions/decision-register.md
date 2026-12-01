@@ -44,6 +44,7 @@ resolution arguments live with each review.
 | DR-013 | 2026-12-01 | review workflow | Bounded review-convergence choices are delegated project decisions | Mark explicit | approved | n/a |
 | DR-010 | 2026-11-29 | governance | Proposal: state in Principle I that stopping a command's own timed-out helper is not a signal to a host workload | Needs Mark explicit (security policy is outside the delegation) | proposed; deferred to owner review | open (non-blocking) |
 | DR-014 | 2026-12-01 | governance | Binding documentation check after every pull-request merge (constitution v1.3.0) | Mark explicit | approved | n/a |
+| DR-015 | 2026-12-01 | verification | Project verification skill `verify-agent-reaper`, checked after every merge | Mark explicit | implementing | n/a |
 
 ## Entries
 
@@ -311,3 +312,45 @@ resolution arguments live with each review.
 - **Status:** approved. The rule takes effect when the pull request that adds this entry merges.
   Its own post-merge documentation check is the first application.
 - **Revisit if:** the check routinely finds nothing, or its cost blocks small changes.
+
+### DR-015 — Project verification skill, checked after every merge
+
+- **Trigger:** the owner asked for a scripted way to drive the real CLI and keep proof
+  (2026-12-01), generated with the `create-verification-skill` skill and maintained with
+  `maintain-verification-skill`.
+- **Decision:** the canonical skill lives in `.agents/skills/verify-agent-reaper/` (instructions,
+  the `scripts/verify-reaper` helper and a feature map under `features/`). Claude Code reaches
+  it through the relative symlink `.claude/skills/verify-agent-reaper`; there is no second copy.
+  The helper:
+  - builds the binary and the fixture program with the repository's own `make build` from one
+    checkout, chosen in one place (`VERIFY_CHECKOUT`, default: the checkout holding the skill);
+  - records checkout, branch, head, clean or dirty state, and whether head is on `main`, so
+    branch-local work is never reported as merged or released;
+  - runs every command with an isolated HOME, policy and 0700 state directory;
+  - drives only fixtures it started, and refuses `apply` unless `guard-plan` confirms every
+    planned member is an unchanged fixture of the run;
+  - stops fixtures only after an identity match, never by name, and keeps evidence under
+    `.verify/evidence/<run>/` (git-ignored) after cleanup.
+
+  After every merge, the post-merge check in `CLAUDE.md` decides whether the merged change
+  could make the verifier stale (commands, options, output, defaults, policy, safety behavior,
+  features, build or checkout paths, fixtures, harness assumptions). If so, run
+  `maintain-verification-skill` on the canonical skill, editing only the skill, map and helper,
+  and report product regressions separately. If not, record the reason and leave it unchanged.
+- **Alternatives:**
+  - relying on the Go end-to-end tests only, rejected because they do not leave per-run proof
+    of a named checkout and head for reviewers;
+  - a hand-written runbook, rejected because the owner asked for the generator's skill and
+    its proof standards.
+- **Implications:** the helper sends real signals, but only to fixtures it started, guarded by
+  plan membership and identity. The run policies raise only the `orphans` category inside the
+  run; the default report-only behavior is proven in the same recipe. Requires Go and `jq`;
+  installs nothing.
+- **Proof:** on 2026-12-01 the default run (cleanup plans flow, escalation, read-only status)
+  passed 21 of 21 assertions with no fixture left running, and a disposable-worktree run with a
+  marker passed 11 of 11. Evidence stays local under `.verify/evidence/`; it is not committed.
+- **Authority:** Mark explicit (2026-12-01).
+- **Status:** implementing until the pull request that adds the skill passes exact-head CI and
+  independent review and merges.
+- **Revisit if:** the helper's bash or `jq` needs fail on Linux CI hosts, or the map drifts
+  from the CLI between merges.
