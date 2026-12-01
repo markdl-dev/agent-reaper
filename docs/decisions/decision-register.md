@@ -44,7 +44,7 @@ resolution arguments live with each review.
 | DR-013 | 2026-12-01 | review workflow | Bounded review-convergence choices are delegated project decisions | Mark explicit | approved | n/a |
 | DR-010 | 2026-11-29 | governance | Proposal: state in Principle I that stopping a command's own timed-out helper is not a signal to a host workload | Needs Mark explicit (security policy is outside the delegation) | proposed; deferred to owner review | open (non-blocking) |
 | DR-014 | 2026-12-01 | governance | Binding documentation check after every pull-request merge (constitution v1.3.0) | Mark explicit | approved | n/a |
-| DR-015 | 2026-12-01 | verification | Project verification skill `verify-agent-reaper`, checked after every merge | Mark explicit | implementing | n/a |
+| DR-015 | 2026-12-01 | verification | Project verification skill `verify-agent-reaper`, checked after every merge | Mark explicit | verified (PR #26) | n/a |
 
 ## Entries
 
@@ -324,13 +324,18 @@ resolution arguments live with each review.
   The helper:
   - builds the binary and the fixture program with the repository's own `make build` from one
     checkout, chosen in one place (`VERIFY_CHECKOUT`, default: the checkout holding the skill);
-  - records checkout, branch, head, clean or dirty state, and whether head is on `main`, so
-    branch-local work is never reported as merged or released;
+  - accepts only checkouts of this repository, builds with `GOFLAGS=-mod=readonly GOWORK=off`
+    and metadata pinned to the recorded head, and refuses a build during which the working
+    tree changed;
+  - records checkout, branch, head, clean or dirty state, a tree fingerprint, and whether head
+    is on `main`, so branch-local work is never reported as merged or released;
   - runs every command with an isolated HOME, policy and 0700 state directory;
-  - drives only fixtures it started, and refuses `apply` unless `guard-plan` confirms every
+  - drives only fixtures it started: `plan` needs `--only` pids that are live fixtures with
+    their recorded identity, and every `apply` first runs `guard-plan`, which confirms every
     planned member is an unchanged fixture of the run;
-  - stops fixtures only after an identity match, never by name, and keeps evidence under
-    `.verify/evidence/<run>/` (git-ignored) after cleanup.
+  - stops fixtures only after an identity match, never by name and never close to their own
+    exit, and keeps owner-only evidence under `.verify/evidence/<run>/` (git-ignored) after
+    cleanup; host-wide `scan` output is reduced to the run's fixtures before it is stored.
 
   After every merge, the post-merge check in `CLAUDE.md` decides whether the merged change
   could make the verifier stale (commands, options, output, defaults, policy, safety behavior,
@@ -343,14 +348,17 @@ resolution arguments live with each review.
   - a hand-written runbook, rejected because the owner asked for the generator's skill and
     its proof standards.
 - **Implications:** the helper sends real signals, but only to fixtures it started, guarded by
-  plan membership and identity. The run policies raise only the `orphans` category inside the
-  run; the default report-only behavior is proven in the same recipe. Requires Go and `jq`;
-  installs nothing.
-- **Proof:** on 2026-12-01 the default run (cleanup plans flow, escalation, read-only status)
-  passed 21 of 21 assertions with no fixture left running, and a disposable-worktree run with a
-  marker passed 11 of 11. Evidence stays local under `.verify/evidence/`; it is not committed.
+  plan membership and identity. Signals still go by pid after an identity check, so the
+  residual window in `docs/safety/process-identity.md` applies to fixtures ended by something
+  else. The run policies raise only the `orphans` category inside the run; report-only
+  behavior is proven in the same recipe with a policy that leaves every category in `report`
+  mode. Requires bash, Go and `jq`; installs nothing.
+- **Proof:** on 2026-12-01, on the reviewed head, the default run (cleanup plans flow with
+  report-only, escalation, read-only status) passed 21 of 21 assertions with no fixture left
+  running, and a disposable-worktree run with a marker passed 11 of 11. Evidence stays local
+  under `.verify/evidence/`; it is not committed. Independent review (`review-loop --final`,
+  20 passes) finished with no findings on head 74599dd; exact-head CI run 46644049732 passed.
 - **Authority:** Mark explicit (2026-12-01).
-- **Status:** implementing until the pull request that adds the skill passes exact-head CI and
-  independent review and merges.
+- **Status:** verified. PR #26 merged as 0903b05 (identical to the reviewed head 74599dd).
 - **Revisit if:** the helper's bash or `jq` needs fail on Linux CI hosts, or the map drifts
   from the CLI between merges.
