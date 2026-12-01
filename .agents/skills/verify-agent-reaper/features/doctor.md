@@ -10,7 +10,8 @@ capability and monitoring sources. It never writes.
   reason.
 - `doctor-json` emits `{schema_version, capabilities}`.
 - `doctor-state` reports the state directory, plans and ledger given with `--state-dir`.
-- `doctor-monitor` reports monitoring metrics, helpers (`vm_stat`, `iostat`) and history.
+- `doctor-monitor` reports monitoring metrics, helpers (`vm_stat`, `iostat`, `zprint` on
+  macOS) and history.
 
 ## How to get to it (user POV)
 

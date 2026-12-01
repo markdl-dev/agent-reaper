@@ -97,8 +97,8 @@ Date: 2026-11-29. Base: `main` @ `553edc7` (governance v1.2.0 merged as PR #21).
 
 ## Increment B — agent-process view and kernel-zone counter (T031–T042)
 
-Date: 2026-12-02. Branch `003-resource-monitoring-b`, with `main` @ `0159c12` merged in. This is
-branch-local work under review, not merged behavior.
+Date: 2026-12-02. Verified on branch `003-resource-monitoring-b` (with `main` @ `0159c12` merged
+in) before merge; merged in PR #28 (see Delivery).
 
 ### Commands and results
 
@@ -161,6 +161,16 @@ deferred. Changes made during review, beyond the plan:
   `lsof` output is counted as it streams;
 - `ps` and `launchctl` output is capped (32 MiB);
 - the view counts recognized harnesses only.
+
+### Delivery
+
+- **PR #28:** merged as `c990c14` (squash, head-commit guard `cd84cbe`). The merged tree is
+  identical to the reviewed head.
+- **Exact-head CI:** run 46752340265, with lint, ubuntu and macos all green.
+- **Independent review:** first cycle complete at pass 8 (head `f02982b`). A fresh full-scope
+  cycle on the merge head `cd84cbe`, after a documentation-only commit, completed at pass 1
+  with no findings.
+- **Merged is not released:** no tag or release was made.
 
 ### Not covered by increment B
 

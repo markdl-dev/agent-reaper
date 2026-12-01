@@ -321,6 +321,19 @@ cmd_doctor() {
 # Tokens @STATE@, @REPORT_POLICY@, @APPLY_POLICY@, @ESCALATE_POLICY@ and
 # @RUN_DIR@ are replaced. `scan` output is
 # reduced to this run's fixture pids before it is stored (host privacy).
+# fixture_keys "<pids>": the agent-view identity key <pid>:<start in
+# microseconds> of each listed fixture, from its recorded RFC 3339 start time
+# (any fraction length, Z or a +hh:mm/-hh:mm offset).
+fixture_keys() {
+  local pids=" $1 "
+  awk -F'\t' -v pids="$pids" 'index(pids, " " $2 " ") {split($3, a, "|"); printf "%s\t%s\n", $2, a[1]}' "$RUN_DIR/fixtures.tsv" |
+    jq -Rr 'split("\t") as [$pid, $t]
+      | ($t | capture("^(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\\.(?<f>[0-9]+))?(?<z>Z|[+-][0-9]{2}:[0-9]{2})$")) as $c
+      | (if $c.z == "Z" then 0 else ($c.z[1:3] | tonumber) * 3600 + ($c.z[4:6] | tonumber) * 60 | if $c.z[0:1] == "-" then -. else . end end) as $off
+      | "\($pid):\((((($c.d + "Z") | fromdateiso8601) - $off) * 1000000 + ((($c.f // "") + "000000")[0:6] | tonumber)) | floor)"' |
+    tr '\n' ' '
+}
+
 cmd_cli() {
   load_run
   [ "${1:-}" = -- ] && shift
@@ -417,6 +430,55 @@ cmd_cli() {
         $1 == "PID" || ($1 in k)' "$RUN_DIR/logs/$seq.out" >"$EVIDENCE/$seq-$name.out"
     fi
     echo "(scan output reduced to this run's fixture pids)" >>"$EVIDENCE/$seq-$name.err"
+  elif [ "$PARSED_CMD" = status ] || [ "$PARSED_CMD" = watch ]; then
+    # The agent view lists every agent process on the host. Keep only this
+    # run's live fixtures in the evidence: entries, top lists, agent:<pid>
+    # alert subjects and events. Harness totals carry no identities and stay.
+    # Identity keys are <pid>:<start in microseconds>, matched in full so a
+    # subject of an earlier process whose pid a fixture reused is not kept.
+    local pids="" keys
+    for a in $(fixture_pids); do live_fixture "$a" && pids="$pids $a"; done
+    keys=$(fixture_keys "$pids")
+    if [ "$PARSED_JSON" = 1 ]; then
+      jq $([ "$PARSED_CMD" = watch ] && echo -c) --arg keys "$keys" '
+        ($keys | split(" ") | map(select(length > 0))) as $f
+        | def fx($k): ($k | tostring) as $s | any($f[]; . == $s);
+        def agentkey($s): ($s | startswith("agent:"));
+        (if .sample.agents.entries then .sample.agents.entries |= map(select(fx("\(.identity.pid):\(.identity.start_us)"))) else . end)
+        | (if .sample.agents.top_rss then .sample.agents.top_rss |= map(select(fx(.))) else . end)
+        | (if .sample.agents.top_cpu then .sample.agents.top_cpu |= map(select(fx(.))) else . end)
+        | (if .sample.agents.top_files then .sample.agents.top_files |= map(select(fx(.))) else . end)
+        | (if .derived.persistent_high_cpu then .derived.persistent_high_cpu |= map(select(fx(.))) else . end)
+        | (if .states then .states |= with_entries(select((agentkey(.key) | not) or fx(.key | ltrimstr("agent:")))) else . end)
+        | (if .transitions then .transitions |= map(select((agentkey(.subject) | not) or fx(.subject | ltrimstr("agent:")))) else . end)
+        | (if .events then .events |= map(select((agentkey(.subject) | not) or fx(.subject | ltrimstr("agent:")))) else . end)' \
+        "$RUN_DIR/logs/$seq.out" >"$EVIDENCE/$seq-$name.out" 2>/dev/null ||
+        echo "(stdout was not JSON; $(wc -c <"$RUN_DIR/logs/$seq.out" | tr -d ' ') bytes not stored)" >"$EVIDENCE/$seq-$name.out"
+    else
+      awk -v pids="$pids" -v keys="$keys" 'BEGIN { n = split(pids, a, " "); for (i = 1; i <= n; i++) k[a[i]] = 1
+          n = split(keys, b, " "); for (i = 1; i <= n; i++) full[b[i]] = 1 }
+        {
+          line = $0
+          # Advice lines (12-space indent) belong to the flagged line above
+          # them: dropped with it.
+          if (skip && line ~ /^            /) next
+          skip = 0
+          other = 0; rest = line
+          # agent:<pid>:<start> must match a fixture identity in full; (pid N)
+          # and --runaway N name a process of this sample, so a live fixture
+          # pid is enough.
+          while (match(rest, /\(pid [0-9]+\)|agent:[0-9]+:[0-9]+|--runaway [0-9]+/)) {
+            t = substr(rest, RSTART, RLENGTH)
+            if (t ~ /^agent:/) { if (!(substr(t, 7) in full)) other = 1 }
+            else { gsub(/[^0-9]/, "", t); if (!(t in k)) other = 1 }
+            rest = substr(rest, RSTART + RLENGTH)
+          }
+          if (!other) { print line; next }
+          if (match(line, /^ +top (memory|cpu|files):/)) { print substr(line, 1, RLENGTH) " [withheld: includes processes outside this run]"; next }
+          if (line ~ /^          flagged /) skip = 1
+        }' "$RUN_DIR/logs/$seq.out" >"$EVIDENCE/$seq-$name.out"
+    fi
+    echo "(agent view reduced to this run's fixture pids)" >>"$EVIDENCE/$seq-$name.err"
   elif [ "$PARSED_CMD" = explain ] && [ $missing_only = 0 ] && [ "$code" = 0 ] && ! live_fixture "$PARSED_ARG1"; then
     # The fixture's identity no longer matches: the output may describe a
     # process that reused the pid; never keep it.
@@ -439,7 +501,9 @@ cmd_cli() {
 # Kinds: orphan (agent-marked, detached, logs signals), stubborn (like orphan
 # but logs and ignores TERM), attached (agent-marked
 # child with a live parent), daemon (gateway-like 'hermes'), text (argv
-# contains "claude mcp", no agent marker), mux (a 'tmux' multiplexer).
+# contains "claude mcp", no agent marker), mux (a 'tmux' multiplexer), hog
+# (like orphan, but busy: holds 80 MiB and spins one CPU core, for the
+# agent view's runaway flags).
 cmd_fixture() {
   load_run
   local label=${1:?label} kind=${2:?kind} log pidf exe=$FX envx=() mode=orphan extra=() pid parent="" holder=""
@@ -453,6 +517,7 @@ cmd_fixture() {
   case $kind in
     orphan)   envx=(CLAUDECODE=1) ;;
     stubborn) envx=(CLAUDECODE=1) ;;
+    hog)      envx=(CLAUDECODE=1) ;;
     attached) mode=parent ;;
     daemon)   exe=$RUN_DIR/bin/hermes ;;
     text)     extra=(-- claude mcp) ;;
@@ -462,6 +527,8 @@ cmd_fixture() {
   local child=log-signals
   [ "$kind" = stubborn ] && child=ignore-term
   local args=("$mode" --pidfile "$pidf" --child "$child" --child-arg "--siglog=$log" --ttl "$FIXTURE_TTL")
+  [ "$kind" = hog ] && args=("$mode" --pidfile "$pidf" --child hog --child-arg "--siglog=$log" \
+    --child-arg --rss-mib=80 --child-arg --spin --ttl "$FIXTURE_TTL")
   # The fixture (and its parent and holder) exit by themselves at this time;
   # cleanup never signals them close to it (see cmd_cleanup).
   echo $(( $(date +%s) + ${FIXTURE_TTL%s} )) >"$RUN_DIR/logs/$label.deadline"
