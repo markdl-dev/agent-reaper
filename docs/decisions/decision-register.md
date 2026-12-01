@@ -36,6 +36,7 @@ resolution arguments live with each review.
 | DR-009 | 2026-11-29 | F03 | Growth measurements in a separate, retention-only series | Delegated project choice | implementing | n/a |
 | DR-011 | 2026-11-29 | state (F02 code, reused by F03) | Harden default state-path ancestor creation against symlinked ancestors | Delegated project choice | proposed | open (non-blocking) |
 | DR-010 | 2026-11-29 | governance | Proposal: state in Principle I that stopping a command's own timed-out helper is not a signal to a host workload | Needs Mark explicit (security policy is outside the delegation) | proposed; deferred to owner review | open (non-blocking) |
+| DR-014 | 2026-12-01 | governance | Binding documentation check after every pull-request merge (constitution v1.3.0) | Owner approved | approved; implementing | n/a |
 
 ## Entries
 
@@ -226,3 +227,28 @@ resolution arguments live with each review.
 - **Status:** proposed. Planned as a small state-hardening change, in F03 increment A or a
   follow-up PR.
 - **Revisit if:** the state directory is ever shared or reachable by another user.
+
+### DR-014 — Documentation check after every pull-request merge
+
+- **Trigger:** delivered increments can leave documentation behind the merged result: user
+  instructions, safety notes, task and feature status, and decision records.
+- **Decision:** after every pull request merges, including documentation-only ones, the
+  person or agent completing the delivery:
+  - verifies the merge;
+  - checks the affected documentation against what landed;
+  - records the result in the existing delivery or acceptance evidence.
+
+  Known documentation changes go in the original pull request. Corrections found afterwards go
+  through a reviewed follow-up pull request with exact-head CI. When nothing needs to change,
+  the reason is recorded and no pull request is opened. Prose follows plain-writing rules that
+  never weaken identifiers or safety requirements. Constitution v1.3.0 (MINOR: adds mandatory
+  workflow guidance) and the working checklist in `CLAUDE.md`.
+- **Alternatives:**
+  - a periodic documentation sweep, rejected because drift would accumulate between sweeps;
+  - a documentation pull request after every merge, rejected because it would produce
+    recursive, empty pull requests.
+- **Trade-offs:** a short check per merge in exchange for documentation that matches each
+  merged result.
+- **Authority:** approved by the owner (2026-12-01).
+- **Status:** approved; implementing (this governance pull request).
+- **Revisit if:** the check routinely finds nothing, or its cost blocks small changes.
