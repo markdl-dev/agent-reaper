@@ -1,11 +1,14 @@
 package monitor
 
 import (
+	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/alert"
+	"github.com/markdl-dev/agent-reaper/internal/policy"
 )
 
 // Records written by increment A carry no kernel_zone (and no agents); they
@@ -134,5 +137,34 @@ func TestPersistenceRequiresSameExecutable(t *testing.T) {
 	}
 	if !persistent(cur, past)[AgentIdentity{PID: 7, StartUS: 1}.Key()] {
 		t.Fatal("same executable: want persistent")
+	}
+}
+
+// An idle orphan candidate over a threshold is planned as an orphan by F02,
+// so it gets no --runaway command; only an activity-blocked one does.
+func TestIdleOrphanNoRunawaySuggestion(t *testing.T) {
+	v := BuildAgentView(context.Background(), agentSnapshot(orphanWorker(101, 500, 0)), agentPolicy(), noFiles)
+	e := entry(t, v, 101)
+	if e.Candidate != CandidateNone || e.Suggestion != "" || !strings.Contains(e.CandidateReason, "orphans category") {
+		t.Fatalf("idle orphan: %+v", e)
+	}
+}
+
+// Only recognized harnesses are in the view: an operator-protected,
+// otherwise unrecognized process is not totalled as harness "none".
+func TestViewExcludesUnrecognizedHarness(t *testing.T) {
+	pol := agentPolicy()
+	pol.Protect = append(pol.Protect, policy.Rule{Name: "custom", Reason: "mine", Executable: "/opt/custom/daemon"})
+	d := fakeProc(400, 1, "/opt/custom/daemon", []string{"daemon"}, 500, 0)
+	v := BuildAgentView(context.Background(), agentSnapshot(d), pol, noFiles)
+	for _, h := range v.Harnesses {
+		if h.Harness == "none" {
+			t.Fatalf("harness none totalled: %+v", v.Harnesses)
+		}
+	}
+	for _, e := range v.Entries {
+		if e.Identity.PID == 400 {
+			t.Fatalf("unrecognized process listed: %+v", e)
+		}
 	}
 }

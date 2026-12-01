@@ -116,9 +116,10 @@ branch-local work under review, not merged behavior.
   live-parent fixture, under a policy that lowers `cleanup.runaway`:
   - each is flagged with the threshold it meets (`open files ≥ 32`, `rss ≥ 64 MiB`,
     `cpu ≥ 50%`);
-  - the `agent-reaper plan --runaway <pid>` text appears only for runaway candidates, with
-    `mode_permits` false and the `report` mode note;
-  - plain high CPU is not a runaway flag and gets no command in the text;
+  - the `agent-reaper plan --runaway <pid>` text appears only for the busy runaway candidate
+    (`hog`), with `mode_permits` false and the `report` mode note;
+  - the idle `files` and `alloc` orphans are reported as planned in the `orphans` category, with
+    no `--runaway` command, matching F02's runaway selection;
   - after `status` and `watch` there is no `plans/` directory and no `audit.jsonl`;
   - every signal log is empty, and every fixture is still alive.
 - **SC-008 (agents):** a fixture whose executable path and argv carry a planted secret-shaped

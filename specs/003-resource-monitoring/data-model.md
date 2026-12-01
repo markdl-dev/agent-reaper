@@ -63,8 +63,8 @@ Derived values are computed at display and record time and are not stored in the
 | `files_measured` | int | ≤ `monitor.fd_cap` |
 | `runaways_mode` | string | the current `runaways` category mode; display-only |
 
-The view counts every process that F01 classification marks agent-related, that is, every
-recognized harness (DR-016).
+The view counts every process that F01 classification marks agent-related with a recognized
+harness (DR-016).
 
 **AgentEntry** fields:
 

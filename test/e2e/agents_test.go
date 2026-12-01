@@ -86,7 +86,7 @@ func TestAgentViewFlags(t *testing.T) {
 		[]string{"--n=40", "--ready=" + ready("files"), "--siglog=" + lg("files")}, "--token="+secret)
 	alloc := testfixture.OrphanWith(t, fx, marker, "alloc",
 		[]string{"--n=96", "--ready=" + ready("alloc"), "--siglog=" + lg("alloc")}, "--token="+secret)
-	hog := testfixture.OrphanWith(t, fx, marker, "hog", []string{"--rss-mib=1", "--spin", "--siglog=" + lg("hog")})
+	hog := testfixture.OrphanWith(t, fx, marker, "hog", []string{"--rss-mib=80", "--spin", "--siglog=" + lg("hog")})
 	_, attached := testfixture.Parent(t, fx, marker, "hog") // live parent: 64 MiB, not a candidate
 	testfixture.WaitReady(t, ready("files"))
 	testfixture.WaitReady(t, ready("alloc"))
@@ -108,6 +108,9 @@ func TestAgentViewFlags(t *testing.T) {
 	if v.RunawaysMode != "report" {
 		t.Errorf("runaways_mode = %q, want report", v.RunawaysMode)
 	}
+	// files and alloc are idle orphans: F02 plans them as orphans, so they are
+	// not runaway candidates. hog is busy (activity is its only blocker): a
+	// runaway candidate. attached has a live parent.
 	checks := []struct {
 		name      string
 		pid       int
@@ -115,9 +118,9 @@ func TestAgentViewFlags(t *testing.T) {
 		threshold string
 		candidate bool
 	}{
-		{"files", files.PID, "open_files", "open files ≥ 32", true},
-		{"alloc", alloc.PID, "rss", "rss ≥ 64 MiB", true},
-		{"hog", hog.PID, "high_cpu", "cpu ≥ 50%", true},
+		{"files", files.PID, "open_files", "open files ≥ 32", false},
+		{"alloc", alloc.PID, "rss", "rss ≥ 64 MiB", false},
+		{"hog", hog.PID, "rss", "rss ≥ 64 MiB", true},
 		{"attached", attached.PID, "rss", "rss ≥ 64 MiB", false},
 	}
 	for _, c := range checks {
@@ -137,6 +140,14 @@ func TestAgentViewFlags(t *testing.T) {
 			t.Errorf("%s: missing the not-a-candidate reason", c.name)
 		}
 	}
+	for _, f := range []*testfixture.Fixture{files, alloc} {
+		if en := v.entry(t, f.PID); !strings.Contains(en.Reason, "orphans category") {
+			t.Errorf("idle orphan %d: reason %q", f.PID, en.Reason)
+		}
+	}
+	if en := v.entry(t, hog.PID); !has(en.Flags, "high_cpu") || !has(en.Exceeded, "cpu ≥ 50%") {
+		t.Errorf("hog: flags %v exceeded %v, want high_cpu too", en.Flags, en.Exceeded)
+	}
 	if en := v.entry(t, hog.PID); has(en.Flags, "persistent_high_cpu") {
 		t.Error("hog: persistent_high_cpu without recorded history")
 	}
@@ -146,16 +157,10 @@ func TestAgentViewFlags(t *testing.T) {
 		t.Fatalf("status: %d %s", text.code, text.stderr)
 	}
 	for _, c := range checks {
-		// FR-015/FR-016: the text gives the command for a flagged runaway
-		// candidate only; plain high CPU is shown as high CPU, not as a runaway.
-		want := c.candidate && c.flag != "high_cpu"
 		cmd := "agent-reaper plan --runaway " + itoa(c.pid)
-		if want != strings.Contains(text.stdout, cmd) {
-			t.Errorf("%s: text suggestion presence %v, want %v\n%s", c.name, !want, want, text.stdout)
+		if c.candidate != strings.Contains(text.stdout, cmd) {
+			t.Errorf("%s: text suggestion presence %v, want %v\n%s", c.name, !c.candidate, c.candidate, text.stdout)
 		}
-	}
-	if !strings.Contains(text.stdout, "high CPU (not persistent") || !strings.Contains(text.stdout, "(pid "+itoa(hog.PID)+")") {
-		t.Errorf("text lacks the high CPU line for the hog fixture:\n%s", text.stdout)
 	}
 	if !strings.Contains(text.stdout, "runaways category is in report mode") {
 		t.Errorf("text lacks the runaways mode note:\n%s", text.stdout)

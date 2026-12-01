@@ -22,11 +22,13 @@ func OpenFiles(ctx context.Context, pids []int) map[int]int {
 	}
 	// lsof exits 1 when some pids have no open files it can list; its output
 	// for the others is still valid.
-	out, err := runHelperAllowStatus(ctx, "lsof", 1, "-n", "-P", "-w", "-F", "f", "-p", strings.Join(list, ","))
-	if err != nil {
+	// Output is counted as it streams: a process leaking descriptors cannot
+	// make this read buffer unbounded output.
+	c := newLsofCounter()
+	if err := runHelperStream(ctx, "lsof", 1, c, "-n", "-P", "-w", "-F", "f", "-p", strings.Join(list, ",")); err != nil {
 		return map[int]int{}
 	}
-	got := parseLsofF(out)
+	got := c.flush()
 	want := map[int]bool{}
 	for _, p := range pids {
 		want[p] = true

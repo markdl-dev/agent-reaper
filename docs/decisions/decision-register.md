@@ -374,9 +374,15 @@ resolution arguments live with each review.
 - **Trigger and evidence:** implementing FR-012…FR-016 and FR-024 (tasks T033–T038) left
   choices the spec does not settle.
 - **Decision and rationale:**
-  - Membership: the view counts every process the F01 classification marks agent-related, that
-    is, every recognized harness. This includes multiplexers, browsers and terminal apps, with
-    their own harness names. It adds no second rule set (research R12, Principle X).
+  - Membership: the view counts every process the F01 classification marks agent-related with a
+    recognized harness. This includes multiplexers, browsers and terminal apps, with their own
+    harness names. A process that only an operator protection rule makes agent-related has no
+    harness and is left out. It adds no second rule set (research R12, Principle X).
+  - Runaway candidacy matches F02: the `plan --runaway` command is suggested only when activity
+    is the only thing keeping the process from being an orphan candidate. An idle orphan
+    candidate over a threshold is reported as planned in the `orphans` category instead.
+  - Open-file counts on macOS stream the `lsof` output and count it line by line, so a process
+    with very many descriptors cannot make a sample buffer unbounded output.
   - Threshold comparison: memory, open-file and CPU flags use "at or over" the
     `cleanup.runaway` thresholds, as FR-015 states. F02 planning uses "over". A process exactly
     at a threshold can be flagged here and then not planned; the suggestion text already says

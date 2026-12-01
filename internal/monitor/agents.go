@@ -190,7 +190,10 @@ func BuildAgentView(ctx context.Context, snap *proc.Snapshot, pol *policy.Policy
 	ign := classify.ClassifyWith(snap, pol, classify.Options{IgnoreActivity: true})
 	var ps []*agentProc
 	for pid, it := range normal.Items {
-		if !it.AgentRelated {
+		// Recognized harnesses only (FR-012): an operator protection rule
+		// can mark an unrecognized process agent-related, but it has no
+		// harness to total or to defer to.
+		if !it.AgentRelated || it.Harness == taxonomy.HarnessNone {
 			continue
 		}
 		ps = append(ps, &agentProc{p: it.Process, normal: it, ign: ign.Items[pid]})
@@ -366,6 +369,12 @@ func agentEntry(a *agentProc, pol *policy.Policy) AgentEntry {
 		e.Candidate = CandidateProtected
 		e.CandidateReason = "protected (" + display.Path(e.Protected) + ")"
 		e.Suggestion = fmt.Sprintf("use the owning harness's own controls (%s)", it.Harness)
+	case ig != nil && ig.Verdict == taxonomy.VerdictOrphanCandidate && ig.TreeRoot == 0 && it.Verdict == taxonomy.VerdictOrphanCandidate:
+		// Idle: F02 plans it as an orphan, and its runaway selection
+		// considers only roots that activity alone keeps from being orphan
+		// candidates (plan/runaway.go preCandidates).
+		e.Candidate = CandidateNone
+		e.CandidateReason = "idle orphan candidate: plan includes it in the orphans category, not as a runaway"
 	case ig != nil && ig.Verdict == taxonomy.VerdictOrphanCandidate && ig.TreeRoot == 0:
 		permits := pol.CategoryPolicy(policy.CategoryRunaways).Mode.AtLeast(policy.ModePlan)
 		e.Candidate = CandidateRunaway

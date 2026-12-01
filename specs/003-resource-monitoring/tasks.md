@@ -410,8 +410,9 @@ increment, phases are grouped by user story:
   Write this test before T037.
 
   As built: the live-parent fixture is classified `protected` (harness-supervised) rather than
-  `not_candidate`; the test accepts either and requires no plan command. The `hog` fixture is
-  `high_cpu` only, so the text gives it no plan command (FR-015). The H25 test
+  `not_candidate`; the test accepts either and requires no plan command. The idle `files` and
+  `alloc` orphans are orphan candidates, which F02 plans in the `orphans` category, so they get
+  no `--runaway` command; the busy `hog` fixture (80 MiB) is the flagged runaway candidate. The H25 test
   (`TestNoDesktopNotification`) now allows the agent view's trusted read-only helpers
   (`ps`, `launchctl`, `lsof`) and `zprint`.
 
