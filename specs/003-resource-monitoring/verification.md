@@ -144,6 +144,24 @@ branch-local work under review, not merged behavior.
   ledger, and records the agent projection without display-only fields; the five decoy fixtures
   stay alive with no signals. Run evidence is kept locally under `.verify/` (git-ignored).
 
+### Review
+
+Independent full review (review-loop `--final`, Codex gpt-5.6-sol at high reasoning): complete
+at pass 8. Passes 1–7 found 17 issues (2 P1, 15 P2), all fixed with regression tests and none
+deferred. Changes made during review, beyond the plan:
+
+- history records from increment A, which have no kernel-zone value, stay valid;
+- an unreadable kernel-zone counter is `unknown` and counts for host availability; on Linux it
+  is shown as `n/a` with its reason and label;
+- warned agent subjects are kept, and shown, until readings prove recovery or the process exits;
+- persistence requires the same executable, and nothing is carried from stale alert state;
+- the `--runaway` suggestion matches F02 selection (idle orphan candidates are planned as
+  orphans);
+- open-file counts are kept only if the process identity is unchanged after counting, and
+  `lsof` output is counted as it streams;
+- `ps` and `launchctl` output is capped (32 MiB);
+- the view counts recognized harnesses only.
+
 ### Not covered by increment B
 
 - Linux: `TestAgentViewFlags` is skipped there, as for the other orphan-candidate fixtures.
