@@ -57,7 +57,9 @@ $V cleanup                    # stop this run's fixtures, delete run scratch, ke
 ```
 
 `cli` replaces these tokens in its arguments: `@STATE@` (the run's private
-state directory, mode 0700), `@APPLY_POLICY@` (orphans in `apply` mode, 5 s
+state directory, mode 0700), `@REPORT_POLICY@` (5 s grace period and short
+stability windows, every category in its default `report` mode),
+`@APPLY_POLICY@` (orphans in `apply` mode, 5 s
 grace period, short stability windows), `@ESCALATE_POLICY@` (the same plus
 `escalation = true`) and `@RUN_DIR@`.
 
@@ -149,7 +151,7 @@ flow (`features/cleanup-plans.md`):
 for k in orphan attached daemon text mux; do $V fixture $k $k; done
 sleep 6                                          # past the 5 s grace period
 ONLY=$(for k in orphan attached daemon text mux; do $V pid $k; done | paste -sd, -)
-$V cli -- plan --json --state-dir @STATE@ --only "$ONLY"            # default policy: no plan
+$V cli -- plan --json --policy @REPORT_POLICY@ --state-dir @STATE@ --only "$ONLY"  # report-only: no plan
 $V cli -- plan --json --policy @APPLY_POLICY@ --state-dir @STATE@ --only "$ONLY"
 $V guard-plan <id>
 $V cli -- apply <id> --digest <digest> --json --policy @APPLY_POLICY@ --state-dir @STATE@

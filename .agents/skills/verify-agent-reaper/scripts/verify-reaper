@@ -11,8 +11,8 @@ HOME_REPO=$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel)
 # Fixed (not configurable), so every command finds the runs that launch made.
 VERIFY_ROOT=$HOME_REPO/.verify
 FIXTURE_TTL=${VERIFY_FIXTURE_TTL:-600s}
-[[ $FIXTURE_TTL =~ ^[0-9]+s$ ]] && [ "${FIXTURE_TTL%s}" -ge 30 ] ||
-  { echo "verify-reaper: VERIFY_FIXTURE_TTL must be whole seconds, at least 30s (for example 600s)" >&2; exit 1; }
+[[ $FIXTURE_TTL =~ ^[1-9][0-9]*s$ ]] && [ "${FIXTURE_TTL%s}" -ge 30 ] ||
+  { echo "verify-reaper: VERIFY_FIXTURE_TTL must be whole seconds without leading zeros, at least 30s (for example 600s)" >&2; exit 1; }
 
 die() { echo "verify-reaper: $*" >&2; exit 1; }
 
@@ -98,9 +98,10 @@ next_seq() {
   done
 }
 
-subst() { # replace @STATE@ @APPLY_POLICY@ @ESCALATE_POLICY@ @RUN_DIR@ in one argument
+subst() { # replace @STATE@ @REPORT_POLICY@ @APPLY_POLICY@ @ESCALATE_POLICY@ @RUN_DIR@ in one argument
   local a=$1
   a=${a//@STATE@/$STATE_DIR}
+  a=${a//@REPORT_POLICY@/$RUN_DIR/policy-report.toml}
   a=${a//@APPLY_POLICY@/$RUN_DIR/policy-apply-orphans.toml}
   a=${a//@ESCALATE_POLICY@/$RUN_DIR/policy-escalate-orphans.toml}
   a=${a//@RUN_DIR@/$RUN_DIR}
@@ -270,6 +271,9 @@ wait = "3s"
 mode = "apply"
 POL
   { cat "$RUN_DIR/policy-apply-orphans.toml"; echo 'escalation = true'; } >"$RUN_DIR/policy-escalate-orphans.toml"
+  # The same timings with every category left at its default mode (report),
+  # so a fixture is eligible but report-only.
+  sed '/^\[cleanup.category/,$d' "$RUN_DIR/policy-apply-orphans.toml" >"$RUN_DIR/policy-report.toml"
   cp "$RUN_DIR"/policy-*.toml "$EVIDENCE/"
   # Values are shell-quoted with %q, so any path is safe to source.
   printf 'CHECKOUT=%q\nBIN=%q\nFX=%q\nRUN_HOME=%q\nSTATE_DIR=%q\n' "$checkout" \
@@ -314,7 +318,8 @@ cmd_doctor() {
 
 # cli [--] <agent-reaper args>: run the built binary in the isolated
 # environment and record command, stdout, stderr and exit code as evidence.
-# Tokens @STATE@, @APPLY_POLICY@, @ESCALATE_POLICY@ and @RUN_DIR@ are replaced. `scan` output is
+# Tokens @STATE@, @REPORT_POLICY@, @APPLY_POLICY@, @ESCALATE_POLICY@ and
+# @RUN_DIR@ are replaced. `scan` output is
 # reduced to this run's fixture pids before it is stored (host privacy).
 cmd_cli() {
   load_run

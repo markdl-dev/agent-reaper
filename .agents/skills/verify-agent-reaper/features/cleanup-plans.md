@@ -6,7 +6,8 @@ escalation plan. Every step is recorded in the append-only audit ledger.
 
 ## Sub-features
 
-- `plan-default` refuses to plan under the default policy: categories are report-only.
+- `plan-default` plans nothing for an eligible orphan while its category is in the default
+  `report` mode, and lists it as report-only.
 - `plan-preview` plans only eligible orphan trees and explains every excluded pid.
 - `plan-list-show` lists saved plans and shows one, read-only.
 - `apply` sends one SIGTERM per revalidated member and records the outcome.
@@ -30,8 +31,11 @@ Preconditions:
 - A launched run on macOS. Fixtures `orphan`, `attached`, `daemon`, `text` and `mux` started
   6 s ago, and `ONLY` holds their pids, comma-separated.
 
-- **Default is report-only.** Run `$V cli -- plan --json --state-dir @STATE@ --only "$ONLY"`.
-  Exit 0 and `.plan` is `null`.
+- **Default is report-only.** Run `$V cli -- plan --json --policy @REPORT_POLICY@ --state-dir
+  @STATE@ --only "$ONLY"`. `@REPORT_POLICY@` has the run's short grace period and stability
+  windows, but leaves every category at its default `report` mode. Exit 0, `.plan` is `null`,
+  and `.report_only[].pid` contains the `orphan` pid. (Without any policy, the default 10-minute
+  grace period makes the young orphan `in-use`, which proves nothing about modes.)
 - **Preview.** Run `$V cli -- plan --json --policy @APPLY_POLICY@ --state-dir @STATE@ --only
   "$ONLY"`. Exit 0. `.plan.trees[].members[].identity.pid` is exactly the `orphan` pid.
   `.excluded` explains the others: `in-use: attached to a live parent`, `unknown: detached
