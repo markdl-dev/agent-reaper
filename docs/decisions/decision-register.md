@@ -41,7 +41,7 @@ resolution arguments live with each review.
 | DR-009 | 2026-11-29 | F03 | Growth measurements in a separate, retention-only series | Delegated project choice | implementing | n/a |
 | DR-011 | 2026-11-29 | state (F02 code, reused by F03) | Harden default state-path ancestor creation against symlinked ancestors | Delegated project choice | proposed | open (non-blocking) |
 | DR-012 | 2026-12-01 | F03 increment A | Bounded history recovery: look back at most one more day for still-fresh alert state | Recommendation approved | approved; implementing | n/a |
-| DR-013 | 2026-12-01 | review workflow | Bounded review-convergence choices are delegated project decisions | Owner clarification | approved | n/a |
+| DR-013 | 2026-12-01 | review workflow | Bounded review-convergence choices are delegated project decisions | Mark explicit | approved | n/a |
 | DR-010 | 2026-11-29 | governance | Proposal: state in Principle I that stopping a command's own timed-out helper is not a signal to a host workload | Needs Mark explicit (security policy is outside the delegation) | proposed; deferred to owner review | open (non-blocking) |
 | DR-014 | 2026-12-01 | governance | Binding documentation check after every pull-request merge (constitution v1.3.0) | Mark explicit | approved | n/a |
 
@@ -280,7 +280,7 @@ resolution arguments live with each review.
 
   These are escalated to the owner. Review guards, issue history, reviewer settings, exact-head
   CI and independent full review are never relaxed.
-- **Authority:** owner clarification (2026-12-01).
+- **Authority:** Mark explicit (owner clarification, 2026-12-01).
 - **Status:** approved.
 - **Revisit if:** delegated convergence choices start to repeat for the same issue.
 
