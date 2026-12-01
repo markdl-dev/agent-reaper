@@ -23,9 +23,10 @@ before driving a feature.
   non-empty `--only`, or with any `--only` or `--runaway` pid that is not a
   fixture of the run. `explain` accepts only fixture pids or a pid that does
   not exist.
-- Always pass `--state-dir @STATE@`. `cli` refuses any other `--state-dir`.
-  Never use a real policy file, real harness settings, real worktrees, caches
-  or backups.
+- Always pass `--state-dir @STATE@`. `cli` refuses any other `--state-dir`,
+  and any `--policy` outside the run directory (use `@APPLY_POLICY@`,
+  `@ESCALATE_POLICY@`, or a file you write under `@RUN_DIR@`). Never use real
+  harness settings, real worktrees, caches or backups.
 - The default policy is report-only. The run policies `@APPLY_POLICY@` and
   `@ESCALATE_POLICY@` raise only the `orphans` category, and only inside this
   run. Also prove the default behavior; do not report an apply result as
@@ -101,10 +102,9 @@ $V launch                                         # default: this checkout
 VERIFY_CHECKOUT=../agent-reaper-feature $V launch  # another worktree, same helper
 ```
 
-`VERIFY_ROOT` (default `.verify/` in the repository holding the helper) must
-be absolute. Checkout and `VERIFY_ROOT` paths may contain only letters, digits
-and `_ . / @ + -`; `launch` refuses anything else, because the `make` build
-expands the binary path unquoted. Later commands use the paths recorded at launch, not the
+Checkout paths, and the path of the repository holding the helper, may
+contain only letters, digits and `_ . / @ + -`; `launch` refuses anything
+else, because the `make` build expands the binary path unquoted. Later commands use the paths recorded at launch, not the
 environment. Run state
 and evidence always live under `.verify/` of the repository that holds the
 helper (git-ignored), whichever checkout was built.

@@ -7,8 +7,8 @@ set -euo pipefail
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # The repository that holds this skill keeps run state and evidence (.verify/).
 HOME_REPO=$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel)
-VERIFY_ROOT=${VERIFY_ROOT:-$HOME_REPO/.verify}
-case $VERIFY_ROOT in /*) ;; *) echo "verify-reaper: VERIFY_ROOT must be an absolute path: $VERIFY_ROOT" >&2; exit 1 ;; esac
+# Fixed (not configurable), so every command finds the runs that launch made.
+VERIFY_ROOT=$HOME_REPO/.verify
 FIXTURE_TTL=${VERIFY_FIXTURE_TTL:-600s}
 
 die() { echo "verify-reaper: $*" >&2; exit 1; }
@@ -258,6 +258,16 @@ cmd_cli() {
     [ -z "$sd" ] || [ "$sd" = "$STATE_DIR" ] ||
       die "refused: --state-dir must be this run's @STATE@ ($STATE_DIR), not $sd; nothing was run"
   done <<<"$(flag_values state-dir)"
+  # Policies may only come from inside this run (the generated run policies,
+  # or files the reader wrote there); never a host policy.
+  local pol
+  while IFS= read -r pol; do
+    [ -z "$pol" ] && continue
+    case $pol in
+      "$RUN_DIR"/*) case $pol in */../* | */..) die "refused: --policy must not contain ..; nothing was run" ;; esac ;;
+      *) die "refused: --policy must be a file inside this run ($RUN_DIR), such as @APPLY_POLICY@; nothing was run" ;;
+    esac
+  done <<<"$(flag_values policy)"
   # Plan creation (not list, show or --escalate) is limited to this run's
   # fixtures: a non-empty --only, and --runaway, may name only fixture pids.
   if [ "$PARSED_CMD" = plan ] && [ "$PARSED_ARG1" != list ] && [ "$PARSED_ARG1" != show ] &&
