@@ -44,11 +44,11 @@ Each feature file has an H1 title, one paragraph, then four H2 sections in order
 - [Doctor](./doctor.md): what the host lets Agent Reaper observe and do (F01, F02, F03).
 - [Cleanup plans](./cleanup-plans.md): `plan`, `plan list`, `plan show`, `apply`,
   `plan --escalate` and `audit` (F02). Apply is macOS only.
-- [Host monitoring](./host-monitoring.md): `status` and `watch` (F03 increment A).
+- [Host monitoring](./host-monitoring.md): `status` and `watch`, with the agent-process view
+  and the macOS kernel-zone counter (F03 increments A and B).
 
 ## Not on main yet
 
-F03 increment B (agent-process view, `monitor.top`/`monitor.fd_cap`, kernel-zone counter) and
-increment C (growth targets, gateway probe) are not merged. A run on their branch reports
-`merged: NO: branch-local`. Verify them there and label the result branch-local. Add them to
-this map with `/maintain-verification-skill` after they merge.
+F03 increment C (growth targets, gateway probe) is not merged. A run on its branch reports
+`merged: NO: branch-local`. Verify it there and label the result branch-local. Add it to this
+map with `/maintain-verification-skill` after it merges.

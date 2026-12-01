@@ -45,7 +45,7 @@ resolution arguments live with each review.
 | DR-010 | 2026-11-29 | governance | Proposal: state in Principle I that stopping a command's own timed-out helper is not a signal to a host workload | Needs Mark explicit (security policy is outside the delegation) | proposed; deferred to owner review | open (non-blocking) |
 | DR-014 | 2026-12-01 | governance | Binding documentation check after every pull-request merge (constitution v1.3.0) | Mark explicit | approved | n/a |
 | DR-015 | 2026-12-01 | verification | Project verification skill `verify-agent-reaper`, checked after every merge | Mark explicit | verified (PR #26) | n/a |
-| DR-016 | 2026-12-02 | F03 increment B | Agent-process view: membership, threshold comparison, alerting and what is recorded | Delegated project choice | implementing | n/a |
+| DR-016 | 2026-12-02 | F03 increment B | Agent-process view: membership, threshold comparison, alerting and what is recorded | Delegated project choice | verified (PR #28) | n/a |
 
 ## Entries
 
@@ -183,7 +183,8 @@ resolution arguments live with each review.
   Each increment is safe alone, and increment A has no network code.
 - **Alternatives:** a single PR; rejected on DR-001 grounds.
 - **Authority:** delegated project choice.
-- **Status:** implementing. `specs/003-resource-monitoring/plan.md` lists the delivery
+- **Status:** implementing. Increment A merged in PR #22 and increment B in PR #28; increment C
+  and aggregate acceptance remain. `specs/003-resource-monitoring/plan.md` lists the delivery
   breakdown.
 - **Revisit if:** review shows an increment is too large or depends on a later one.
 
@@ -413,7 +414,8 @@ resolution arguments live with each review.
   far below defaults. Status and watch remain read-only towards processes: no plan, no ledger
   record, no signal (FR-016, SC-009).
 - **Authority:** delegated project choice (2026-11-29 delegation).
-- **Status:** implementing; verified once the increment-B PR merges with its review and CI.
+- **Status:** verified. Merged in PR #28 (`c990c14`) with its regression tests, a full-scope
+  independent review and exact-head CI.
 - **Revisit if:** F02 changes its threshold comparison, or operators find per-process subjects
   too noisy.
 

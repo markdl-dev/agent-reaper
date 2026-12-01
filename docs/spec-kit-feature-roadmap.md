@@ -111,8 +111,9 @@ own feature directories; the mapping is recorded below once created.
 - **Completion:** real host status renders; growth fixture detects growth; probes
   never mutate; CI green.
 - **Status:** in delivery (`specs/003-resource-monitoring`). Increment A (host metrics, alert
-  state, history, `status`, `watch`) merged in PR #22. Increments B (agent processes, kernel
-  zone) and C (growth targets, OpenClaw probe) and aggregate acceptance are pending.
+  state, history, `status`, `watch`) merged in PR #22, and increment B (agent processes, kernel
+  zone) in PR #28. Increment C (growth targets, OpenClaw probe) and aggregate acceptance are
+  pending.
 
 ### F04 — Secure read-only dashboard
 

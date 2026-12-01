@@ -73,6 +73,7 @@ Fixture kinds (built from `internal/testfixture/fixture` of the same checkout):
 | `daemon` | detached process named `hermes` (gateway-like session) | `unknown`, never planned |
 | `text` | unmarked process whose arguments contain `claude mcp` | `not-agent` |
 | `mux` | detached process named `tmux` | `protected` (multiplexer) |
+| `hog` | like `orphan`, but busy: holds 80 MiB and spins one CPU core | `in-use` (busy); a runaway candidate in the `status` agent view |
 
 Fixtures exit on their own after `VERIFY_FIXTURE_TTL` (default `600s`), so a
 missed cleanup cannot leave them running for long.

@@ -439,7 +439,9 @@ cmd_cli() {
 # Kinds: orphan (agent-marked, detached, logs signals), stubborn (like orphan
 # but logs and ignores TERM), attached (agent-marked
 # child with a live parent), daemon (gateway-like 'hermes'), text (argv
-# contains "claude mcp", no agent marker), mux (a 'tmux' multiplexer).
+# contains "claude mcp", no agent marker), mux (a 'tmux' multiplexer), hog
+# (like orphan, but busy: holds 80 MiB and spins one CPU core, for the
+# agent view's runaway flags).
 cmd_fixture() {
   load_run
   local label=${1:?label} kind=${2:?kind} log pidf exe=$FX envx=() mode=orphan extra=() pid parent="" holder=""
@@ -453,6 +455,7 @@ cmd_fixture() {
   case $kind in
     orphan)   envx=(CLAUDECODE=1) ;;
     stubborn) envx=(CLAUDECODE=1) ;;
+    hog)      envx=(CLAUDECODE=1) ;;
     attached) mode=parent ;;
     daemon)   exe=$RUN_DIR/bin/hermes ;;
     text)     extra=(-- claude mcp) ;;
@@ -462,6 +465,8 @@ cmd_fixture() {
   local child=log-signals
   [ "$kind" = stubborn ] && child=ignore-term
   local args=("$mode" --pidfile "$pidf" --child "$child" --child-arg "--siglog=$log" --ttl "$FIXTURE_TTL")
+  [ "$kind" = hog ] && args=("$mode" --pidfile "$pidf" --child hog --child-arg "--siglog=$log" \
+    --child-arg --rss-mib=80 --child-arg --spin --ttl "$FIXTURE_TTL")
   # The fixture (and its parent and holder) exit by themselves at this time;
   # cleanup never signals them close to it (see cmd_cleanup).
   echo $(( $(date +%s) + ${FIXTURE_TTL%s} )) >"$RUN_DIR/logs/$label.deadline"
