@@ -70,6 +70,26 @@ Date: 2026-11-29. Base: `main` @ `553edc7` (governance v1.2.0 merged as PR #21).
   the 10 s interval. An interrupt during the wait or during sampling exits 0 within 1.5 s, with
   no partial line and no surviving process in the group.
 
+### Delivery
+
+- **PR #22:** merged as `9bdd125` (squash, head-commit guard `b5f163d`).
+- **Exact-head CI:** run 46611297638, with lint, ubuntu and macos all green.
+- **Independent review:** first cycle, 25 passes. Fresh full-scope cycle after merging `main`
+  (#23, #24): full completion at pass 4.
+- **Convergence decisions:** decision 20 (owner-approved reopen; register DR-012) and decisions 21
+  and 22 (delegated spec alignment; register DR-013). All are recorded in the review cycle.
+- **Changes made during review, beyond the plan:**
+  - bounded recovery of the previous day's history;
+  - crash remnants survive rollover;
+  - complete record validation (a boundary matrix of 24 rows), with validation before every
+    append;
+  - FR-018 memory rule: no kernel-pressure component, and a strict compressed-memory comparison;
+  - one budget group per filesystem, and no restart of stalled sources;
+  - damaged history stops recording.
+- **Deferred with rationale (P2):**
+  - trigger provenance for recovery events after an absolute-byte trigger (follow-up with F08);
+  - the recent-events horizon is limited to the history window (contract clarified).
+
 ### Not covered by increment A
 
 - Agent-process view and kernel-zone counter (increment B).
