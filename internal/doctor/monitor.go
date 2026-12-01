@@ -15,7 +15,7 @@ import (
 )
 
 // MonitorHelpers are the read-only monitoring helpers (darwin).
-var MonitorHelpers = []string{"vm_stat", "iostat"}
+var MonitorHelpers = []string{"vm_stat", "iostat", "zprint"}
 
 // monitorCapabilities reports which host metrics are available, the
 // monitoring helpers and the monitoring history (spec 003 FR-042). It writes

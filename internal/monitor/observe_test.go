@@ -20,6 +20,7 @@ func healthy() Sample {
 		Swap:        Swap{Total: Num(4e9), Used: Num(1e9), Swapouts: Num(10)},
 		Filesystems: []Filesystem{{Key: "~", Total: Num(1000e9), Free: Num(500e9), Available: Num(500e9), FreeShare: Num(0.5)}},
 		OpenFiles:   OpenFiles{Num(100), Num(1000), Num(0.1)},
+		KernelZone:  KernelZone{Count: Num(1000), Label: KernelZoneLabel},
 	}
 }
 

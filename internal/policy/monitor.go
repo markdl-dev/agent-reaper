@@ -22,7 +22,11 @@ type Monitor struct {
 	Cooldown       time.Duration
 	Persistence    time.Duration
 	MaxGap         time.Duration
-	Thresholds     Thresholds
+	// Top is the length of each agent top list; FDCap is the most agent
+	// processes whose open files are counted per sample (FR-013, FR-014).
+	Top        int
+	FDCap      int
+	Thresholds Thresholds
 	// Filesystems are monitored in addition to the home directory's.
 	Filesystems []MonitorFilesystem
 
@@ -44,6 +48,10 @@ type Thresholds struct {
 	TimeToFullCritical      time.Duration
 	OpenFilesWarning        float64
 	OpenFilesCritical       float64
+	// Optional kernel-zone thresholds (count, and count per hour); no alert
+	// unless configured (FR-009).
+	KernelZoneCountWarning *float64
+	KernelZoneRateWarning  *float64
 }
 
 // MonitorFilesystem is an extra monitored filesystem with optional absolute
@@ -92,6 +100,8 @@ func defaultMonitor() Monitor {
 		Cooldown:       time.Hour,
 		Persistence:    15 * time.Minute,
 		MaxGap:         5 * time.Minute,
+		Top:            5,
+		FDCap:          100,
 		Thresholds: Thresholds{
 			LoadPerCPUWarning: 2.0, LoadPerCPUCritical: 4.0,
 			MemoryAvailableWarning: 0.10, MemoryAvailableCritical: 0.05, MemoryCompressedShare: 0.50,
@@ -117,6 +127,8 @@ type fileThresholds struct {
 	TimeToFullCritical      *string  `toml:"time_to_full_critical"`
 	OpenFilesWarning        *float64 `toml:"open_files_warning"`
 	OpenFilesCritical       *float64 `toml:"open_files_critical"`
+	KernelZoneCountWarning  *float64 `toml:"kernel_zone_count_warning"`
+	KernelZoneRateWarning   *float64 `toml:"kernel_zone_rate_warning"`
 }
 
 type fileFilesystem struct {
@@ -137,6 +149,8 @@ type fileMonitor struct {
 	Cooldown       *string          `toml:"cooldown"`
 	Persistence    *string          `toml:"persistence"`
 	MaxGap         *string          `toml:"max_gap"`
+	Top            *int             `toml:"top"`
+	FDCap          *int             `toml:"fd_cap"`
 	Thresholds     fileThresholds   `toml:"thresholds"`
 	Filesystem     []fileFilesystem `toml:"filesystem"`
 }
@@ -240,6 +254,8 @@ func (p *Policy) applyMonitor(f fileMonitor) error {
 	mp.dur(f.Persistence, "persistence", time.Minute, 24*time.Hour, &m.Persistence)
 	mp.dur(f.MaxGap, "max_gap", 10*time.Second, time.Hour, &m.MaxGap)
 	mp.check(m.MaxGap <= m.Persistence, "monitor.max_gap must not exceed monitor.persistence")
+	mp.integer(f.Top, "top", 1, 50, &m.Top)
+	mp.integer(f.FDCap, "fd_cap", 0, 1000, &m.FDCap)
 
 	th, ft := &m.Thresholds, f.Thresholds
 	mp.num(ft.LoadPerCPUWarning, "load_per_cpu_warning", 0.1, 64, &th.LoadPerCPUWarning)
@@ -260,6 +276,22 @@ func (p *Policy) applyMonitor(f fileMonitor) error {
 	mp.num(ft.OpenFilesWarning, "open_files_warning", 0, 1, &th.OpenFilesWarning)
 	mp.num(ft.OpenFilesCritical, "open_files_critical", 0, 1, &th.OpenFilesCritical)
 	mp.check(th.OpenFilesWarning < th.OpenFilesCritical, "monitor.thresholds: open_files_warning must be below open_files_critical")
+	for _, kv := range []struct {
+		key string
+		v   *float64
+		dst **float64
+	}{{"kernel_zone_count_warning", ft.KernelZoneCountWarning, &th.KernelZoneCountWarning}, {"kernel_zone_rate_warning", ft.KernelZoneRateWarning, &th.KernelZoneRateWarning}} {
+		if kv.v == nil || mp.err != nil {
+			continue
+		}
+		if math.IsNaN(*kv.v) || math.IsInf(*kv.v, 0) || *kv.v < 1 || *kv.v > 1<<53 {
+			mp.err = errf("monitor.thresholds.%s must be between 1 and 2^53", kv.key)
+			continue
+		}
+		v := *kv.v
+		*kv.dst = &v
+		mp.nd = append(mp.nd, fmt.Sprintf("%s=%g", kv.key, v))
+	}
 	if mp.err != nil {
 		return mp.err
 	}

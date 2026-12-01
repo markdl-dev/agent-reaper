@@ -203,6 +203,12 @@ func validMetrics(s Sample) bool {
 				return false
 			}
 		case Unavailable, InsufficientHx, NotApplicable:
+		case "":
+			// Records written before the kernel-zone counter existed (increment
+			// A) have no kernel_zone; they stay valid.
+			if m.Name != "kernel_zone.count" {
+				return false
+			}
 		default:
 			return false
 		}
@@ -213,6 +219,44 @@ func validMetrics(s Sample) bool {
 	}
 	for _, f := range s.Filesystems {
 		if !le(f.Free, f.Total) || !le(f.Available, f.Total) {
+			return false
+		}
+	}
+	return validAgents(s.Agents)
+}
+
+// validAgents checks a recorded agent view: a known availability and, for
+// each entry, a positive pid and non-negative finite numbers.
+func validAgents(v *AgentView) bool {
+	if v == nil {
+		return true
+	}
+	switch v.Avail {
+	case Avail:
+	case Unavailable:
+		return v.Reason != ""
+	default:
+		return false
+	}
+	if v.FilesMeasured < 0 {
+		return false
+	}
+	num := func(x Value) bool {
+		switch x.Avail {
+		case Avail:
+			return x.Text == "" && !math.IsNaN(x.Num) && !math.IsInf(x.Num, 0) && x.Num >= 0
+		case Unavailable:
+			return x.Reason != ""
+		}
+		return false
+	}
+	for _, h := range v.Harnesses {
+		if h.Harness == "" || h.Processes < 0 || h.Sessions < 0 || !num(h.RSS) {
+			return false
+		}
+	}
+	for _, e := range v.Entries {
+		if e.Identity.PID <= 0 || e.Harness == "" || !num(e.RSS) || !num(e.CPUCores) || !num(e.OpenFiles) {
 			return false
 		}
 	}

@@ -339,15 +339,17 @@ increment, phases are grouped by user story:
 
 **Independent test**: e2e T038.
 
-- [ ] T031 [P] [US4] Write failing tests in `internal/testfixture/testfixture_test.go` for new
+- [x] T031 [P] [US4] Write failing tests in `internal/testfixture/testfixture_test.go` for new
   fixture modes:
   - `files N` holds N open file descriptors on temporary files;
   - `alloc N` touches N MiB of resident memory.
 
-  Both run until signalled and support `log-signals`.
-- [ ] T032 [US4] Implement modes `files` and `alloc` in `internal/testfixture/fixture/main.go`,
+  Both run until signalled and support `log-signals`. As built, the modes take `--n N`
+  and `--ready <path>` (created once the resources are held), and the descriptors are on
+  unlinked temporary files, so nothing remains after the fixture exits.
+- [x] T032 [US4] Implement modes `files` and `alloc` in `internal/testfixture/fixture/main.go`,
   with helpers in `internal/testfixture/testfixture.go`.
-- [ ] T033 [P] [US4] Write failing tests in `internal/monitor/agents_test.go`, with fake
+- [x] T033 [P] [US4] Write failing tests in `internal/monitor/agents_test.go`, with fake
   snapshots and classification:
   - per-harness process, session and RSS totals (`data-model.md` AgentView.harnesses);
   - top lists ordered by RSS, CPU and open files, sized by `monitor.top`;
@@ -360,7 +362,7 @@ increment, phases are grouped by user story:
     - a protected process gets harness-controls text and no plan command;
     - any other process gets the not-candidate reason and no command;
   - no plan file and no ledger record are written: the state-directory snapshot is unchanged.
-- [ ] T034 [US4] Implement `internal/monitor/agents.go`:
+- [x] T034 [US4] Implement `internal/monitor/agents.go`:
   - reuse `proc` collection, `classify.Classify` (normal pass), `classify.ClassifyWith(s, pol,
     classify.Options{IgnoreActivity: true})` (candidate pass) and `proc.OpenFiles`;
   - fields per `data-model.md` AgentView.harnesses, AgentView.top_rss, AgentView.top_cpu,
@@ -371,19 +373,30 @@ increment, phases are grouped by user story:
     and AgentEntry.mode_permits;
   - Sample.agents;
   - no argv and no environment.
-- [ ] T035 [P] [US4] Write failing tests in `internal/monitor/persist_test.go`:
+
+  As built: the view is an `agents` group of the host collector's time budget
+  (`AgentCollector`), wired in `internal/cli/monitor.go`. Choices the spec left open are in
+  DR-016.
+- [x] T035 [P] [US4] Write failing tests in `internal/monitor/persist_test.go`:
   - `persistent_high_cpu` only when recorded samples of the same identity span `persistence`,
     with every sample over the threshold and no gap greater than `max_gap`;
   - a gap breaks the streak;
   - PID reuse (a new start time) resets it;
   - absence from a recorded sample whose agent view was available counts as below the threshold;
   - otherwise the flag is `high_cpu`.
-- [ ] T036 [US4] Implement persistence in `internal/monitor/derived.go`. Add agent subjects
+- [x] T036 [US4] Implement persistence in `internal/monitor/derived.go`. Add agent subjects
   (`agent:<pid>:<start>`) to `internal/monitor/observe.go`. In `internal/monitor/recorder.go`,
   record only the data-model.md "Recorded agent entry" projection (FR-024).
-- [ ] T037 [US4] Render the agent section in text and JSON, in `internal/report/status.go` and
+
+  As built: `PersistentHighCPU` is in `derived.go` and is applied in `Evaluate`
+  (`internal/monitor/run.go`). The projection is tested in `recorder_test.go`, and recorded
+  agent values are validated on read (`record.go`).
+- [x] T037 [US4] Render the agent section in text and JSON, in `internal/report/status.go` and
   `internal/report/watch.go`.
-- [ ] T038 [P] [US4] Write e2e test `TestAgentViewFlags` in `test/e2e/agents_test.go`:
+
+  As built: both renderers are in `internal/report/status.go` (there is no `watch.go`), with
+  tests in `internal/report/status_test.go`.
+- [x] T038 [P] [US4] Write e2e test `TestAgentViewFlags` in `test/e2e/agents_test.go`:
   - fixture processes `files`, `alloc` and `hog`, orphaned so they are runaway candidates, plus
     one with a live parent (not a candidate);
   - a policy lowering `cleanup.runaway` thresholds;
@@ -396,13 +409,20 @@ increment, phases are grouped by user story:
 
   Write this test before T037.
 
+  As built: the live-parent fixture is classified `protected` (harness-supervised) rather than
+  `not_candidate`; the test accepts either and requires no plan command. The idle `files` and
+  `alloc` orphans are orphan candidates, which F02 plans in the `orphans` category, so they get
+  no `--runaway` command; the busy `hog` fixture (80 MiB) is the flagged runaway candidate. The H25 test
+  (`TestNoDesktopNotification`) now allows the agent view's trusted read-only helpers
+  (`ps`, `launchctl`, `lsof`) and `zprint`.
+
 ## Phase 7: User Story 6 — Kernel memory counters with honest labelling (P3)
 
 **Goal**: show the kernel-zone counter and rate, labelled as an unverified hypothesis.
 
 **Independent test**: T039 and T041.
 
-- [ ] T039 [P] [US6] Write failing tests in `internal/monitor/kzone_test.go`:
+- [x] T039 [P] [US6] Write failing tests in `internal/monitor/kzone_test.go`:
   - `zprint kalloc.1024` golden input: the larger of the `data.kalloc.1024` and
     `data_shared.kalloc.1024` in-use counts;
   - neither row present ⇒ `unavailable` "zone not present", never 0;
@@ -412,7 +432,7 @@ increment, phases are grouped by user story:
     evaluated;
   - the rendered text and JSON carry the "unverified upstream hypothesis — not a diagnosis"
     label, and contain no "restart" or "reboot" advice (H26; written before T040 and T041).
-- [ ] T040 [US6] Implement the kernel-zone counter:
+- [x] T040 [US6] Implement the kernel-zone counter:
   - `internal/monitor/kzone_darwin.go`, with a stub in `internal/monitor/kzone_other.go`
     returning `not_applicable`;
   - add `zprint` (`/usr/bin/zprint`) to the allowlist in `internal/proc/helper_darwin.go`;
@@ -422,11 +442,15 @@ increment, phases are grouped by user story:
     `internal/policy/monitor_test.go`;
   - the kernel-zone rate in `internal/monitor/derived.go`;
   - fields per `data-model.md` Sample.kernel_zone.
-- [ ] T041 [US6] Render the kernel-zone line in `internal/report/status.go`. Add a test in
+
+  As built: the counter is a `kernel_zone` budget group in `internal/monitor/collector.go`, with
+  the parser in `internal/monitor/parse.go`. Linux returns `not_applicable` from the same group,
+  so there are no separate `kzone_darwin.go`/`kzone_other.go` files.
+- [x] T041 [US6] Render the kernel-zone line in `internal/report/status.go`. Add a test in
   `internal/report/status_test.go` asserting:
   - the "unverified upstream hypothesis — not a diagnosis" label is present in text and JSON;
   - no output contains "restart" or "reboot" advice.
-- [ ] T042 Increment B verification: the same commands as T030. Record the results in
+- [x] T042 Increment B verification: the same commands as T030. Record the results in
   `specs/003-resource-monitoring/verification.md` under "Increment B".
 
 ---

@@ -40,6 +40,9 @@ type HostCollector struct {
 	Src         Sources
 	Budget      time.Duration
 	Filesystems []FSTarget
+	// Agents collects the agent-process view; nil leaves Sample.Agents
+	// absent.
+	Agents *AgentCollector
 
 	mu       sync.Mutex
 	inFlight map[string]bool // groups whose previous call has not returned yet
@@ -205,6 +208,10 @@ func merge(s *Sample, p Sample, g group) {
 		s.Swap.Swapouts = p.Swap.Swapouts
 	case "open_files":
 		s.OpenFiles = p.OpenFiles
+	case "kernel_zone":
+		s.KernelZone = p.KernelZone
+	case "agents":
+		s.Agents = p.Agents
 	}
 }
 
@@ -252,6 +259,14 @@ func (c *HostCollector) groups() []group {
 		}, -1},
 		{"open_files", func(ctx context.Context, s *Sample) { s.OpenFiles = c.openFiles() },
 			func(s *Sample, r string) { missAll(&s.OpenFiles.Used, &s.OpenFiles.Limit, &s.OpenFiles.Share)(r) }, -1},
+		{"kernel_zone", func(ctx context.Context, s *Sample) { s.KernelZone = c.kernelZone(ctx) },
+			func(s *Sample, r string) { s.KernelZone = KernelZone{Count: Missing(r), Label: KernelZoneLabel} }, -1},
+	}
+	if c.Agents != nil {
+		gs = append(gs, group{"agents", func(ctx context.Context, s *Sample) {
+			v := c.Agents.Collect(ctx)
+			s.Agents = &v
+		}, func(s *Sample, r string) { s.Agents = &AgentView{Avail: Unavailable, Reason: r} }, -1})
 	}
 	// One budget group per filesystem: a hung mount (statfs that ignores
 	// cancellation) never costs the other filesystems their readings.
@@ -532,4 +547,29 @@ func firstLine(s string) string {
 		s = s[:160]
 	}
 	return s
+}
+
+// kernelZone reads the kernel-zone counter on darwin via the trusted zprint
+// helper (FR-009); it does not exist on Linux.
+func (c *HostCollector) kernelZone(ctx context.Context) KernelZone {
+	kz := KernelZone{Label: KernelZoneLabel}
+	if c.Src.GOOS == "linux" {
+		kz.Count = NA("not available on Linux")
+		return kz
+	}
+	out, err := c.Src.Helper(ctx, "zprint", helperTimeout, helperMaxOut, "kalloc.1024")
+	var n int64
+	if err == nil {
+		n, err = parseZprint(out)
+	}
+	if err != nil {
+		r := reason(err)
+		if strings.Contains(err.Error(), "zone not present") {
+			r = "zone not present"
+		}
+		kz.Count = Missing(r)
+		return kz
+	}
+	kz.Count = Num(float64(n))
+	return kz
 }

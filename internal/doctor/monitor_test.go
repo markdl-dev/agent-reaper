@@ -57,7 +57,7 @@ func TestDoctorMonitorChecks(t *testing.T) {
 	pr.StateDir = sd
 	pr.MonitorSample = func(context.Context) monitor.Sample { return monitorSample() }
 	pr.Stat = func(p string) (fs.FileInfo, error) {
-		if p == "/usr/bin/vm_stat" {
+		if p == "/usr/bin/vm_stat" || p == "/usr/bin/zprint" {
 			return fakeInfo{mode: 0o755}, nil
 		}
 		return nil, fs.ErrNotExist
@@ -73,6 +73,10 @@ func TestDoctorMonitorChecks(t *testing.T) {
 	// The trusted-helper allowlist exists only in darwin builds.
 	if runtime.GOOS == "darwin" && (m["monitor-helper:vm_stat"].Status != Available || m["monitor-helper:iostat"].Status != Unavailable) {
 		t.Fatalf("helpers = %+v / %+v", m["monitor-helper:vm_stat"], m["monitor-helper:iostat"])
+	}
+	// FR-042: the kernel-zone helper has its own check at its fixed path.
+	if c := m["monitor-helper:zprint"]; runtime.GOOS == "darwin" && (c.Status != Available || !strings.Contains(c.Reason, "/usr/bin/zprint")) {
+		t.Fatalf("monitor-helper:zprint = %+v", c)
 	}
 	if c := m["monitor-history"]; c.Status != Available || !strings.Contains(c.Reason, "no history recorded yet") {
 		t.Fatalf("monitor-history = %+v", c)

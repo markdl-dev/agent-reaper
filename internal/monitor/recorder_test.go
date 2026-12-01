@@ -632,3 +632,71 @@ func TestCollectionAndValidationAgree(t *testing.T) {
 		t.Fatalf("recording stopped after a refused sample: %+v", res)
 	}
 }
+
+// FR-024: history keeps only the recorded agent projection; display-only
+// fields (name, role, flags, candidate, reason, suggestion, mode) are never
+// written, and the recorded view is read back for persistence.
+func TestRecorderAgentProjection(t *testing.T) {
+	d := privateState(t)
+	s := at(0)
+	yes := true
+	s.Agents = &AgentView{Avail: Avail, Harnesses: []HarnessTotal{{Harness: "claude-code", Processes: 1, RSS: Num(1 << 20)}},
+		TopRSS: []string{"7:1"}, TopCPU: []string{}, TopFiles: []string{}, RunawaysMode: "report",
+		Entries: []AgentEntry{{Identity: AgentIdentity{PID: 7, StartUS: 1, ExeHash: "ab"}, Name: "node-secret-name", Harness: "claude-code",
+			Role: "subprocess", RSS: Num(1 << 20), CPUCores: Num(1.2), OpenFiles: Missing(NotMeasured), Flags: []string{FlagHighCPU},
+			Exceeded: []string{"cpu ≥ 90%"}, Candidate: CandidateRunaway, CandidateReason: "reason-text",
+			Suggestion: "agent-reaper plan --runaway 7", ModePermits: &yes}}}
+	res := recorder(d).Record(s, func(s Sample, hv HistoryView) View { return View{Sample: s} })
+	if !res.Recorded {
+		t.Fatalf("not recorded: %s", res.Reason)
+	}
+	var raw []byte
+	err := filepath.Walk(filepath.Join(d.Path, history.DirName), func(p string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() {
+			b, rerr := os.ReadFile(p)
+			raw = append(raw, b...)
+			return rerr
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leak := range []string{"node-secret-name", "subprocess", "high_cpu", "runaway_candidate", "reason-text",
+		"--runaway", "mode_permits", "runaways_mode", "exceeded"} {
+		if strings.Contains(string(raw), leak) {
+			t.Errorf("history carries display-only %q", leak)
+		}
+	}
+	if s.Agents.Entries[0].Name != "node-secret-name" {
+		t.Error("recording modified the caller's sample")
+	}
+	v := OpenHistory(d.Path, fixedNow.Add(-time.Hour), fixedNow.Add(time.Hour))
+	if v.Latest == nil || v.Latest.Sample.Agents == nil {
+		t.Fatalf("agent view not read back: %+v", v)
+	}
+	e, ok := v.Latest.Sample.Agents.Entry("7:1")
+	if !ok || !e.CPUCores.OK() || e.CPUCores.Num != 1.2 || e.Harness != "claude-code" {
+		t.Errorf("recorded entry = %+v", e)
+	}
+}
+
+// A recorded agent view with invalid values is rejected like any other
+// invalid record.
+func TestRecordAgentValuesValidated(t *testing.T) {
+	bad := []*AgentView{
+		{Avail: "bogus"},
+		{Avail: Unavailable},
+		{Avail: Avail, Entries: []AgentEntry{{Identity: AgentIdentity{PID: 0}, Harness: "x", RSS: Num(1), CPUCores: Num(1), OpenFiles: Num(1)}}},
+		{Avail: Avail, Entries: []AgentEntry{{Identity: AgentIdentity{PID: 3}, Harness: "x", RSS: Num(-1), CPUCores: Num(1), OpenFiles: Num(1)}}},
+		{Avail: Avail, Entries: []AgentEntry{{Identity: AgentIdentity{PID: 3}, Harness: "x", RSS: Num(1), CPUCores: Num(math.NaN()), OpenFiles: Num(1)}}},
+	}
+	for i, v := range bad {
+		if validAgents(v) {
+			t.Errorf("case %d accepted: %+v", i, v)
+		}
+	}
+	if !validAgents(nil) || !validAgents(&AgentView{Avail: Unavailable, Reason: "time budget"}) {
+		t.Error("valid views rejected")
+	}
+}

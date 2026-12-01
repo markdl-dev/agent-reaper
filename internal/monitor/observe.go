@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"sort"
 	"strings"
 	"time"
 
@@ -19,6 +20,11 @@ const (
 	// SubjHostMetrics tracks the availability of every host metric, including
 	// those without an alert rule (CPU use, load m5/m15, totals).
 	SubjHostMetrics = "host.metrics"
+	// SubjKernelZone exists only when a kernel-zone threshold is configured.
+	SubjKernelZone = "kernel_zone"
+	// SubjAgents tracks the availability of the agent-process view. It is
+	// not a host metric and never makes the overall state unknown.
+	SubjAgents = "agents"
 )
 
 // FSFreeSubject, FSTTFSubject and FSRateSubject name per-filesystem subjects.
@@ -144,11 +150,22 @@ func Observe(s Sample, d Derived, th policy.Thresholds, margin float64) []alert.
 		obs = append(obs, fsObservations(f, d, th, margin)...)
 	}
 
+	// Kernel-zone counter: alert only when the operator configured a
+	// threshold (FR-009); never a host metric for the overall state.
+	// On a platform without the counter it stays not applicable (FR-017).
+	if (th.KernelZoneCountWarning != nil || th.KernelZoneRateWarning != nil) && s.KernelZone.Count.Avail != NotApplicable {
+		obs = append(obs, kernelZoneObservation(s, d, th, margin))
+	}
+
+	obs = append(obs, agentObservations(s)...)
+
 	// Host metrics without an alert rule still count for availability: any
 	// unreadable applicable host metric makes the overall state unknown
 	// (FR-017). They share one availability-only subject.
 	var missing []string
 	for _, m := range s.Metrics() {
+		// The kernel-zone count is included: alerting on it is opt-in, but an
+		// unreadable counter is unknown like any other metric (FR-011, FR-017).
 		if m.Value.Avail == Unavailable {
 			missing = append(missing, m.Name)
 		}
@@ -263,6 +280,135 @@ func fsObservations(f Filesystem, d Derived, th policy.Thresholds, margin float6
 			obs = append(obs, numeric(FSRateSubject(f.Key), r, perHour))
 		case fd.FillRate.Avail == Unavailable:
 			obs = append(obs, unreadable(FSRateSubject(f.Key), fd.FillRate.Reason))
+		}
+	}
+	return obs
+}
+
+func kernelZoneObservation(s Sample, d Derived, th policy.Thresholds, margin float64) alert.Observation {
+	o := alert.Observation{Subject: SubjKernelZone, Readable: true, Cond: alert.Conditions{WarnClear: true, CritClear: true}}
+	readable := false
+	if th.KernelZoneCountWarning != nil && s.KernelZone.Count.OK() {
+		readable = true
+		c := alert.Rule{Direction: alert.Higher, Warning: th.KernelZoneCountWarning, Margin: margin}.Eval(s.KernelZone.Count.Num)
+		o.Cond.Warn = o.Cond.Warn || c.Warn
+		o.Cond.WarnClear = o.Cond.WarnClear && c.WarnClear
+		o.Value, o.WarnThreshold = s.KernelZone.Count.Num, *th.KernelZoneCountWarning
+	}
+	if th.KernelZoneRateWarning != nil && d.KernelZoneRate.OK() {
+		readable = true
+		c := alert.Rule{Direction: alert.Higher, Warning: th.KernelZoneRateWarning, Margin: margin}.Eval(d.KernelZoneRate.Num)
+		if c.Warn && !o.Cond.Warn {
+			o.Value, o.WarnThreshold = d.KernelZoneRate.Num, *th.KernelZoneRateWarning
+		}
+		o.Cond.Warn = o.Cond.Warn || c.Warn
+		o.Cond.WarnClear = o.Cond.WarnClear && c.WarnClear
+	}
+	// A configured rate that cannot be evaluated keeps the subject unknown
+	// unless the count already warns (FR-017): a normal count alone must not
+	// clear it.
+	if th.KernelZoneRateWarning != nil && !d.KernelZoneRate.OK() && !o.Cond.Warn {
+		readable = false
+	}
+	if !readable {
+		r := s.KernelZone.Count.Reason
+		if r == "" {
+			r = "kernel-zone rate lacks history"
+		}
+		return alert.Observation{Subject: SubjKernelZone, Readable: false, Reason: r}
+	}
+	return o
+}
+
+// agentObservations observes each agent entry under its own subject
+// (agent:<pid>:<start>): a flagged process (FR-015) is a warning (FR-018).
+// None is a host metric.
+func agentObservations(s Sample) []alert.Observation {
+	v := s.Agents
+	if v == nil {
+		return nil
+	}
+	if v.Avail != Avail {
+		return []alert.Observation{{Subject: SubjAgents, Readable: false, Reason: v.Reason}}
+	}
+	obs := []alert.Observation{{Subject: SubjAgents, Readable: true, Cond: alert.Conditions{WarnClear: true, CritClear: true}, Value: 0.0}}
+	for _, e := range v.Entries {
+		flagged := e.Flagged()
+		o := alert.Observation{Subject: e.Identity.Subject(), Readable: true,
+			Cond: alert.Conditions{Warn: flagged, WarnClear: !flagged, CritClear: true}, Value: strings.Join(e.Flags, ",")}
+		if flagged {
+			o.WarnThreshold = strings.Join(e.Exceeded, ", ")
+		}
+		obs = append(obs, o)
+	}
+	return obs
+}
+
+// carryAgentSubjects reconciles agent subjects recorded in prev that this
+// sample does not observe (alert.Evaluate drops absent subjects). A subject
+// still in a warning tier, or recovering, is kept: unreadable (retaining its
+// tier, FR-021) when the agent view is unavailable, or as a recovery
+// observation when the process is absent from an available view, so the
+// warning clears only through clear_samples. Subjects at ok are dropped.
+func carryAgentSubjects(prev alert.State, s Sample, obs []alert.Observation) []alert.Observation {
+	if s.Agents == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, o := range obs {
+		seen[o.Subject] = true
+	}
+	var keys []string
+	for k, st := range prev.Subjects {
+		if strings.HasPrefix(k, "agent:") && !seen[k] && (st.Tier > alert.OK || st.Recovery > 0) {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	var out []alert.Observation
+	for _, k := range keys {
+		if s.Agents.Avail != Avail {
+			r := s.Agents.Reason
+			if r == "" {
+				r = "agent view unavailable"
+			}
+			out = append(out, alert.Observation{Subject: k, Readable: false, Reason: r})
+			continue
+		}
+		if why, ok := s.Agents.Unread[strings.TrimPrefix(k, "agent:")]; ok {
+			// Still running but its readings are missing: no evidence of
+			// recovery (constitution Principle III).
+			out = append(out, alert.Observation{Subject: k, Readable: false, Reason: why})
+			continue
+		}
+		out = append(out, alert.Observation{Subject: k, Readable: true,
+			Cond: alert.Conditions{WarnClear: true, CritClear: true}, Value: "not listed (below every threshold, or exited)"})
+	}
+	return out
+}
+
+// holdAgentWarnings keeps a warned agent subject from recovering without a
+// reading (FR-021): when its process is listed but not flagged and one of
+// its threshold inputs (RSS, CPU or open files) is unavailable, the
+// observation becomes unreadable, so the tier is retained and shown as
+// unknown. Subjects not in a warning tier are left as observed.
+func holdAgentWarnings(prev alert.State, s Sample, obs []alert.Observation) []alert.Observation {
+	if s.Agents == nil || s.Agents.Avail != Avail {
+		return obs
+	}
+	for i, o := range obs {
+		if !strings.HasPrefix(o.Subject, "agent:") || !o.Readable || o.Cond.Warn {
+			continue
+		}
+		if st, ok := prev.Subjects[o.Subject]; !ok || st.Tier == alert.OK {
+			continue
+		}
+		e, ok := s.Agents.Entry(strings.TrimPrefix(o.Subject, "agent:"))
+		if !ok {
+			continue
+		}
+		if why := unreadInputs(e); why != "" {
+			obs[i] = alert.Observation{Subject: o.Subject, Readable: false, Reason: why}
 		}
 	}
 	return obs

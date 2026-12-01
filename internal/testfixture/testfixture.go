@@ -205,6 +205,16 @@ func SignalLog(t testing.TB, path string) []string {
 	return strings.Fields(string(b))
 }
 
+// WaitReady waits until a files/alloc fixture started with --ready=path holds
+// its resources.
+func WaitReady(t testing.TB, path string) {
+	t.Helper()
+	waitFor(t, func() bool {
+		_, err := os.Stat(path)
+		return err == nil
+	})
+}
+
 // Alive reports whether the fixture is still the same running process.
 func (f *Fixture) Alive() bool {
 	st, ok := lookupStart(f.PID)

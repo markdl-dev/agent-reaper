@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -65,5 +66,32 @@ func TestOpenFilesSelf(t *testing.T) {
 	}
 	if len(OpenFiles(t.Context(), nil)) != 0 {
 		t.Fatal("no pids must yield no counts")
+	}
+}
+
+// The streaming counter gives the same counts however the output is split,
+// and ignores an over-long line without buffering it.
+func TestLsofCounterStreaming(t *testing.T) {
+	out := "p10\nf0\nf1\nfcwd\np20\nf3\nf4\nf5"
+	want := parseLsofF([]byte(out))
+	for size := 1; size <= len(out); size++ {
+		c := newLsofCounter()
+		for i := 0; i < len(out); i += size {
+			end := i + size
+			if end > len(out) {
+				end = len(out)
+			}
+			_, _ = c.Write([]byte(out[i:end]))
+		}
+		got := c.flush()
+		if got[10] != 2 || got[20] != 3 || len(got) != len(want) {
+			t.Fatalf("chunk %d: %v, want %v", size, got, want)
+		}
+	}
+	c := newLsofCounter()
+	_, _ = c.Write([]byte("p7\nf" + strings.Repeat("9", maxLsofLine+10)))
+	_, _ = c.Write([]byte("\nf1\n"))
+	if got := c.flush(); got[7] != 1 || cap(c.partial) > 2*maxLsofLine {
+		t.Fatalf("over-long line: %v (buffer cap %d)", got, cap(c.partial))
 	}
 }

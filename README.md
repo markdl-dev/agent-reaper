@@ -65,7 +65,19 @@ Both commands show:
 - swap and swap-out activity;
 - free space, fill rate and time-to-full of the filesystem holding your home directory, plus any
   `[[monitor.filesystem]]` you add;
-- host-wide open files.
+- host-wide open files;
+- on macOS, the in-use count of the 1 KiB kernel allocation zone and its hourly rate. This is an
+  unverified upstream hypothesis, not a diagnosis, and it raises an alert only when you configure
+  a threshold;
+- agent processes by harness: process and session counts and total memory, the top processes by
+  memory, CPU and open files (`monitor.top`, default 5; open files are counted for at most
+  `monitor.fd_cap` processes, default 100, largest memory first).
+
+A process at or over a `[cleanup.runaway]` memory or open-file threshold, or over the CPU
+threshold throughout `monitor.persistence`, is flagged. Each flagged process shows one of: the
+`agent-reaper plan --runaway <pid>` command and whether the `runaways` mode permits it, when it
+is a runaway candidate; its protection and the advice to use its harness's own controls; or why
+it is not a candidate. Flagging never creates a plan, writes the audit ledger or sends a signal.
 
 Each metric has an alert state: `ok`, `warning`, `critical` or `unknown`. A metric that cannot be
 read is `unavailable` with a reason, and never shows as `ok`. On Linux, macOS-only metrics are

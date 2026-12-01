@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -26,48 +27,51 @@ var trustedHelpers = map[string]string{
 	// Monitoring (spec 003 research R1, R2): read-only host statistics.
 	"vm_stat": "/usr/bin/vm_stat",
 	"iostat":  "/usr/sbin/iostat",
+	// Kernel-zone counter (spec 003 FR-009, research R3); read-only.
+	"zprint": "/usr/bin/zprint",
 }
 
 func runHelper(ctx context.Context, name string, args ...string) ([]byte, error) {
-	bin, ok := trustedHelpers[name]
-	if !ok {
-		return nil, fmt.Errorf("helper %q is not allowlisted", name)
-	}
-	ctx, cancel := context.WithTimeout(ctx, helperTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w (%s)", name, err, strings.TrimSpace(stderr.String()))
-	}
-	return out, nil
+	// Bounded output (spec 003 FR-011): a process or service table larger
+	// than the cap is an error, so the caller reports it unavailable.
+	return RunTrustedHelper(ctx, name, helperTimeout, helperMaxOutput, args...)
 }
 
-// runHelperAllowStatus is runHelper that also accepts the given non-zero exit
-// status (for helpers that report partial results with it).
-func runHelperAllowStatus(ctx context.Context, name string, okStatus int, args ...string) ([]byte, error) {
+// helperMaxOutput bounds the output of the process-table and service-map
+// helpers (ps, launchctl): far above any real table, far below memory
+// pressure.
+const helperMaxOutput = 32 << 20
+
+// runHelperStream runs an allowlisted helper with its standard output
+// written to w as it arrives (never buffered whole) and stderr capped. It
+// accepts okStatus as a successful exit (lsof exits 1 when some pids have
+// no files it can list; its output for the others is still valid).
+func runHelperStream(ctx context.Context, name string, okStatus int, w io.Writer, args ...string) error {
 	bin, ok := trustedHelpers[name]
 	if !ok {
-		return nil, fmt.Errorf("helper %q is not allowlisted", name)
+		return fmt.Errorf("helper %q is not allowlisted", name)
 	}
 	ctx, cancel := context.WithTimeout(ctx, helperTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	stderr := &capWriter{max: 64 << 10, stop: cancel}
+	cmd.Stdout = w
+	cmd.Stderr = stderr
+	cmd.WaitDelay = time.Second
+	err := cmd.Run()
 	var ee *exec.ExitError
-	if errors.As(err, &ee) && ee.ExitCode() == okStatus && ctx.Err() == nil {
-		return out, nil
+	switch {
+	case stderr.overflow:
+		return fmt.Errorf("%s: error output too large", name)
+	case ctx.Err() != nil:
+		return fmt.Errorf("%s: %w", name, ctx.Err())
+	case errors.As(err, &ee) && ee.ExitCode() == okStatus:
+		return nil
+	case err != nil:
+		return fmt.Errorf("%s: %w", name, err)
 	}
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w (%s)", name, err, strings.TrimSpace(stderr.String()))
-	}
-	return out, nil
+	return nil
 }
 
 // TrustedHelper returns the fixed path the collector executes for a helper.
