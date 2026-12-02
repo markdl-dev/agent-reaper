@@ -87,6 +87,12 @@ type View struct {
 	RecordReason string
 	Settings     []string
 	CapUnmet     bool
+	// Growth is each configured growth target from recorded history
+	// (increment C); status never measures.
+	Growth []GrowthTargetView
+	// GrowthRecorded is how many growth records watch appended with this
+	// sample.
+	GrowthRecorded int
 }
 
 // Evaluate derives, observes and evaluates a sample against recorded
@@ -99,6 +105,11 @@ func Evaluate(p *policy.Policy, s Sample, hv HistoryView, interval time.Duration
 		s.Agents = applyPersistence(s.Agents, d.PersistentHighCPU)
 	}
 	obs := Observe(s, d, p.Monitor.Thresholds, p.Monitor.RecoveryMargin)
+	growth := BuildGrowthView(GrowthTargets(p), hv.Growth, p.Monitor.Growers)
+	obs = append(obs, GrowthObservations(growth, p.Monitor.RecoveryMargin)...)
+	if s.Probe != nil {
+		obs = append(obs, probeObservation(s.Probe))
+	}
 	prev := hv.LatestState()
 	stale := alert.IsStale(Params(p), prev, alert.Clock{Now: s.Time, Boot: s.Boot, Interval: interval})
 	if !stale {
@@ -108,7 +119,7 @@ func Evaluate(p *policy.Policy, s Sample, hv HistoryView, interval time.Duration
 	}
 	st, ev := alert.Evaluate(Params(p), prev, obs, alert.Clock{Now: s.Time, Boot: s.Boot, Interval: interval})
 	return View{Sample: s, Derived: d, Observations: obs, State: st, Transitions: ev, Overall: alert.Overall(st),
-		History: hv, Stale: stale, Settings: p.Monitor.NonDefault()}
+		History: hv, Stale: stale, Settings: p.Monitor.NonDefault(), Growth: growth}
 }
 
 // Status runs one read-only status sample (FR-037). stateDir may be empty

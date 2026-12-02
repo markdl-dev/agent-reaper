@@ -1,0 +1,384 @@
+package monitor
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/alert"
+	"github.com/markdl-dev/agent-reaper/internal/history"
+	"github.com/markdl-dev/agent-reaper/internal/policy"
+)
+
+func i64(v int64) *int64 { return &v }
+
+func gtargets(labels ...string) []GrowthTarget {
+	var out []GrowthTarget
+	for _, l := range labels {
+		out = append(out, GrowthTarget{Label: l, Path: "/fixture/" + l, AlertSize: 5 << 30, Def: GrowthDef("/fixture/"+l, "")})
+	}
+	return out
+}
+
+// fakeMeasure records the order of measurements and can block.
+type fakeMeasure struct {
+	mu      sync.Mutex
+	order   []string
+	block   chan struct{}
+	started chan string
+}
+
+func (f *fakeMeasure) measure(ctx context.Context, root, pattern string) GrowthResult {
+	f.mu.Lock()
+	f.order = append(f.order, root)
+	f.mu.Unlock()
+	if f.started != nil {
+		f.started <- root
+	}
+	if f.block != nil {
+		select {
+		case <-f.block:
+		case <-ctx.Done():
+			return GrowthResult{Status: GrowthTimeout}
+		}
+	}
+	return GrowthResult{Size: 1 << 20}
+}
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal("condition not reached")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// Targets become due by growth_interval and are measured oldest first, one
+// at a time (FR-032).
+func TestGrowthDueOldestFirst(t *testing.T) {
+	now := fixedNow
+	ts := gtargets("a", "b", "c", "d")
+	last := map[string]time.Time{
+		ts[0].Key(): now.Add(-2 * time.Hour),    // due (interval 1h), older
+		ts[1].Key(): now.Add(-30 * time.Minute), // not due
+		ts[2].Key(): now.Add(-90 * time.Minute), // due, newer
+		// d never measured: due first
+	}
+	g := &GrowthRunner{Targets: ts, Interval: time.Hour, Timeout: time.Minute}
+	order, wait := g.due(now, last)
+	var got []string
+	for _, t := range order {
+		got = append(got, t.Label)
+	}
+	if strings.Join(got, ",") != "d,a,c" {
+		t.Fatalf("due order = %v", got)
+	}
+	if wait != 0 {
+		t.Fatalf("wait = %s with due targets", wait)
+	}
+	last[ts[3].Key()], last[ts[0].Key()], last[ts[2].Key()] = now, now, now
+	if order, wait = g.due(now, last); len(order) != 0 || wait != 30*time.Minute {
+		t.Fatalf("nothing due: order=%v wait=%s (b is due in 30m)", order, wait)
+	}
+	// A redefined target (new def) is due at once.
+	g.Targets[1].Def = GrowthDef("/elsewhere", "")
+	if order, _ = g.due(now, last); len(order) != 1 || order[0].Label != "b" {
+		t.Fatalf("redefined target not due: %v", order)
+	}
+}
+
+// Measurement runs in its own goroutine: Take never waits for it, and only
+// one target is measured at a time.
+func TestGrowthRunnerNeverBlocksSampling(t *testing.T) {
+	f := &fakeMeasure{block: make(chan struct{}), started: make(chan string, 4)}
+	g := &GrowthRunner{Targets: gtargets("a", "b"), Interval: time.Hour, Timeout: time.Minute, Measure: f.measure, Now: func() time.Time { return fixedNow }}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := g.Start(ctx, nil)
+	<-f.started
+	start := time.Now()
+	if recs := g.Take(); len(recs) != 0 {
+		t.Fatalf("records before any measurement finished: %+v", recs)
+	}
+	if time.Since(start) > 100*time.Millisecond {
+		t.Fatal("Take waited for a measurement")
+	}
+	select {
+	case r := <-f.started:
+		t.Fatalf("second measurement %s started while the first runs", r)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(f.block)
+	waitFor(t, func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return len(f.order) == 2
+	})
+	var recs []GrowthRecord
+	waitFor(t, func() bool { recs = append(recs, g.Take()...); return len(recs) == 2 })
+	for _, r := range recs {
+		if r.V != 1 || r.Type != "growth" || r.Size == nil || *r.Size != 1<<20 || r.Def == "" || r.Status != "" {
+			t.Fatalf("record = %+v", r)
+		}
+	}
+	cancel()
+	<-done
+}
+
+// A measurement in progress when watch stops is abandoned, not recorded.
+func TestGrowthAbandonedAtStop(t *testing.T) {
+	f := &fakeMeasure{block: make(chan struct{}), started: make(chan string, 4)}
+	g := &GrowthRunner{Targets: gtargets("a"), Interval: time.Hour, Timeout: time.Minute, Measure: f.measure, Now: func() time.Time { return fixedNow }}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := g.Start(ctx, nil)
+	<-f.started
+	cancel()
+	<-done
+	if recs := g.Take(); len(recs) != 0 {
+		t.Fatalf("abandoned measurement recorded: %+v", recs)
+	}
+}
+
+// The target's own time limit gives a timeout record.
+func TestGrowthTimeoutRecorded(t *testing.T) {
+	f := &fakeMeasure{block: make(chan struct{})}
+	g := &GrowthRunner{Targets: gtargets("a"), Interval: time.Hour, Timeout: 20 * time.Millisecond, Measure: f.measure, Now: func() time.Time { return fixedNow }}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	g.Start(ctx, nil)
+	var recs []GrowthRecord
+	waitFor(t, func() bool { recs = append(recs, g.Take()...); return len(recs) == 1 })
+	if recs[0].Status != GrowthTimeout || recs[0].Size != nil {
+		t.Fatalf("record = %+v", recs[0])
+	}
+}
+
+// Requeued records (sample not recorded) come back on the next Take.
+func TestGrowthRequeue(t *testing.T) {
+	g := &GrowthRunner{}
+	r := GrowthRecord{V: 1, Type: "growth", Label: "a"}
+	g.Requeue([]GrowthRecord{r})
+	if got := g.Take(); len(got) != 1 || got[0].Label != "a" {
+		t.Fatalf("requeued = %+v", got)
+	}
+	if got := g.Take(); len(got) != 0 {
+		t.Fatalf("taken twice: %+v", got)
+	}
+}
+
+// The scheduler starts from the last recorded measurement times.
+func TestGrowthLastFromHistory(t *testing.T) {
+	ts := gtargets("a")
+	recs := []GrowthRecord{
+		{V: 1, Type: "growth", Time: fixedNow.Add(-5 * time.Hour), Label: "a", Def: ts[0].Def, Size: i64(1)},
+		{V: 1, Type: "growth", Time: fixedNow.Add(-1 * time.Hour), Label: "a", Def: ts[0].Def, Status: GrowthDenied},
+		{V: 1, Type: "growth", Time: fixedNow, Label: "a", Def: "0000000000000000", Size: i64(1)}, // other definition
+		{V: 1, Type: "growth", Time: fixedNow, Label: "a", Subdir: "x", Def: ts[0].Def, Size: i64(1)},
+	}
+	last := LastMeasured(recs)
+	if got := last[ts[0].Key()]; !got.Equal(fixedNow.Add(-time.Hour)) {
+		t.Fatalf("last = %v", got)
+	}
+}
+
+func grec(label, subdir string, age time.Duration, size int64) GrowthRecord {
+	return GrowthRecord{V: 1, Type: "growth", Time: fixedNow.Add(-age), Label: label, Subdir: subdir, Def: GrowthDef("/fixture/"+label, ""), Size: i64(size)}
+}
+
+// Baseline: the newest measurement at least 24 h old, else the oldest at
+// least 3 h old, else insufficient history (FR-032).
+func TestGrowthBaseline(t *testing.T) {
+	cur := grec("a", "", 0, 100)
+	cases := []struct {
+		name string
+		hist []GrowthRecord
+		want int64 // baseline size, -1 = insufficient
+	}{
+		{"none", nil, -1},
+		{"too young", []GrowthRecord{grec("a", "", 2*time.Hour, 10)}, -1},
+		{"oldest over 3h", []GrowthRecord{grec("a", "", 4*time.Hour, 10), grec("a", "", 5*time.Hour, 20), grec("a", "", time.Hour, 30)}, 20},
+		{"newest over 24h", []GrowthRecord{grec("a", "", 48*time.Hour, 5), grec("a", "", 25*time.Hour, 7), grec("a", "", 4*time.Hour, 9)}, 7},
+		{"other subdir ignored", []GrowthRecord{grec("a", "x", 30*time.Hour, 1)}, -1},
+		{"failed measurement ignored", []GrowthRecord{{V: 1, Type: "growth", Time: fixedNow.Add(-30 * time.Hour), Label: "a", Def: cur.Def, Status: GrowthTimeout}}, -1},
+	}
+	for _, c := range cases {
+		b, ok := GrowthBaseline(cur, c.hist)
+		switch {
+		case c.want < 0 && ok:
+			t.Errorf("%s: baseline %+v, want insufficient", c.name, b)
+		case c.want >= 0 && (!ok || *b.Size != c.want):
+			t.Errorf("%s: baseline %+v ok=%v, want size %d", c.name, b, ok, c.want)
+		}
+	}
+	// A changed path or pattern (def) starts a fresh baseline.
+	old := grec("a", "", 30*time.Hour, 1)
+	old.Def = GrowthDef("/fixture/a", "*")
+	if _, ok := GrowthBaseline(cur, []GrowthRecord{old}); ok {
+		t.Fatal("baseline from another definition")
+	}
+}
+
+// The view lists totals, the largest growers, and warning observations at
+// the alert size.
+func TestGrowthViewAndObservations(t *testing.T) {
+	ts := gtargets("caches", "idle")
+	ts[0].Pattern = "*"
+	ts[0].Def = GrowthDef(ts[0].Path, "*")
+	ts[0].AlertSize = 1 << 30
+	def := ts[0].Def
+	rec := func(subdir string, age time.Duration, size int64) GrowthRecord {
+		return GrowthRecord{V: 1, Type: "growth", Time: fixedNow.Add(-age), Label: "caches", Subdir: subdir, Def: def, Size: i64(size)}
+	}
+	hist := []GrowthRecord{
+		rec("", 26*time.Hour, 10<<30), rec("a", 26*time.Hour, 1<<30), rec("b", 26*time.Hour, 1<<30), rec("c", 26*time.Hour, 1<<30), rec("d", 26*time.Hour, 1<<30),
+		rec("", time.Hour, 13<<30), rec("a", time.Hour, 3<<30), rec("b", time.Hour, 1<<30+1<<20), rec("c", time.Hour, 2<<30), rec("d", time.Hour, 1<<30+5<<20),
+		rec("new", time.Hour, 1<<30), // no baseline
+	}
+	views := BuildGrowthView(ts, hist, 3)
+	if len(views) != 2 {
+		t.Fatalf("views = %+v", views)
+	}
+	v := views[0]
+	if v.Label != "caches" || !v.Total.Size.OK() || v.Total.Size.Num != 13<<30 || !v.Total.Delta.OK() || v.Total.Delta.Num != 3<<30 ||
+		v.Total.BaselineAge != 25*3600 || !v.Total.Measured.Equal(fixedNow.Add(-time.Hour)) {
+		t.Fatalf("total = %+v", v.Total)
+	}
+	var growers []string
+	for _, g := range v.Growers {
+		growers = append(growers, g.Subdir)
+	}
+	if strings.Join(growers, ",") != "a,c,d" {
+		t.Fatalf("growers = %v", growers)
+	}
+	if views[1].Label != "idle" || views[1].Total.Size.Avail != Unavailable || !strings.Contains(views[1].Total.Size.Reason, "not measured yet") {
+		t.Fatalf("unmeasured target = %+v", views[1].Total)
+	}
+	obs := GrowthObservations(views, 0.1)
+	got := map[string]alert.Observation{}
+	for _, o := range obs {
+		got[o.Subject] = o
+	}
+	if o := got["growth:caches"]; !o.Readable || !o.Cond.Warn || o.Cond.Crit || o.Host {
+		t.Fatalf("total observation = %+v", o)
+	}
+	if o := got["growth:caches/a"]; !o.Cond.Warn {
+		t.Fatalf("a grew 2 GiB over a 1 GiB alert size: %+v", o)
+	}
+	if o := got["growth:caches/b"]; o.Cond.Warn || !o.Cond.WarnClear {
+		t.Fatalf("b grew 1 MiB: %+v", o)
+	}
+	if _, ok := got["growth:caches/new"]; ok {
+		t.Fatal("a subdirectory without a baseline is observed")
+	}
+	if _, ok := got["growth:idle"]; ok {
+		t.Fatal("an unmeasured target is observed")
+	}
+}
+
+// A failed latest measurement is an unreadable (non-host) observation.
+func TestGrowthFailedMeasurementUnreadable(t *testing.T) {
+	ts := gtargets("a")
+	hist := []GrowthRecord{grec("a", "", 30*time.Hour, 1),
+		{V: 1, Type: "growth", Time: fixedNow, Label: "a", Def: ts[0].Def, Status: GrowthDenied}}
+	views := BuildGrowthView(ts, hist, 3)
+	if views[0].Total.Status != GrowthDenied || views[0].Total.Size.OK() {
+		t.Fatalf("view = %+v", views[0].Total)
+	}
+	obs := GrowthObservations(views, 0.1)
+	if len(obs) != 1 || obs[0].Readable || obs[0].Host || obs[0].Reason != "measurement denied" {
+		t.Fatalf("obs = %+v", obs)
+	}
+}
+
+// GrowthTargets derives display labels (redacted and sanitized) and the
+// definition hash from policy.
+func TestGrowthTargetsFromPolicy(t *testing.T) {
+	p := policy.Default()
+	p.Monitor.Growth = []policy.GrowthTarget{{Label: "c", Path: "/x", Pattern: "*", AlertSize: 7}, {Label: "d", Path: "/x", AlertSize: 7}}
+	ts := GrowthTargets(p)
+	if len(ts) != 2 || ts[0].Def == ts[1].Def || ts[0].Def != GrowthDef("/x", "*") || len(ts[0].Def) != 16 {
+		t.Fatalf("targets = %+v", ts)
+	}
+}
+
+// Subdirectory names are redacted and sanitized before they are recorded
+// (SC-008, FR-044).
+func TestGrowthRecordsSanitized(t *testing.T) {
+	secret := "ghp_" + strings.Repeat("A1b2C3d4", 5)
+	res := GrowthResult{Size: 3, Subdirs: []SubdirSize{{Name: "build-" + secret, Size: 1}, {Name: "esc\x1b[31mred", Size: 2}}}
+	recs := growthRecords(GrowthTarget{Label: "t", Def: "0123456789abcdef"}, fixedNow, time.Second, res)
+	b, _ := json.Marshal(recs)
+	if strings.Contains(string(b), secret) || strings.Contains(string(b), "\x1b") || strings.Contains(string(b), `\u001b`) {
+		t.Fatalf("unsanitized records: %s", b)
+	}
+	if len(recs) != 3 || recs[0].Subdir != "" || *recs[0].Size != 3 || recs[0].Duration != 1 {
+		t.Fatalf("records = %+v", recs)
+	}
+}
+
+// T047 history: growth records are appended in the same recording step as
+// the sample, under the lock, and read back as the growth series.
+func TestRecorderAppendsGrowthWithSample(t *testing.T) {
+	d := privateState(t)
+	r := recorder(d)
+	g := grec("a", "", 0, 42)
+	g.Time = at(0).Time
+	res := r.RecordWithGrowth(at(0), []GrowthRecord{g}, fixed(nil))
+	if !res.Recorded || res.GrowthRecorded != 1 {
+		t.Fatalf("result = %+v", res)
+	}
+	st, err := history.Open(d.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lines, _ := st.Read(history.SeriesGrowth, fixedNow.Add(-time.Hour))
+	if len(lines.Lines) != 1 || !strings.Contains(string(lines.Lines[0]), `"type":"growth"`) || !strings.Contains(string(lines.Lines[0]), `"size":42`) {
+		t.Fatalf("growth lines = %q", lines.Lines)
+	}
+	v := OpenHistory(d.Path, fixedNow.Add(-time.Hour), fixedNow.Add(time.Hour))
+	if len(v.Growth) != 1 || *v.Growth[0].Size != 42 {
+		t.Fatalf("history growth = %+v", v.Growth)
+	}
+	// A busy lock records neither.
+	lock, err := d.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	res = r.RecordWithGrowth(at(1), []GrowthRecord{g}, fixed(nil))
+	lock.Release()
+	if res.Recorded || res.GrowthRecorded != 0 {
+		t.Fatalf("busy lock recorded: %+v", res)
+	}
+}
+
+// Invalid growth lines are invalid history: recording stops (as for samples).
+func TestInvalidGrowthRecordSkipped(t *testing.T) {
+	for _, bad := range []GrowthRecord{
+		{V: 2, Type: "growth", Time: fixedNow, Label: "a", Def: "0123456789abcdef", Size: i64(1)},
+		{V: 1, Type: "growth", Label: "a", Def: "0123456789abcdef", Size: i64(1)},
+		{V: 1, Type: "growth", Time: fixedNow, Def: "0123456789abcdef", Size: i64(1)},
+		{V: 1, Type: "growth", Time: fixedNow, Label: "a", Def: "xyz", Size: i64(1)},
+		{V: 1, Type: "growth", Time: fixedNow, Label: "a", Def: "0123456789abcdef"},
+		{V: 1, Type: "growth", Time: fixedNow, Label: "a", Def: "0123456789abcdef", Size: i64(-1)},
+		{V: 1, Type: "growth", Time: fixedNow, Label: "a", Def: "0123456789abcdef", Size: i64(1), Status: GrowthDenied},
+		{V: 1, Type: "growth", Time: fixedNow, Label: "a", Def: "0123456789abcdef", Status: "weird"},
+		{V: 1, Type: "growth", Time: fixedNow, Label: "a", Def: "0123456789abcdef", Size: i64(1), Duration: -1},
+	} {
+		if validGrowth(bad, fixedNow.Add(time.Hour)) {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+	if !validGrowth(grec("a", "x", 0, 0), fixedNow) {
+		t.Error("rejected a valid record")
+	}
+	if validGrowth(grec("a", "", -time.Hour, 1), fixedNow) {
+		t.Error("accepted a future-dated record")
+	}
+}

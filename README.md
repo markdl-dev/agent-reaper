@@ -93,7 +93,56 @@ read is `unavailable` with a reason, and never shows as `ok`. On Linux, macOS-on
   (`docs/decisions/0002-monitoring-history-retention.md`). The audit ledger and plans are never
   touched. Damaged or invalid history records stop recording, and so pruning, until the damaged
   segment is inspected or removed. `doctor` reports this.
-- Nothing is reclaimed or restarted, no notification is sent and no network connection is made.
+- Nothing is reclaimed or restarted and no notification is sent. No network connection is made
+  unless you configure the optional gateway probe below.
+
+### Growth targets
+
+You can name directories whose growth `watch` measures. There are none by default:
+
+```toml
+[monitor]
+growth_interval = "6h"   # how often each target is measured (1h..168h)
+growth_timeout  = "60s"  # time limit per target (1s..15m)
+growers         = 3      # largest growing subdirectories shown (1..20)
+
+[[monitor.growth]]
+label = "caches"         # unique, [A-Za-z0-9._-]{1,64}
+path = "~/Library/Caches"
+pattern = "*"            # optional: also measure each matching subdirectory ("*" only wildcard)
+alert_gib = 5            # warning when it grew by this much over its baseline
+```
+
+- Only `watch` measures, one target at a time, in the background, so sampling is never delayed. A
+  measurement still running when `watch` stops is discarded. `status` shows the last recorded
+  values and never walks a directory.
+- The size is the allocated storage of the tree, like `du -skx`. Hard-linked files count once.
+  Symbolic links are never followed, a symlinked target is an error, other filesystems are
+  skipped and no file is opened. An unreadable subdirectory makes the measurement `denied`; a
+  partial size is never reported.
+- Growth is compared with the newest measurement at least 24 hours old, or else the oldest at
+  least 3 hours old. Until then it is `insufficient history`. Changing a target's path or pattern
+  starts a new baseline.
+- History keeps the label, subdirectory name, size or failure status, and duration, never the
+  path. Labels and names are redacted and sanitized.
+
+### Gateway health probe
+
+An optional loopback health check for a local OpenClaw gateway. It is off by default:
+
+```toml
+[monitor.openclaw]
+health_url = "http://127.0.0.1:18789/healthz"   # http, 127.0.0.1, [::1] or localhost, explicit port, /healthz or /readyz
+timeout = "2s"                                  # 100ms..10s
+```
+
+- Any other address (https, another host, a missing port, credentials, a query, a fragment or
+  another path) is rejected when the policy loads (exit 4). The error never repeats credentials.
+- `status` and `watch` send one GET per sample, with no credentials, cookies or proxy, follow no
+  redirect, read at most 4 KiB and discard it. A 2xx status is `ok`; anything else is `critical`
+  with a reason (`http_status`, `timeout`, `refused`, `redirect` or `error`).
+- Output names the address and timeout. History keeps only the outcome, status code, latency and
+  reason. `doctor` reports the probe's configuration and never contacts it.
 
 Settings live in the `[monitor]` section of the policy file
 (`specs/003-resource-monitoring/contracts/policy.md`). Default thresholds are relative (shares

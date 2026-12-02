@@ -55,6 +55,9 @@ type StatusJSON struct {
 	Events      []alert.Event          `json:"events"`
 	CapUnmet    bool                   `json:"history_cap_unmet,omitempty"`
 	Settings    map[string][]string    `json:"settings"`
+	// Growth is each configured growth target, from recorded history
+	// (increment C). Labels and subdirectory names are already redacted.
+	Growth []monitor.GrowthTargetView `json:"growth,omitempty"`
 }
 
 // Status builds the JSON document for a view. home is used for redaction.
@@ -116,6 +119,10 @@ func Status(v monitor.View, home string, docType string) StatusJSON {
 		states[monitor.SubjKernelZone] = subjectJSON{State: state, Tier: "ok", Reason: reason}
 	}
 	addNA(monitor.SubjWired, s.Memory.WiredShare)
+	for _, g := range v.Growth {
+		// Growth not yet measured or lacking a baseline is unknown (FR-017).
+		addNA(monitor.GrowthSubject(g.Label, ""), monitor.NoHistory("insufficient history"))
+	}
 	for _, fd := range v.Derived.Filesystems {
 		addNA(r.String(monitor.FSTTFSubject(fd.Key)), fd.TimeToFull)
 	}
@@ -139,7 +146,7 @@ func Status(v monitor.View, home string, docType string) StatusJSON {
 	return StatusJSON{V: MonitorSchemaVersion, Type: docType, Time: s.Time, Platform: s.Platform, Boot: s.Boot,
 		Overall: v.Overall, Recorded: v.Recorded, Reason: r.String(v.RecordReason), History: hj, Sample: s, Derived: v.Derived,
 		States: states, Transitions: redactEvents(r, tr), Events: redactEvents(r, recentWithCurrent(v, 20)),
-		CapUnmet: v.CapUnmet, Settings: map[string][]string{"non_default": nd}}
+		CapUnmet: v.CapUnmet, Settings: map[string][]string{"non_default": nd}, Growth: v.Growth}
 }
 
 // recentWithCurrent is the recorded events plus, when this sample was
@@ -340,6 +347,8 @@ func WriteStatusText(w io.Writer, v monitor.View, home string) error {
 		fmt.Fprintf(&b, "%-9s [%s]\n", "", monitor.KernelZoneLabel)
 	}
 	writeAgents(&b, r, v)
+	writeGrowth(&b, r, v)
+	writeGateway(&b, r, v)
 	writeEvents(&b, r, "TRANSITIONS (this sample)", v.Transitions, !v.Recorded)
 	writeEvents(&b, r, "RECENT ALERTS (recorded)", monitor.RecentEvents(v.History, 10), false)
 	if len(v.History.Refused) > 0 {
@@ -435,6 +444,26 @@ func WriteWatchLine(w io.Writer, v monitor.View, home string) error {
 			}
 			parts = append(parts, fmt.Sprintf("agents %d flagged", n))
 		}
+	}
+	if len(v.Growth) > 0 || v.GrowthRecorded > 0 {
+		warn := 0
+		for _, g := range v.Growth {
+			if st, ok := v.State.Subjects[monitor.GrowthSubject(g.Label, "")]; ok && st.Tier > alert.OK {
+				warn++
+			}
+		}
+		gp := fmt.Sprintf("growth %d warning", warn)
+		if v.GrowthRecorded > 0 {
+			gp += fmt.Sprintf(", %d measurement record(s) recorded", v.GrowthRecorded)
+		}
+		parts = append(parts, gp)
+	}
+	if p := s.Probe; p != nil {
+		gp := "gateway " + p.Outcome
+		if p.Outcome != monitor.ProbeOK {
+			gp += " (" + p.Reason + ")"
+		}
+		parts = append(parts, gp)
 	}
 	if s.Overrun {
 		parts = append(parts, "[overrun: "+strings.Join(s.BudgetReasons, ",")+"]")
@@ -571,4 +600,88 @@ func writeRetainedAgents(b *strings.Builder, r *redact.Redactor, v monitor.View)
 	for _, k := range retained {
 		fmt.Fprintf(b, "%-9s %-60s %s\n", "", r.String(k+": retained warning; it clears after the recovery samples"), stateOf(v, k))
 	}
+}
+
+// signedBytes renders a size change with its sign.
+func signedBytes(x float64) string {
+	if x < 0 {
+		return "-" + bytesH(-x)
+	}
+	return "+" + bytesH(x)
+}
+
+// hoursH renders a baseline age: whole hours up to three days, then days.
+func hoursH(sec float64) string {
+	if sec < 72*3600 {
+		return fmt.Sprintf("%.0fh", sec/3600)
+	}
+	return durH(sec)
+}
+
+// writeGrowth renders each growth target's last measurement, its growth over
+// the baseline and the largest growers (FR-032). Labels and subdirectory
+// names were redacted and sanitized when recorded; they are passed through
+// the redactor again.
+func writeGrowth(b *strings.Builder, r *redact.Redactor, v monitor.View) {
+	for i, g := range v.Growth {
+		label := ""
+		if i == 0 {
+			label = "GROWTH"
+		}
+		e := g.Total
+		txt := g.Label + "  " + show(e.Size, bytesH)
+		if e.Size.OK() {
+			if e.Delta.OK() {
+				txt += fmt.Sprintf("  %s in %s", signedBytes(e.Delta.Num), hoursH(e.BaselineAge))
+			} else {
+				txt += "  growth: " + show(e.Delta, nil)
+			}
+		}
+		if !e.Measured.IsZero() {
+			age := v.Sample.Time.Sub(e.Measured)
+			if age < 0 {
+				age = 0
+			}
+			txt += fmt.Sprintf(" (measured %s ago)", age.Round(time.Second))
+		}
+		st := stateOf(v, monitor.GrowthSubject(g.Label, ""))
+		if st == "" {
+			st = "unknown" // not measured yet, or no baseline (FR-017)
+		}
+		fmt.Fprintf(b, "%-9s %-60s %s\n", label, r.String(txt), st)
+		if len(g.Growers) > 0 {
+			var parts []string
+			for _, s := range g.Growers {
+				parts = append(parts, s.Subdir+" "+signedBytes(s.Delta.Num))
+			}
+			fmt.Fprintf(b, "%-9s   largest growers: %s\n", "", r.String(strings.Join(parts, ", ")))
+		}
+		for _, s := range g.Subdirs {
+			if st := stateOf(v, monitor.GrowthSubject(g.Label, s.Subdir)); st != "" && st != "ok" {
+				fmt.Fprintf(b, "%-9s   %s  %s  %s\n", "", r.String(s.Subdir), r.String(show(s.Delta, signedBytes)), st)
+			}
+		}
+	}
+}
+
+// writeGateway states that a loopback request was made, with its address and
+// timeout (FR-036).
+func writeGateway(b *strings.Builder, r *redact.Redactor, v monitor.View) {
+	p := v.Sample.Probe
+	if p == nil {
+		return
+	}
+	timeout := time.Duration(p.Timeout * float64(time.Second)).String()
+	txt := fmt.Sprintf("loopback GET %s (timeout %s): %s", p.Address, timeout, p.Outcome)
+	if p.Outcome == monitor.ProbeOK {
+		txt += fmt.Sprintf(", HTTP %d, %.0f ms", p.HTTPStatus, p.Latency*1000)
+	} else {
+		txt += " (" + p.Reason
+		if p.HTTPStatus != 0 {
+			txt += fmt.Sprintf(" %d", p.HTTPStatus)
+		}
+		txt += ")"
+	}
+	st := stateOf(v, monitor.SubjProbe)
+	fmt.Fprintf(b, "%-9s %s  %s\n", "GATEWAY", r.String(txt), st)
 }

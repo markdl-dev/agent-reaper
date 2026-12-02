@@ -98,6 +98,7 @@ flags, exceeded, candidate, reason, suggestion and `mode_permits`. The recorded 
 Fields:
 
 - `address`: validated and credential-free. Displayed only, never recorded.
+- `timeout`: seconds. Displayed only, never recorded.
 - `outcome`: `ok` or `critical`.
 - `http_status`: int, or 0.
 - `latency`: seconds.
@@ -105,7 +106,18 @@ Fields:
   `error`.
 
 There is never a body. History records `outcome`, `http_status`, `latency` and `reason` only
-(FR-036).
+(FR-036). A recorded probe carrying an address or timeout is invalid.
+
+## GrowthTargetView (status and watch display, increment C)
+
+Derived from the growth series at display time; never recorded. One per configured target:
+
+- `label`, `alert_size`;
+- `total`: `size` (Value), `status` (empty or a Growth record.status), `measured` (time of the
+  latest measurement), `delta` (Value: growth over the FR-032 baseline, or
+  `insufficient_history`), `baseline_age` (seconds);
+- `subdirs[]`: the same fields per matched subdirectory of the latest measurement, plus `subdir`;
+- `growers[]`: the subdirectories with the largest positive delta, at most `monitor.growers`.
 
 ## AlertRule
 
@@ -194,9 +206,15 @@ One JSON object per line:
 - `time`;
 - `label`;
 - `subdir`: present for a pattern match; absent for the target itself or its total;
-- `def`: hash of path and pattern, so a redefined target starts a fresh baseline;
+- `def`: hash of path and pattern, so a redefined target starts a fresh baseline (16 hex
+  characters of SHA-256);
 - `size` or `status` (`absent`, `denied`, `timeout`, `error`);
 - `duration`.
+
+`time` is when the measurement started. `label` and `subdir` are stored redacted and
+display-sanitized. A pattern target writes its total and one record per matched subdirectory,
+all with the same time; a failed measurement writes one record with its status. Records are
+validated on read; an invalid one stops recording, as for samples.
 
 ## GrowthTarget (policy)
 

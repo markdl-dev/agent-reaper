@@ -97,9 +97,8 @@ func TestMonitorBoundsAndOrdering(t *testing.T) {
 func TestMonitorUnknownKeysRejected(t *testing.T) {
 	for _, b := range []string{
 		"[monitor]\nbogus = 1",
-		"[monitor]\ngrowth_interval = \"6h\"",
-		"[[monitor.growth]]\nlabel = \"x\"\npath = \"/tmp\"",
-		"[monitor.openclaw]\nhealth_url = \"http://127.0.0.1:9000/healthz\"",
+		"[[monitor.growth]]\nlabel = \"x\"\npath = \"/tmp\"\ncolour = \"red\"",
+		"[monitor.openclaw]\nhealth_url = \"http://127.0.0.1:9000/healthz\"\ntoken = \"x\"",
 		"[[monitor.filesystem]]\npath = \"/tmp\"\ncolour = \"red\"",
 	} {
 		_, err := parseMon(t, b)

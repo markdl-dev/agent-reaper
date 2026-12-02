@@ -200,9 +200,12 @@ type Sample struct {
 	KernelZone  KernelZone   `json:"kernel_zone"`
 	// Agents is the agent-process view (increment B); absent in records
 	// written before it existed.
-	Agents        *AgentView `json:"agents,omitempty"`
-	Overrun       bool       `json:"overrun,omitempty"`
-	BudgetReasons []string   `json:"budget_reasons,omitempty"`
+	Agents *AgentView `json:"agents,omitempty"`
+	// Probe is the gateway-health result when a probe is configured
+	// (increment C); recorded without its address (FR-036).
+	Probe         *ProbeResult `json:"probe,omitempty"`
+	Overrun       bool         `json:"overrun,omitempty"`
+	BudgetReasons []string     `json:"budget_reasons,omitempty"`
 }
 
 // NamedValue is a metric value with its dotted name (as in the JSON).

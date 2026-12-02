@@ -177,3 +177,73 @@ deferred. Changes made during review, beyond the plan:
 - Linux: `TestAgentViewFlags` is skipped there, as for the other orphan-candidate fixtures.
 - Growth targets and the OpenClaw probe (increment C).
 
+## Increment C — growth targets and the loopback OpenClaw probe (T043–T055)
+
+Date: 2026-12-02. Verified on branch `003-resource-monitoring-c` (from `main` @ `5973942`) before
+merge.
+
+### Commands and results
+
+| Check | Result |
+| --- | --- |
+| `gofmt -l .` | no output |
+| `go vet ./...` (darwin and `GOOS=linux`) | ok |
+| `staticcheck ./...` (darwin and `GOOS=linux`) | ok |
+| `go test -race -count=1 ./...` | every package ok; `test/e2e` 342.2 s |
+| Cross builds darwin/arm64, darwin/amd64, linux/amd64 | ok |
+
+### Safety and acceptance evidence
+
+- **SC-006** (e2e `TestGrowthFixture`): a fixture with a 25 h baseline seeded in the history
+  format, grown by 6 MiB past a 4 MiB alert size, is reported as `warning` by `status`, with the
+  delta within ±1% of the known allocated growth. A symlink to a larger outside tree in the
+  fixture is not counted. Growth history holds no path.
+- **Walker** (`growth_test.go`): allocated size within ±1%; hard links counted once; symlinked
+  root `error`; symlinks and symlinked subdirectories not followed; a directory swapped for a
+  symlink mid-walk not followed; other filesystems skipped (stat seam; a real mount point only
+  when `AGENT_REAPER_TEST_MOUNT` names one); unreadable subdirectory `denied` with no partial
+  size; missing root `absent`; deadline `timeout`; vanishing entries tolerated; only directories
+  are opened (a FIFO and an unreadable file in the tree are never opened).
+- **FR-032 scheduling** (`growth_sched_test.go`): due by `growth_interval`, never-measured then
+  oldest first, one at a time in a goroutine that `Take` never waits for; abandoned at stop; a
+  per-target timeout recorded as `timeout`; unrecorded measurements requeued; baselines (newest
+  ≥ 24 h, else oldest ≥ 3 h, else insufficient history; a new definition starts fresh); growth
+  appended under the lock in the same step as the sample. `TestWatchGrowthConcurrent`: a slow
+  target does not delay the second sample beyond the 10 s interval.
+- **SC-008 / FR-044** (`TestGrowthRedaction`): a secret-shaped label and subdirectory name and a
+  terminal escape never appear in `watch`, `watch --json`, `status`, `status --json`, `doctor`
+  or growth history; the escape is shown in its sanitized form.
+- **SC-003 / FR-033…FR-036:**
+  - policy rejects https, non-loopback hosts (`127.0.0.2`, `0.0.0.0`, hostnames, IPv4-mapped and
+    zoned forms, short and octal IPv4), missing or out-of-range ports, userinfo (never echoed),
+    queries, fragments, other or percent-encoded paths, and timeouts outside 100 ms–10 s;
+    `localhost` becomes `127.0.0.1` without resolution (`monitor_c_test.go`);
+  - the client: 2xx `ok`; 500, timeout, refused and redirect `critical` with a fixed reason; no
+    redirect followed; at most 4 KiB of body read; no `Authorization`, `Cookie` or proxy header;
+    proxy environment ignored; the dial guard refuses non-loopback addresses (`probe_test.go`);
+  - e2e `TestProbeFixture` covers each outcome against a loopback fixture server, the output line
+    with address and timeout, and history holding only outcome, status, latency and reason (no
+    address, body or error text); a secret in the response body never appears;
+    `TestProbeInvalidAddressRefused`: exit 4 for `status` and `watch`, no credential echo, 0
+    requests; `TestNoNetworkByDefault` still holds without a probe.
+- **Network lint:** `TestNoNetworkImports` allows `net` and `net/http` only in
+  `internal/monitor/probe.go` and `net/url` and `net/netip` only in `internal/policy/monitor.go`;
+  `TestNoNetworkImportsSelfTest` proves every other placement is still rejected.
+- **Doctor** (`internal/doctor/monitor_c_test.go`): `monitor-growth` per target (existing
+  directory, symlink, not a directory, absent), without printing the path or walking;
+  `monitor-probe` configured or not, never contacted (0 connections to a listening fixture).
+- **Built-binary proof** with the project verifier (`verify-agent-reaper`), a run-owned growth
+  tree, and a loopback HTTP fixture the run started and stopped (19 of 19 checks): `doctor`
+  reports both checks without contacting the probe; `status` shows `GATEWAY` (404 critical, then
+  200 ok) and `GROWTH` and leaves the state directory unchanged; `watch` records three growth
+  records (total and two subdirectories; the symlinked one skipped) in an owner-only `g-`
+  segment, with no path and no probe address in history and only the probe projection recorded;
+  nothing from the run is left running. Run evidence is kept locally under `.verify/`
+  (git-ignored).
+
+### Not covered by increment C
+
+- A real second filesystem for the walker unless `AGENT_REAPER_TEST_MOUNT` is set.
+- The verifier map covers growth and the probe after merge (post-merge
+  `/maintain-verification-skill`).
+

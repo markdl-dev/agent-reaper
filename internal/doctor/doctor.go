@@ -57,6 +57,13 @@ type Probes struct {
 	MonitorSample func(ctx context.Context) monitor.Sample
 	// HistoryWindow is how far back watch reads history (effective policy).
 	HistoryWindow time.Duration
+	// Growth are the configured growth targets; they are checked, never
+	// walked.
+	Growth []monitor.GrowthTarget
+	// ProbeAddress and ProbeTimeout describe the configured loopback probe
+	// ("" when none). Doctor never contacts it.
+	ProbeAddress string
+	ProbeTimeout time.Duration
 }
 
 // System returns real probes.

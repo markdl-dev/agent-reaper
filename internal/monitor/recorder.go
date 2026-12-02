@@ -32,6 +32,9 @@ type RecordResult struct {
 	State    alert.State
 	Events   []alert.Event
 	Prune    history.PruneResult
+	// GrowthRecorded is how many of the given growth records were appended
+	// (all of them, or none when the sample was not recorded).
+	GrowthRecorded int
 	// View is the evaluation computed under the lock from the re-read
 	// history (set when recorded).
 	View *View
@@ -47,6 +50,13 @@ type Evaluator func(s Sample, hv HistoryView) View
 // releases. A busy lock or a failed history check records nothing and
 // changes no state.
 func (r *Recorder) Record(s Sample, eval Evaluator) RecordResult {
+	return r.RecordWithGrowth(s, nil, eval)
+}
+
+// RecordWithGrowth records s and the completed growth measurements in one
+// step under the lock (FR-032): the growth lines are appended first, then the
+// sample. Nothing is appended unless every record is valid.
+func (r *Recorder) RecordWithGrowth(s Sample, growth []GrowthRecord, eval Evaluator) RecordResult {
 	if s.Boot == "" {
 		// Without a boot identity, state could be carried across a reboot;
 		// such samples are shown but never recorded.
@@ -81,6 +91,20 @@ func (r *Recorder) Record(s Sample, eval Evaluator) RecordResult {
 		// older sample would regress state and history order.
 		return RecordResult{Reason: "a newer sample is already recorded (another watch is running, or the clock moved back)"}
 	}
+	var glines [][]byte
+	for _, g := range growth {
+		// The measurement may have started after this sample's collection;
+		// only a date after the recording time is invalid.
+		if !validGrowth(g, time.Now().UTC()) {
+			return RecordResult{Reason: "growth measurement failed history validation; not recorded"}
+		}
+		b, err := json.Marshal(g)
+		if err != nil {
+			return RecordResult{Reason: "cannot encode growth record: " + err.Error()}
+		}
+		glines = append(glines, b)
+	}
+	view.Growth = append(view.Growth, growth...)
 	v := eval(s, view)
 	next, events := alert.Evaluate(r.Params, view.LatestState(), v.Observations, alert.Clock{Now: s.Time, Boot: s.Boot, Interval: r.Interval})
 	// History keeps only the recorded agent projection (FR-024).
@@ -88,6 +112,10 @@ func (r *Recorder) Record(s Sample, eval Evaluator) RecordResult {
 	if s.Agents != nil {
 		p := s.Agents.Recorded()
 		rs.Agents = &p
+	}
+	if s.Probe != nil {
+		p := s.Probe.Recorded()
+		rs.Probe = &p
 	}
 	rec := Record{V: RecordVersion, Type: "sample", Interval: r.Interval.Seconds(), Boot: s.Boot, Sample: rs, Events: events, State: next}
 	if rec.Events == nil {
@@ -102,14 +130,19 @@ func (r *Recorder) Record(s Sample, eval Evaluator) RecordResult {
 	if err != nil {
 		return RecordResult{Reason: "cannot encode record: " + err.Error()}
 	}
+	for i, gl := range glines {
+		if err := st.Append(history.SeriesGrowth, growth[i].Time, gl); err != nil {
+			return RecordResult{Reason: "growth not recorded: " + err.Error(), GrowthRecorded: i}
+		}
+	}
 	if err := st.Append(history.SeriesSample, s.Time, line); err != nil {
-		return RecordResult{Reason: err.Error()}
+		return RecordResult{Reason: err.Error(), GrowthRecorded: len(glines)}
 	}
 	pr, err := st.Prune(s.Time, r.Retention, r.Cap)
 	v.State, v.Transitions, v.Overall = next, events, alert.Overall(next)
 	// Report history as it is after this append and prune.
 	v.History = LoadHistory(st, s.Time.Add(-r.Window), farFuture)
-	res := RecordResult{Recorded: true, State: next, Events: events, Prune: pr, View: &v}
+	res := RecordResult{Recorded: true, State: next, Events: events, Prune: pr, View: &v, GrowthRecorded: len(glines)}
 	if err != nil {
 		res.Reason = "recorded; pruning failed: " + err.Error()
 	}

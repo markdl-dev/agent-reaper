@@ -46,6 +46,7 @@ resolution arguments live with each review.
 | DR-014 | 2026-12-01 | governance | Binding documentation check after every pull-request merge (constitution v1.3.0) | Mark explicit | approved | n/a |
 | DR-015 | 2026-12-01 | verification | Project verification skill `verify-agent-reaper`, checked after every merge | Mark explicit | verified (PR #26) | n/a |
 | DR-016 | 2026-12-02 | F03 increment B | Agent-process view: membership, threshold comparison, alerting and what is recorded | Delegated project choice | verified (PR #28) | n/a |
+| DR-017 | 2026-12-02 | F03 increment C | Growth targets and the loopback probe: what is recorded, when, and how addresses are checked | Delegated project choice | implementing | n/a |
 
 ## Entries
 
@@ -419,3 +420,46 @@ resolution arguments live with each review.
 - **Revisit if:** F02 changes its threshold comparison, or operators find per-process subjects
   too noisy.
 
+### DR-017 — Growth targets and the loopback probe (F03 increment C)
+
+- **Trigger and evidence:** implementing FR-031…FR-036 (tasks T043–T054) left choices the spec
+  does not settle.
+- **Decision and rationale:**
+  - Growth records: a pattern target records its total and one record per matching immediate
+    subdirectory, all with the measurement's start time. A hard-linked file shared by two
+    subdirectories counts once, in the first one walked. A failed measurement is one record with
+    its status and no size. Records hold a definition hash of path and pattern, never the path.
+  - Scheduling: one goroutine in `watch` measures due targets one at a time, never-measured
+    first and then oldest first. A measurement is due when its last one, of any status, is at
+    least `growth_interval` old, so a failing target is not retried at every sample. Completed
+    measurements wait until the next recorded sample; if that sample is not recorded (for
+    example a busy lock), they wait for the one after. Growth lines are appended before the
+    sample line in the same locked step.
+  - Validation: growth lines are validated on read like sample records. An invalid or damaged
+    growth line stops recording until it is inspected, as for samples (constitution Principle
+    I).
+  - Alerting: each target and each matched subdirectory is a `growth:` subject, warning at or
+    over the alert size. Growth and the gateway probe are not host metrics, so neither makes the
+    overall state unknown. The probe is one categorical subject, `probe`, critical when not
+    healthy.
+  - Display: status JSON gains a `growth` array (label, alert size, total, subdirectories and
+    the largest growers). `sample.probe` shows the address and timeout; history drops both.
+  - Probe addresses: the scheme must be written exactly `http://`; a percent-encoded path, an
+    IPv4-mapped or zoned IPv6 address and any host other than `127.0.0.1`, `[::1]` or lower-case
+    `localhost` are rejected. The probe runs beside the sample, outside the sample time budget,
+    bounded by its own timeout.
+  - Testing: other-filesystem exclusion is proven with a stat seam that reports a different
+    device for one directory; a real mount point is tested only when the environment names one
+    (`AGENT_REAPER_TEST_MOUNT`), because tests cannot mount filesystems without privileges. The
+    growth e2e test runs `watch --count 2`, not 1, so the background measurement is always
+    recorded.
+- **Alternatives:** measure growth inside the sample budget (rejected: FR-032 forbids delaying
+  sampling); retry failed measurements every sample (rejected: a denied target would be walked
+  continuously); record the probe address (rejected: FR-036).
+- **Trade-offs:** a target redefined in policy starts a new baseline, so its growth is
+  `insufficient history` for at least 3 hours. A measurement finishing just after the final
+  sample of a counted `watch` run is discarded.
+- **Authority:** delegated project choice (2026-11-29 delegation).
+- **Status:** implementing (F03 increment C).
+- **Revisit if:** operators need growth for targets on network filesystems, or a gateway needs
+  authenticated health checks (out of scope by D-19).

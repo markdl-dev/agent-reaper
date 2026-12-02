@@ -38,7 +38,15 @@ type HistoryView struct {
 	InProgress bool
 	Refused    []string
 	Events     []alert.Event // recorded events in the window, oldest first
+	// Growth is the recorded growth series (increment C), oldest first.
+	// Invalid growth lines count in Skipped and damaged ones in Damaged, so
+	// they stop recording like damaged samples do.
+	Growth []GrowthRecord
 }
+
+// growthLookback bounds the growth-series read: the longest retention, so
+// every kept baseline is seen.
+const growthLookback = 2160 * time.Hour
 
 // LoadHistory reads sample records since the given time (plus the newest
 // segment) from an opened store. Records dated after now are skipped and
@@ -51,9 +59,35 @@ func LoadHistory(st *history.Store, since, now time.Time) HistoryView {
 		// more day for still-usable state (decision-20). Whether that state is
 		// stale is decided by alert.IsStale, as for any other record.
 		if w := loadHistory(st, since.Add(-24*time.Hour), since, now); w.Available && w.Latest != nil {
-			return w
+			v = w
 		}
 	}
+	if v.Available {
+		v = loadGrowth(st, v, since.Add(-growthLookback), now)
+	}
+	return v
+}
+
+// loadGrowth adds the growth series to v. Records dated after now, or
+// failing validation, are skipped and counted.
+func loadGrowth(st *history.Store, v HistoryView, since, now time.Time) HistoryView {
+	lines, err := st.Read(history.SeriesGrowth, since)
+	if err != nil {
+		return HistoryView{Reason: err.Error()}
+	}
+	if len(lines.Refused) > 0 {
+		return HistoryView{Reason: "history segment failed its checks: " + lines.Refused[0], Refused: lines.Refused}
+	}
+	v.Damaged += lines.Damaged
+	for _, ln := range lines.Lines {
+		var r GrowthRecord
+		if err := json.Unmarshal(ln, &r); err != nil || !validGrowth(r, now) {
+			v.Skipped++
+			continue
+		}
+		v.Growth = append(v.Growth, r)
+	}
+	sort.SliceStable(v.Growth, func(i, j int) bool { return v.Growth[i].Time.Before(v.Growth[j].Time) })
 	return v
 }
 
@@ -222,7 +256,29 @@ func validMetrics(s Sample) bool {
 			return false
 		}
 	}
-	return validAgents(s.Agents)
+	return validAgents(s.Agents) && validProbe(s.Probe)
+}
+
+// validProbe checks a recorded probe projection: a known outcome and reason
+// category, a plausible status, a finite non-negative latency, and no
+// address (FR-036).
+func validProbe(p *ProbeResult) bool {
+	if p == nil {
+		return true
+	}
+	reasons := map[string]bool{ProbeReasonOK: true, ProbeReasonStatus: true, ProbeReasonTimeout: true,
+		ProbeReasonRefused: true, ProbeReasonRedirect: true, ProbeReasonError: true}
+	switch {
+	case p.Address != "" || p.Timeout != 0:
+		return false
+	case p.Outcome != ProbeOK && p.Outcome != ProbeCritical:
+		return false
+	case !reasons[p.Reason] || (p.Outcome == ProbeOK) != (p.Reason == ProbeReasonOK):
+		return false
+	case p.HTTPStatus < 0 || p.HTTPStatus > 999:
+		return false
+	}
+	return !math.IsNaN(p.Latency) && !math.IsInf(p.Latency, 0) && p.Latency >= 0
 }
 
 // validAgents checks a recorded agent view: a known availability and, for
