@@ -137,9 +137,19 @@ func (r *Recorder) RecordWithGrowth(s Sample, growth []GrowthRecord, eval Evalua
 			return RecordResult{Reason: fmt.Sprintf("record of %d bytes exceeds the %d-byte history line limit; not recorded", len(l), history.MaxLine)}
 		}
 	}
-	for i, gl := range glines {
-		if err := st.Append(history.SeriesGrowth, growth[i].Time, gl); err != nil {
-			return RecordResult{Reason: "growth not recorded: " + err.Error(), GrowthRecorded: i}
+	if len(glines) > 0 {
+		// One batch with one flush per segment, so a pattern matching
+		// thousands of subdirectories does not hold the lock for thousands
+		// of flushes. The segment is the latest record's day: a later-dated
+		// segment only delays retention, never shortens it.
+		last := growth[0].Time
+		for _, g := range growth {
+			if g.Time.After(last) {
+				last = g.Time
+			}
+		}
+		if n, err := st.AppendBatch(history.SeriesGrowth, last, glines); err != nil {
+			return RecordResult{Reason: "growth not recorded: " + err.Error(), GrowthRecorded: n}
 		}
 	}
 	if err := st.Append(history.SeriesSample, s.Time, line); err != nil {

@@ -402,6 +402,13 @@ func (p *Policy) applyMonitor(f fileMonitor) error {
 		}
 		mp.nd = append(mp.nd, desc+fmt.Sprintf(" alert_size=%d", g.AlertSize))
 	}
+	if len(m.Growth) > 0 && m.Retention < 2*m.GrowthInterval {
+		// The latest measurement's baseline is the previous one, which is up
+		// to 2 × growth_interval old when the next replaces it; shorter
+		// retention would prune it and lose the growth reading.
+		return errf("monitor.retention (%s) must be at least twice monitor.growth_interval (%s) when growth targets are configured",
+			m.Retention, m.GrowthInterval)
+	}
 	if f.OpenClaw != nil {
 		oc, err := openClaw(*f.OpenClaw)
 		if err != nil {

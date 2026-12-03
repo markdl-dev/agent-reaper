@@ -21,7 +21,7 @@ top             = 5       # 1..50              (increment B)
 fd_cap          = 100     # 0..1000            (increment B)
 persistence     = "15m"   # 1m..24h
 max_gap         = "5m"    # 10s..1h, <= persistence
-growth_interval = "6h"    # 1h..168h           (increment C)
+growth_interval = "6h"    # 1h..168h; with growth targets, retention >= 2 x growth_interval (increment C)
 growth_timeout  = "60s"   # 1s..15m            (increment C)
 growers         = 3       # 1..20              (increment C)
 

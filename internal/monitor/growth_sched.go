@@ -287,16 +287,19 @@ func (g *GrowthRunner) measureOne(ctx context.Context, measure func(context.Cont
 	}()
 	select {
 	case res := <-resc:
-		return res, time.Since(began)
+		if mctx.Err() == nil {
+			return res, time.Since(began)
+		}
+		// Returned, but only after the limit: a timeout, never a size.
+		return GrowthResult{Status: GrowthTimeout}, time.Since(began)
 	case <-mctx.Done():
 	}
 	select {
-	case res := <-resc:
-		return res, time.Since(began)
+	case <-resc: // returned after the limit: a timeout all the same
 	default:
 		stuck[key] = fin
-		return GrowthResult{Status: GrowthTimeout}, time.Since(began)
 	}
+	return GrowthResult{Status: GrowthTimeout}, time.Since(began)
 }
 
 // Take returns and clears the completed measurements. It never waits for a
@@ -373,6 +376,9 @@ type GrowthTargetView struct {
 	Growers   []GrowthEntry `json:"growers,omitempty"` // largest positive deltas, at most `growers`
 }
 
+// growthKey identifies one target or subdirectory series in growth history.
+type growthKey struct{ label, def, subdir string }
+
 func growthEntry(cur GrowthRecord, hist []GrowthRecord) GrowthEntry {
 	e := GrowthEntry{Subdir: cur.Subdir, Measured: cur.Time, Status: cur.Status}
 	if cur.Status != "" || cur.Size == nil {
@@ -394,6 +400,13 @@ func growthEntry(cur GrowthRecord, hist []GrowthRecord) GrowthEntry {
 // growth and largest growers from recorded growth history (FR-032). It never
 // measures anything: status only reads history.
 func BuildGrowthView(targets []GrowthTarget, recs []GrowthRecord, growers int) []GrowthTargetView {
+	// Index each series once, so a baseline lookup visits only its own
+	// series rather than all history for every subdirectory.
+	series := map[growthKey][]GrowthRecord{}
+	for _, r := range recs {
+		k := growthKey{r.Label, r.Def, r.Subdir}
+		series[k] = append(series[k], r)
+	}
 	var out []GrowthTargetView
 	for _, t := range targets {
 		v := GrowthTargetView{Label: t.Label, AlertSize: t.AlertSize}
@@ -409,10 +422,10 @@ func BuildGrowthView(targets []GrowthTarget, recs []GrowthRecord, growers int) [
 			out = append(out, v)
 			continue
 		}
-		v.Total = growthEntry(*latest, recs)
+		v.Total = growthEntry(*latest, series[growthKey{t.Label, t.Def, ""}])
 		for _, r := range recs {
 			if r.Label == t.Label && r.Def == t.Def && r.Subdir != "" && r.Time.Equal(latest.Time) {
-				v.Subdirs = append(v.Subdirs, growthEntry(r, recs))
+				v.Subdirs = append(v.Subdirs, growthEntry(r, series[growthKey{r.Label, r.Def, r.Subdir}]))
 			}
 		}
 		for _, s := range v.Subdirs {

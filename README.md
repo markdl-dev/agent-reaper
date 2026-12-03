@@ -102,7 +102,7 @@ You can name directories whose growth `watch` measures. There are none by defaul
 
 ```toml
 [monitor]
-growth_interval = "6h"   # how often each target is measured (1h..168h)
+growth_interval = "6h"   # how often each target is measured (1h..168h; retention must be at least twice this)
 growth_timeout  = "60s"  # time limit per target (1s..15m)
 growers         = 3      # largest growing subdirectories shown (1..20)
 

@@ -206,3 +206,27 @@ func TestOpenClawCredentialsNotEchoed(t *testing.T) {
 		}
 	}
 }
+
+// Retention must keep the previous growth measurement, the latest one's
+// baseline, until the next measurement replaces it: at least twice
+// growth_interval when growth targets are configured.
+func TestGrowthIntervalWithinRetention(t *testing.T) {
+	target := "\n[[monitor.growth]]\nlabel = \"a\"\npath = \"/var/tmp/a\"\n"
+	if _, err := parseMon(t, "[monitor]\nretention = \"48h\"\ngrowth_interval = \"168h\""+target); err == nil ||
+		!strings.Contains(err.Error(), "growth_interval") {
+		t.Fatalf("retention 48h with growth_interval 168h: err = %v", err)
+	}
+	if _, err := parseMon(t, "[monitor]\nretention = \"48h\"\ngrowth_interval = \"25h\""+target); err == nil {
+		t.Fatal("retention 48h with growth_interval 25h accepted")
+	}
+	for _, ok := range []string{
+		"[monitor]\nretention = \"48h\"\ngrowth_interval = \"24h\"" + target,
+		"[monitor]\nretention = \"336h\"\ngrowth_interval = \"168h\"" + target,
+		"[monitor]\nretention = \"48h\"\ngrowth_interval = \"168h\"", // no targets: unused
+		target,
+	} {
+		if _, err := parseMon(t, ok); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+}

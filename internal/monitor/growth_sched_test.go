@@ -588,3 +588,51 @@ func TestGrowthVanishedSubdirCarried(t *testing.T) {
 		t.Fatalf("subdirectory of a failed measurement = %+v", o)
 	}
 }
+
+// A walk that returns only after its deadline is a timeout, never a size,
+// however the result and the deadline race (FR-032).
+func TestGrowthResultAfterDeadlineIsTimeout(t *testing.T) {
+	for i := range 30 {
+		measure := func(ctx context.Context, root, pattern string) GrowthResult {
+			<-ctx.Done() // the last call unblocks just as the limit passes
+			return GrowthResult{Size: 1 << 20}
+		}
+		g := &GrowthRunner{Timeout: 5 * time.Millisecond}
+		res, _ := g.measureOne(context.Background(), measure, gtargets("a")[0], map[string]chan struct{}{})
+		if res.Status != GrowthTimeout || res.Size != 0 {
+			t.Fatalf("iteration %d: result after the deadline = %+v", i, res)
+		}
+	}
+}
+
+// Baselines are looked up per subject, not by rescanning all history for
+// every subdirectory: thousands of subdirectories and many retained
+// measurements still build the view quickly (FR-038).
+func TestGrowthViewScalesWithSubdirectories(t *testing.T) {
+	ts := gtargets("caches")
+	ts[0].Pattern = "*"
+	ts[0].Def = GrowthDef(ts[0].Path, "*")
+	var hist []GrowthRecord
+	const subdirs, measurements = 6000, 56
+	for m := range measurements {
+		at := fixedNow.Add(-time.Duration(measurements-1-m) * 6 * time.Hour)
+		hist = append(hist, GrowthRecord{V: 1, Type: "growth", Time: at, Label: "caches", Def: ts[0].Def, Size: i64(int64(m))})
+		for i := range subdirs {
+			hist = append(hist, GrowthRecord{V: 1, Type: "growth", Time: at, Label: "caches", Subdir: fmt.Sprintf("d%05d", i), Def: ts[0].Def, Size: i64(int64(m * i))})
+		}
+	}
+	start := time.Now()
+	views := BuildGrowthView(ts, hist, 3)
+	took := time.Since(start)
+	if len(views[0].Subdirs) != subdirs {
+		t.Fatalf("subdirs = %d", len(views[0].Subdirs))
+	}
+	// The newest measurement at least 24 h older is 4 measurements back.
+	e := views[0].Subdirs[7]
+	if e.Subdir != "d00007" || !e.Delta.OK() || e.Delta.Num != 4*7 || e.BaselineAge != 24*3600 {
+		t.Fatalf("entry = %+v", e)
+	}
+	if took > 3*time.Second {
+		t.Fatalf("building the view took %s", took)
+	}
+}

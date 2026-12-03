@@ -448,7 +448,15 @@ resolution arguments live with each review.
     it clears through `clear_samples` with a recovery event; when the target's latest
     measurement failed it is unreadable and keeps its tier, like agent subjects.
   - Recording: a sample or growth line longer than the history line limit is refused before
-    anything is written, so growth is never recorded without its sample and stays pending.
+    anything is written, so growth is never recorded without its sample and stays pending. A
+    step's growth lines are appended as one batch, with one write and one flush per segment, so
+    a pattern matching thousands of subdirectories does not hold the state lock for thousands
+    of flushes. Baselines are looked up per series from an index built once per view.
+  - Retention: with growth targets configured, `retention` must be at least twice
+    `growth_interval`. The latest measurement's baseline is the previous one, up to
+    2 × `growth_interval` old when the next replaces it; shorter retention would prune it and
+    drop the growth reading (and any warning) without recovery. Alternative rejected: keeping
+    growth segments past retention, which would break the retention promise.
   - Identities: a label changed by redaction gets `#` and 8 characters of the definition hash
     (never derived from the label itself). Subdirectories whose names sanitize alike are merged
     into one record with their summed size; a numbered suffix would move to another directory
@@ -457,7 +465,8 @@ resolution arguments live with each review.
     records `timeout` and moves on even when a filesystem call is blocked in the kernel (for
     example on an unresponsive network filesystem), which no context can interrupt. While that
     walk has not returned, the target records `timeout` again without starting a second walk,
-    so at most one abandoned walk exists per target. Growth and the gateway probe are not host metrics, so neither makes the
+    so at most one abandoned walk exists per target. A walk that returns only after its limit
+    is a timeout too, never a size. Growth and the gateway probe are not host metrics, so neither makes the
     overall state unknown. The probe is one categorical subject, `probe`, critical when not
     healthy.
   - Display: status JSON gains a `growth` array (label, alert size, total, subdirectories and
