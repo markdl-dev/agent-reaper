@@ -139,7 +139,9 @@ A stable string:
 - `fs.free:<fs-key>` (share threshold, raised by absolute free-bytes thresholds when configured),
   `fs.ttf:<fs-key>`, `fs.rate:<fs-key>` (only when `fill_rate_warning` is configured);
 - `agent:<pid>:<start µs>`;
-- `growth:<label>[/<subdir>]`;
+- `growth:<label>[/<subdir>]` (a subdirectory is a subject only while its growth is not clear of
+  the alert size or its subject is in a warning tier; at most 32 per target, warning tiers first,
+  so the state recorded with each sample stays within a history line);
 - `probe`.
 
 ## AlertState
@@ -212,9 +214,12 @@ One JSON object per line:
 - `duration`.
 
 `time` is when the measurement started. `label` and `subdir` are stored redacted and
-display-sanitized. A pattern target writes its total and one record per matched subdirectory,
-all with the same time; a failed measurement writes one record with its status. Records are
-validated on read; an invalid one stops recording, as for samples.
+display-sanitized. A label changed by redaction gets `#` and the first 8 characters of `def`, so
+distinct labels that redact alike stay distinct. Subdirectories whose names sanitize alike are
+one record with their summed size, so a subdirectory's identity never depends on which others
+exist. A pattern target writes its total and one record per matched subdirectory, all with the
+same time; a failed measurement writes one record with its status. Records are validated on
+read; an invalid one stops recording, as for samples.
 
 ## GrowthTarget (policy)
 

@@ -3,6 +3,7 @@ package monitor
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -259,7 +260,7 @@ func TestGrowthViewAndObservations(t *testing.T) {
 	if views[1].Label != "idle" || views[1].Total.Size.Avail != Unavailable || !strings.Contains(views[1].Total.Size.Reason, "not measured yet") {
 		t.Fatalf("unmeasured target = %+v", views[1].Total)
 	}
-	obs := GrowthObservations(views, 0.1)
+	obs := GrowthObservations(views, 0.1, nil)
 	got := map[string]alert.Observation{}
 	for _, o := range obs {
 		got[o.Subject] = o
@@ -270,8 +271,19 @@ func TestGrowthViewAndObservations(t *testing.T) {
 	if o := got["growth:caches/a"]; !o.Cond.Warn {
 		t.Fatalf("a grew 2 GiB over a 1 GiB alert size: %+v", o)
 	}
-	if o := got["growth:caches/b"]; o.Cond.Warn || !o.Cond.WarnClear {
-		t.Fatalf("b grew 1 MiB: %+v", o)
+	if _, ok := got["growth:caches/b"]; ok {
+		t.Fatal("b grew 1 MiB, clear of the alert size, and is not in a warning tier: not observed")
+	}
+	// Already in a warning tier, b is observed so that it can recover.
+	held := map[string]alert.SubjectState{"growth:caches/b": {Tier: alert.Warning, Readable: true}}
+	var bObs *alert.Observation
+	for _, o := range GrowthObservations(views, 0.1, held) {
+		if o.Subject == "growth:caches/b" {
+			bObs = &o
+		}
+	}
+	if bObs == nil || bObs.Cond.Warn || !bObs.Cond.WarnClear {
+		t.Fatalf("held b = %+v", bObs)
 	}
 	if _, ok := got["growth:caches/new"]; ok {
 		t.Fatal("a subdirectory without a baseline is observed")
@@ -290,7 +302,7 @@ func TestGrowthFailedMeasurementUnreadable(t *testing.T) {
 	if views[0].Total.Status != GrowthDenied || views[0].Total.Size.OK() {
 		t.Fatalf("view = %+v", views[0].Total)
 	}
-	obs := GrowthObservations(views, 0.1)
+	obs := GrowthObservations(views, 0.1, nil)
 	if len(obs) != 1 || obs[0].Readable || obs[0].Host || obs[0].Reason != "measurement denied" {
 		t.Fatalf("obs = %+v", obs)
 	}
@@ -380,5 +392,134 @@ func TestInvalidGrowthRecordSkipped(t *testing.T) {
 	}
 	if validGrowth(grec("a", "", -time.Hour, 1), fixedNow) {
 		t.Error("accepted a future-dated record")
+	}
+}
+
+// A walk blocked in the kernel ignores its context: the runner still records
+// timeout at the target's limit, moves on to the next target, and does not
+// start a second walk of the target while the first has not returned
+// (FR-032).
+func TestGrowthBlockedMeasureTimesOut(t *testing.T) {
+	release := make(chan struct{})
+	var mu sync.Mutex
+	calls := map[string]int{}
+	measure := func(ctx context.Context, root, pattern string) GrowthResult {
+		mu.Lock()
+		calls[root]++
+		mu.Unlock()
+		if root == "/fixture/stuck" {
+			<-release // never looks at ctx
+		}
+		return GrowthResult{Size: 1 << 20}
+	}
+	// A short real interval: both targets come due again while the first
+	// walk of "stuck" is still blocked.
+	g := &GrowthRunner{Targets: gtargets("stuck", "ok"), Interval: 30 * time.Millisecond, Timeout: 20 * time.Millisecond, Measure: measure}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := g.Start(ctx, nil)
+	// Release the blocked walk before waiting for the runner, so a runner that
+	// waits on the walk fails this test instead of hanging it.
+	defer func() { cancel(); close(release); <-done }()
+	var recs []GrowthRecord
+	stuckRecs, okRecs := 0, 0
+	waitFor(t, func() bool {
+		for _, r := range g.Take() {
+			recs = append(recs, r)
+			switch {
+			case r.Label == "stuck" && r.Status == GrowthTimeout && r.Size == nil:
+				stuckRecs++
+			case r.Label == "ok" && r.Size != nil:
+				okRecs++
+			default:
+				t.Errorf("unexpected record %+v", r)
+			}
+		}
+		return stuckRecs >= 2 && okRecs >= 2
+	})
+	if recs[0].Label != "stuck" {
+		t.Fatalf("first record = %+v", recs[0])
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if calls["/fixture/stuck"] != 1 {
+		t.Fatalf("a second walk of a blocked target started: calls = %v", calls)
+	}
+}
+
+// Labels that redact alike stay distinct subjects, stably (FR-044).
+func TestGrowthRedactedLabelsDistinct(t *testing.T) {
+	a, b := strings.Repeat("a1", 20), strings.Repeat("b2", 20)
+	p := policy.Default()
+	p.Monitor.Growth = []policy.GrowthTarget{{Label: a, Path: "/x", AlertSize: 7}, {Label: b, Path: "/y", AlertSize: 7}, {Label: "plain", Path: "/z", AlertSize: 7}}
+	ts := GrowthTargets(p)
+	if ts[0].Label == ts[1].Label || strings.Contains(ts[0].Label+ts[1].Label, a) || strings.Contains(ts[0].Label+ts[1].Label, b) {
+		t.Fatalf("labels = %q, %q", ts[0].Label, ts[1].Label)
+	}
+	if ts[2].Label != "plain" {
+		t.Fatalf("plain label = %q", ts[2].Label)
+	}
+	// Reordering the policy keeps each target's identity.
+	p.Monitor.Growth[0], p.Monitor.Growth[1] = p.Monitor.Growth[1], p.Monitor.Growth[0]
+	again := GrowthTargets(p)
+	if again[1].Label != ts[0].Label || again[0].Label != ts[1].Label {
+		t.Fatalf("labels moved: %q,%q then %q,%q", ts[0].Label, ts[1].Label, again[0].Label, again[1].Label)
+	}
+}
+
+// Subdirectories whose names sanitize alike are one subject whose size is
+// their sum, so the identity does not depend on which of them exist.
+func TestGrowthSanitizedSubdirsMerged(t *testing.T) {
+	s1, s2 := "ghp_"+strings.Repeat("A1b2C3d4", 5), "ghp_"+strings.Repeat("E5f6G7h8", 5)
+	tg := GrowthTarget{Label: "t", Def: "0123456789abcdef"}
+	both := growthRecords(tg, fixedNow, time.Second, GrowthResult{Size: 10, Subdirs: []SubdirSize{{Name: "b-" + s1, Size: 2}, {Name: "b-" + s2, Size: 3}, {Name: "plain", Size: 4}}})
+	one := growthRecords(tg, fixedNow, time.Second, GrowthResult{Size: 10, Subdirs: []SubdirSize{{Name: "b-" + s2, Size: 3}, {Name: "plain", Size: 4}}})
+	if len(both) != 3 || len(one) != 3 {
+		t.Fatalf("records = %+v / %+v", both, one)
+	}
+	if both[1].Subdir != one[1].Subdir || *both[1].Size != 5 || *one[1].Size != 3 || both[2].Subdir != "plain" {
+		t.Fatalf("merged = %q %d, alone = %q %d", both[1].Subdir, *both[1].Size, one[1].Subdir, *one[1].Size)
+	}
+}
+
+// Subdirectory subjects are bounded per target so the alert state stays
+// within a history line however many subdirectories match: only
+// subdirectories at or near the alert size, or already in a warning tier,
+// are observed, at most growthSubdirSubjects of them (FR-024).
+func TestGrowthSubdirSubjectsBounded(t *testing.T) {
+	ts := gtargets("caches")
+	ts[0].Pattern, ts[0].AlertSize = "*", 1<<20
+	ts[0].Def = GrowthDef(ts[0].Path, "*")
+	rec := func(subdir string, age time.Duration, size int64) GrowthRecord {
+		return GrowthRecord{V: 1, Type: "growth", Time: fixedNow.Add(-age), Label: "caches", Subdir: subdir, Def: ts[0].Def, Size: i64(size)}
+	}
+	hist := []GrowthRecord{rec("", 26*time.Hour, 0), rec("", time.Hour, 1)}
+	for i := range 6000 {
+		name := fmt.Sprintf("d%05d", i)
+		grow := int64(2 << 20) // over the alert size
+		if i%2 == 1 {
+			grow = 1 // well below
+		}
+		hist = append(hist, rec(name, 26*time.Hour, 0), rec(name, time.Hour, grow))
+	}
+	views := BuildGrowthView(ts, hist, 3)
+	prev := map[string]alert.SubjectState{"growth:caches/d00001": {Tier: alert.Warning, Readable: true}}
+	obs := GrowthObservations(views, 0.1, prev)
+	got := map[string]bool{}
+	for _, o := range obs {
+		got[o.Subject] = true
+	}
+	if len(obs) > growthSubdirSubjects+1 {
+		t.Fatalf("%d observations for one target", len(obs))
+	}
+	if !got["growth:caches"] || !got["growth:caches/d00001"] {
+		t.Fatalf("total or the warning subdirectory not observed: %v", len(got))
+	}
+	if got["growth:caches/d00003"] {
+		t.Fatal("a quiet subdirectory is observed")
+	}
+	st, _ := alert.Evaluate(alert.Params{ClearSamples: 1}, alert.State{}, obs, alert.Clock{Now: fixedNow})
+	b, err := json.Marshal(st)
+	if err != nil || len(b) >= history.MaxLine/8 {
+		t.Fatalf("state is %d bytes (%v)", len(b), err)
 	}
 }

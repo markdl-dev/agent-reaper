@@ -53,12 +53,25 @@ func GrowthDef(path, pattern string) string {
 // home-path shortening applies to labels or directory names).
 var labelRedactor = redact.New("")
 
-// GrowthTargets returns the configured targets (FR-031).
+// GrowthTargets returns the configured targets (FR-031). A label changed by
+// redaction gets the first 8 characters of its definition hash, so distinct
+// labels that redact alike stay distinct subjects without revealing the
+// label; a remaining clash (the same path and pattern) gets #2, #3 in policy
+// order.
 func GrowthTargets(p *policy.Policy) []GrowthTarget {
 	var out []GrowthTarget
+	used := map[string]bool{}
 	for _, g := range p.Monitor.Growth {
-		out = append(out, GrowthTarget{Label: labelRedactor.String(g.Label), Path: g.Path, Pattern: g.Pattern,
-			AlertSize: g.AlertSize, Def: GrowthDef(g.Path, g.Pattern)})
+		def := GrowthDef(g.Path, g.Pattern)
+		label := labelRedactor.String(g.Label)
+		if label != g.Label {
+			label += "#" + def[:8]
+		}
+		for n, orig := 2, label; used[label]; n++ {
+			label = fmt.Sprintf("%s#%d", orig, n)
+		}
+		used[label] = true
+		out = append(out, GrowthTarget{Label: label, Path: g.Path, Pattern: g.Pattern, AlertSize: g.AlertSize, Def: def})
 	}
 	return out
 }
@@ -99,7 +112,9 @@ func validGrowth(r GrowthRecord, now time.Time) bool {
 
 // growthRecords turns one measurement into records: the target total, then
 // each matched subdirectory (redacted and sanitized names, FR-044), or one
-// record with the failure status.
+// record with the failure status. Subdirectories whose names sanitize alike
+// are one record with their summed size, so a subdirectory's identity never
+// depends on which others exist.
 func growthRecords(t GrowthTarget, start time.Time, dur time.Duration, res GrowthResult) []GrowthRecord {
 	base := GrowthRecord{V: RecordVersion, Type: "growth", Time: start.UTC(), Label: t.Label, Def: t.Def, Duration: dur.Seconds()}
 	if res.Status != "" {
@@ -109,19 +124,20 @@ func growthRecords(t GrowthTarget, start time.Time, dur time.Duration, res Growt
 	total := base
 	total.Size = &res.Size
 	out := []GrowthRecord{total}
-	subs := append([]SubdirSize(nil), res.Subdirs...)
-	sort.Slice(subs, func(i, j int) bool { return subs[i].Name < subs[j].Name })
-	used := map[string]bool{}
-	for _, s := range subs {
+	sums := map[string]int64{}
+	var names []string
+	for _, s := range res.Subdirs {
 		name := labelRedactor.String(s.Name)
-		// Distinct names that redact alike keep distinct subjects.
-		for n, orig := 2, name; used[name]; n++ {
-			name = fmt.Sprintf("%s#%d", orig, n)
+		if _, ok := sums[name]; !ok {
+			names = append(names, name)
 		}
-		used[name] = true
+		sums[name] += s.Size
+	}
+	sort.Strings(names)
+	for _, name := range names {
 		r := base
 		r.Subdir = name
-		size := s.Size
+		size := sums[name]
 		r.Size = &size
 		out = append(out, r)
 	}
@@ -206,6 +222,11 @@ func (g *GrowthRunner) Start(ctx context.Context, last map[string]time.Time) <-c
 	for k, v := range last {
 		seen[k] = v
 	}
+	// stuck holds walks abandoned at their time limit that have not returned
+	// yet (blocked in the kernel, for example on an unresponsive network
+	// filesystem). Such a target records timeout without a second walk until
+	// the first returns, so at most one abandoned walk exists per target.
+	stuck := map[string]chan struct{}{}
 	go func() {
 		defer close(done)
 		for {
@@ -226,11 +247,7 @@ func (g *GrowthRunner) Start(ctx context.Context, last map[string]time.Time) <-c
 			}
 			t := order[0]
 			start := now()
-			mctx, cancel := context.WithTimeout(ctx, g.Timeout)
-			began := time.Now()
-			res := measure(mctx, t.Path, t.Pattern)
-			elapsed := time.Since(began)
-			cancel()
+			res, elapsed := g.measureOne(ctx, measure, t, stuck)
 			if ctx.Err() != nil {
 				return // watch stopped: abandoned, not recorded
 			}
@@ -242,6 +259,43 @@ func (g *GrowthRunner) Start(ctx context.Context, last map[string]time.Time) <-c
 		}
 	}()
 	return done
+}
+
+// measureOne measures t within the target's time limit. The walk runs in
+// its own goroutine so that a call blocked in the kernel, which no context
+// can interrupt, still ends the measurement at the limit as timeout (FR-032).
+func (g *GrowthRunner) measureOne(ctx context.Context, measure func(context.Context, string, string) GrowthResult,
+	t GrowthTarget, stuck map[string]chan struct{}) (GrowthResult, time.Duration) {
+	key := t.Key()
+	if fin, ok := stuck[key]; ok {
+		select {
+		case <-fin:
+			delete(stuck, key)
+		default:
+			return GrowthResult{Status: GrowthTimeout}, 0
+		}
+	}
+	mctx, cancel := context.WithTimeout(ctx, g.Timeout)
+	defer cancel()
+	resc := make(chan GrowthResult, 1)
+	fin := make(chan struct{})
+	began := time.Now()
+	go func() {
+		defer close(fin)
+		resc <- measure(mctx, t.Path, t.Pattern)
+	}()
+	select {
+	case res := <-resc:
+		return res, time.Since(began)
+	case <-mctx.Done():
+	}
+	select {
+	case res := <-resc:
+		return res, time.Since(began)
+	default:
+		stuck[key] = fin
+		return GrowthResult{Status: GrowthTimeout}, time.Since(began)
+	}
 }
 
 // Take returns and clears the completed measurements. It never waits for a
@@ -374,30 +428,71 @@ func BuildGrowthView(targets []GrowthTarget, recs []GrowthRecord, growers int) [
 	return out
 }
 
+// growthSubdirSubjects bounds the subdirectory subjects observed per target,
+// so the alert state recorded with each sample stays well inside a history
+// line however many subdirectories a pattern matches (FR-024).
+const growthSubdirSubjects = 32
+
 // GrowthObservations maps growth to alert observations: warning at or over
 // the target's alert size (FR-018). A failed latest measurement is
 // unreadable; growth lacking history is not observed (FR-017). Growth is
-// never a host metric.
-func GrowthObservations(views []GrowthTargetView, margin float64) []alert.Observation {
+// never a host metric. A subdirectory is observed only while it is not clear
+// of the alert size (its growth is at or over the recovery threshold) or its
+// subject in prev is in a warning tier, so a warning still recovers through
+// clear_samples; subdirectories already in a warning tier come first, then
+// the largest growth, at most growthSubdirSubjects per target.
+func GrowthObservations(views []GrowthTargetView, margin float64, prev map[string]alert.SubjectState) []alert.Observation {
 	var obs []alert.Observation
-	add := func(label string, e GrowthEntry, alertSize int64) {
+	observe := func(label string, e GrowthEntry, alertSize int64) (alert.Observation, bool) {
 		subject := GrowthSubject(label, e.Subdir)
 		switch {
 		case e.Status != "":
-			obs = append(obs, alert.Observation{Subject: subject, Readable: false, Reason: "measurement " + e.Status})
+			return alert.Observation{Subject: subject, Readable: false, Reason: "measurement " + e.Status}, true
 		case e.Delta.OK():
 			r := alert.Rule{Direction: alert.Higher, Warning: f64(float64(alertSize)), Margin: margin}
-			obs = append(obs, alert.Observation{Subject: subject, Readable: true, Cond: r.Eval(e.Delta.Num), Value: e.Delta.Num,
-				WarnThreshold: float64(alertSize)})
+			return alert.Observation{Subject: subject, Readable: true, Cond: r.Eval(e.Delta.Num), Value: e.Delta.Num,
+				WarnThreshold: float64(alertSize)}, true
 		}
+		return alert.Observation{}, false
+	}
+	type cand struct {
+		o     alert.Observation
+		held  bool
+		delta float64
 	}
 	for _, v := range views {
 		if v.Total.Measured.IsZero() {
 			continue
 		}
-		add(v.Label, v.Total, v.AlertSize)
+		if o, ok := observe(v.Label, v.Total, v.AlertSize); ok {
+			obs = append(obs, o)
+		}
+		var cands []cand
 		for _, s := range v.Subdirs {
-			add(v.Label, s, v.AlertSize)
+			o, ok := observe(v.Label, s, v.AlertSize)
+			if !ok {
+				continue
+			}
+			held := prev[o.Subject].Tier > alert.OK
+			if !held && o.Cond.WarnClear {
+				continue // quiet: nothing to report or recover
+			}
+			cands = append(cands, cand{o, held, s.Delta.Num})
+		}
+		sort.SliceStable(cands, func(i, j int) bool {
+			if cands[i].held != cands[j].held {
+				return cands[i].held
+			}
+			if cands[i].delta != cands[j].delta {
+				return cands[i].delta > cands[j].delta
+			}
+			return cands[i].o.Subject < cands[j].o.Subject
+		})
+		if len(cands) > growthSubdirSubjects {
+			cands = cands[:growthSubdirSubjects]
+		}
+		for _, c := range cands {
+			obs = append(obs, c.o)
 		}
 	}
 	return obs

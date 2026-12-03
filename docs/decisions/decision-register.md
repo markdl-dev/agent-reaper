@@ -438,8 +438,21 @@ resolution arguments live with each review.
   - Validation: growth lines are validated on read like sample records. An invalid or damaged
     growth line stops recording until it is inspected, as for samples (constitution Principle
     I).
-  - Alerting: each target and each matched subdirectory is a `growth:` subject, warning at or
-    over the alert size. Growth and the gateway probe are not host metrics, so neither makes the
+  - Alerting: each target is a `growth:` subject, warning at or over the alert size. A matched
+    subdirectory is a subject only while its growth is not clear of the alert size or it is
+    already in a warning tier (so it still recovers through `clear_samples`), at most 32 per
+    target with warning tiers first. Every observed subject is stored in the state recorded
+    with each sample, and a pattern can match thousands of directories; without a bound one
+    sample could exceed the 1 MiB history line limit and stop recording.
+  - Identities: a label changed by redaction gets `#` and 8 characters of the definition hash
+    (never derived from the label itself). Subdirectories whose names sanitize alike are merged
+    into one record with their summed size; a numbered suffix would move to another directory
+    when one disappears, and a hash of the raw name would let a guess be confirmed.
+  - Time limit: each walk runs in its own goroutine. At the target's time limit the runner
+    records `timeout` and moves on even when a filesystem call is blocked in the kernel (for
+    example on an unresponsive network filesystem), which no context can interrupt. While that
+    walk has not returned, the target records `timeout` again without starting a second walk,
+    so at most one abandoned walk exists per target. Growth and the gateway probe are not host metrics, so neither makes the
     overall state unknown. The probe is one categorical subject, `probe`, critical when not
     healthy.
   - Display: status JSON gains a `growth` array (label, alert size, total, subdirectories and

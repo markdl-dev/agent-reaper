@@ -105,12 +105,12 @@ func Evaluate(p *policy.Policy, s Sample, hv HistoryView, interval time.Duration
 		s.Agents = applyPersistence(s.Agents, d.PersistentHighCPU)
 	}
 	obs := Observe(s, d, p.Monitor.Thresholds, p.Monitor.RecoveryMargin)
+	prev := hv.LatestState()
 	growth := BuildGrowthView(GrowthTargets(p), hv.Growth, p.Monitor.Growers)
-	obs = append(obs, GrowthObservations(growth, p.Monitor.RecoveryMargin)...)
+	obs = append(obs, GrowthObservations(growth, p.Monitor.RecoveryMargin, prev.Subjects)...)
 	if s.Probe != nil {
 		obs = append(obs, probeObservation(s.Probe))
 	}
-	prev := hv.LatestState()
 	stale := alert.IsStale(Params(p), prev, alert.Clock{Now: s.Time, Boot: s.Boot, Interval: interval})
 	if !stale {
 		// Stale state is ignored by alert.Evaluate; nothing is carried from it.
