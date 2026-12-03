@@ -666,3 +666,38 @@ func TestGrowthHistoryInProgress(t *testing.T) {
 		t.Fatalf("in progress = %v, growth = %d", v.InProgress, len(v.Growth))
 	}
 }
+
+// Stale alert state (FR-023) does not steer growth observations: its
+// retained subjects neither get carried nor displace fresh warnings under the
+// per-target bound.
+func TestGrowthIgnoresStaleState(t *testing.T) {
+	pol := policy.Default()
+	pol.Monitor.Growth = []policy.GrowthTarget{{Label: "caches", Path: "/fixture/caches", Pattern: "*", AlertSize: 1 << 20}}
+	def := GrowthDef("/fixture/caches", "*")
+	s := healthy()
+	rec := func(subdir string, age time.Duration, size int64) GrowthRecord {
+		return GrowthRecord{V: 1, Type: "growth", Time: s.Time.Add(-age), Label: "caches", Subdir: subdir, Def: def, Size: i64(size)}
+	}
+	hv := agentState(alert.OK, s.Time.Add(-24*time.Hour)) // stale: a day old
+	hv.Growth = []GrowthRecord{rec("", 26*time.Hour, 0), rec("", time.Hour, 1)}
+	for i := range 40 {
+		name := fmt.Sprintf("fresh%02d", i)
+		hv.Growth = append(hv.Growth, rec(name, 26*time.Hour, 0), rec(name, time.Hour, 2<<20))
+	}
+	for i := range 32 {
+		hv.Latest.State.Subjects[fmt.Sprintf("growth:caches/stale%02d", i)] = alert.SubjectState{Tier: alert.Warning, Readable: true}
+	}
+	v := Evaluate(pol, s, hv, time.Minute)
+	fresh := 0
+	for _, o := range v.Observations {
+		if strings.HasPrefix(o.Subject, "growth:caches/stale") {
+			t.Fatalf("observation derived from stale state: %+v", o)
+		}
+		if strings.HasPrefix(o.Subject, "growth:caches/fresh") {
+			fresh++
+		}
+	}
+	if fresh != growthSubdirSubjects {
+		t.Fatalf("fresh subdirectory observations = %d, want %d", fresh, growthSubdirSubjects)
+	}
+}

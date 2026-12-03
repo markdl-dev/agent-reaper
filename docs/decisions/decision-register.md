@@ -446,7 +446,8 @@ resolution arguments live with each review.
     sample could exceed the 1 MiB history line limit and stop recording. A warning
     subdirectory missing from the latest successful measurement gets a recovery observation, so
     it clears through `clear_samples` with a recovery event; when the target's latest
-    measurement failed it is unreadable and keeps its tier, like agent subjects.
+    measurement failed it is unreadable and keeps its tier, like agent subjects. Stale alert
+    state (FR-023) is not used to choose or carry growth subjects.
   - Recording: a sample or growth line longer than the history line limit is refused before
     anything is written, so growth is never recorded without its sample and stays pending. A
     step's growth lines are appended as one batch, with one write and one flush per segment, so

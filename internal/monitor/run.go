@@ -106,12 +106,16 @@ func Evaluate(p *policy.Policy, s Sample, hv HistoryView, interval time.Duration
 	}
 	obs := Observe(s, d, p.Monitor.Thresholds, p.Monitor.RecoveryMargin)
 	prev := hv.LatestState()
+	stale := alert.IsStale(Params(p), prev, alert.Clock{Now: s.Time, Boot: s.Boot, Interval: interval})
+	held := prev.Subjects
+	if stale {
+		held = nil // stale state is ignored (FR-023): nothing carried or prioritized from it
+	}
 	growth := BuildGrowthView(GrowthTargets(p), hv.Growth, p.Monitor.Growers)
-	obs = append(obs, GrowthObservations(growth, p.Monitor.RecoveryMargin, prev.Subjects)...)
+	obs = append(obs, GrowthObservations(growth, p.Monitor.RecoveryMargin, held)...)
 	if s.Probe != nil {
 		obs = append(obs, probeObservation(s.Probe))
 	}
-	stale := alert.IsStale(Params(p), prev, alert.Clock{Now: s.Time, Boot: s.Boot, Interval: interval})
 	if !stale {
 		// Stale state is ignored by alert.Evaluate; nothing is carried from it.
 		obs = holdAgentWarnings(prev, s, obs)
