@@ -40,6 +40,22 @@ func within1pct(got, want int64) bool {
 	return float64(d) <= 0.01*float64(want)
 }
 
+// known is the fixture's known allocation: the file contents written plus
+// the allocated blocks of the listed directories, symlinks and other entries,
+// which differ by filesystem (about 0 on APFS, 4 KiB per directory on ext4).
+func known(t *testing.T, contents int64, entries ...string) int64 {
+	t.Helper()
+	total := contents
+	for _, e := range entries {
+		var st unix.Stat_t
+		if err := unix.Lstat(e, &st); err != nil {
+			t.Fatal(err)
+		}
+		total += int64(st.Blocks) * 512
+	}
+	return total
+}
+
 func measure(t *testing.T, root, pattern string) GrowthResult {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -93,8 +109,9 @@ func TestGrowthHardLinkCountedOnce(t *testing.T) {
 		}
 	}
 	r := measure(t, root, "*")
-	if r.Status != "" || !within1pct(r.Size, 2*mib) {
-		t.Fatalf("hard-linked file counted more than once: %+v", r)
+	want := known(t, 2*mib, root, filepath.Join(root, "a"), filepath.Join(root, "b"))
+	if r.Status != "" || !within1pct(r.Size, want) {
+		t.Fatalf("hard-linked file counted more than once: %+v (want ~%d)", r, want)
 	}
 	var sum int64
 	for _, s := range r.Subdirs {
@@ -135,8 +152,11 @@ func TestGrowthSymlinksNotFollowed(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := measure(t, root, "*")
-	if r.Status != "" || !within1pct(r.Size, mib) {
-		t.Fatalf("followed a symlink: %+v", r)
+	want := known(t, mib, root, filepath.Join(root, "own"), filepath.Join(root, "own", "to-outside"),
+		filepath.Join(root, "file-link"), filepath.Join(root, "linked"))
+	// A followed link would add at least the 4 MiB outside file.
+	if r.Status != "" || !within1pct(r.Size, want) || r.Size >= want+mib {
+		t.Fatalf("followed a symlink: %+v (want ~%d)", r, want)
 	}
 	for _, s := range r.Subdirs {
 		if s.Name == "linked" {
@@ -164,8 +184,9 @@ func TestGrowthOtherDeviceSkipped(t *testing.T) {
 		return err
 	}
 	r := measure(t, root, "*")
-	if r.Status != "" || !within1pct(r.Size, mib) {
-		t.Fatalf("crossed to another device: %+v", r)
+	want := known(t, mib, root, filepath.Join(root, "local"))
+	if r.Status != "" || !within1pct(r.Size, want) || r.Size >= want+mib {
+		t.Fatalf("crossed to another device: %+v (want ~%d)", r, want)
 	}
 	for _, s := range r.Subdirs {
 		if s.Name == "mnt" {
@@ -266,8 +287,9 @@ func TestGrowthVanishingEntriesTolerated(t *testing.T) {
 		return origOpen(dirfd, name)
 	}
 	r := measure(t, root, "")
-	if r.Status != "" || !within1pct(r.Size, mib) {
-		t.Fatalf("vanishing entries = %+v", r)
+	want := known(t, mib, root, filepath.Join(root, "keep"))
+	if r.Status != "" || !within1pct(r.Size, want) {
+		t.Fatalf("vanishing entries = %+v (want ~%d)", r, want)
 	}
 }
 
@@ -300,8 +322,9 @@ func TestGrowthOpensDirectoriesOnly(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	r := MeasureGrowth(ctx, root, "")
-	if r.Status != "" || !within1pct(r.Size, 2*mib) {
-		t.Fatalf("result = %+v", r)
+	want := known(t, 2*mib, root, filepath.Join(root, "d"), filepath.Join(root, "d", "fifo"))
+	if r.Status != "" || !within1pct(r.Size, want) {
+		t.Fatalf("result = %+v (want ~%d)", r, want)
 	}
 	if len(opened) > 0 {
 		t.Fatalf("opened non-directories: %v", opened)
