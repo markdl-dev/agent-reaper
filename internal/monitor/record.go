@@ -79,6 +79,7 @@ func loadGrowth(st *history.Store, v HistoryView, since, now time.Time) HistoryV
 		return HistoryView{Reason: "history segment failed its checks: " + lines.Refused[0], Refused: lines.Refused}
 	}
 	v.Damaged += lines.Damaged
+	v.InProgress = v.InProgress || lines.InProgress
 	for _, ln := range lines.Lines {
 		var r GrowthRecord
 		if err := json.Unmarshal(ln, &r); err != nil || !validGrowth(r, now) {

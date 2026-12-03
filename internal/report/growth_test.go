@@ -121,3 +121,45 @@ func TestWatchLineGrowth(t *testing.T) {
 		t.Fatalf("watch line = %s", b.String())
 	}
 }
+
+// A warning growth subject that is not in the latest view (the subdirectory
+// is gone, or the target's measurement failed) still has a row, so the
+// overall state is explained (FR-017).
+func TestGrowthRetainedSubjectRows(t *testing.T) {
+	v := growthView()
+	v.State.Subjects[monitor.GrowthSubject("caches", "gone")] = alert.SubjectState{Tier: alert.Warning, Readable: true, Recovery: 1}
+	v.State.Subjects[monitor.GrowthSubject("locked", "build")] = alert.SubjectState{Tier: alert.Warning, Readable: false}
+	v.State.Subjects[monitor.GrowthSubject("caches", "quiet")] = alert.SubjectState{Tier: alert.OK, Readable: true}
+	var b bytes.Buffer
+	if err := WriteStatusText(&b, v, "/Users/u"); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	var gone, build bool
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, "gone") && strings.Contains(l, "not in the latest measurement") && strings.HasSuffix(strings.TrimSpace(l), "warning") {
+			gone = true
+		}
+		if strings.Contains(l, "build") && strings.HasSuffix(strings.TrimSpace(l), "unknown (last warning)") {
+			build = true
+		}
+		if strings.Contains(l, "quiet") {
+			t.Errorf("an ok subject has a row: %q", l)
+		}
+	}
+	if !gone || !build {
+		t.Fatalf("retained growth subjects not shown (gone %v, build %v):\n%s", gone, build, out)
+	}
+}
+
+// The watch line counts a target whose subdirectory warns even when its
+// total does not.
+func TestWatchLineGrowthCountsSubdirectories(t *testing.T) {
+	v := growthView()
+	v.State.Subjects[monitor.GrowthSubject("young", "node")] = alert.SubjectState{Tier: alert.Warning, Readable: true}
+	var b bytes.Buffer
+	WriteWatchLine(&b, v, "/Users/u")
+	if !strings.Contains(b.String(), "growth 2 warning") {
+		t.Fatalf("watch line = %s", b.String())
+	}
+}

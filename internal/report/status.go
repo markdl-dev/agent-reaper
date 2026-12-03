@@ -446,10 +446,15 @@ func WriteWatchLine(w io.Writer, v monitor.View, home string) error {
 		}
 	}
 	if len(v.Growth) > 0 || v.GrowthRecorded > 0 {
+		// A target counts when its total or any subdirectory subject warns.
 		warn := 0
 		for _, g := range v.Growth {
-			if st, ok := v.State.Subjects[monitor.GrowthSubject(g.Label, "")]; ok && st.Tier > alert.OK {
-				warn++
+			total, prefix := monitor.GrowthSubject(g.Label, ""), monitor.GrowthSubject(g.Label, "")+"/"
+			for k, st := range v.State.Subjects {
+				if (k == total || strings.HasPrefix(k, prefix)) && st.Tier > alert.OK {
+					warn++
+					break
+				}
 			}
 		}
 		gp := fmt.Sprintf("growth %d warning", warn)
@@ -656,10 +661,26 @@ func writeGrowth(b *strings.Builder, r *redact.Redactor, v monitor.View) {
 			}
 			fmt.Fprintf(b, "%-9s   largest growers: %s\n", "", r.String(strings.Join(parts, ", ")))
 		}
+		shown := map[string]bool{}
 		for _, s := range g.Subdirs {
+			shown[s.Subdir] = true
 			if st := stateOf(v, monitor.GrowthSubject(g.Label, s.Subdir)); st != "" && st != "ok" {
 				fmt.Fprintf(b, "%-9s   %s  %s  %s\n", "", r.String(s.Subdir), r.String(show(s.Delta, signedBytes)), st)
 			}
+		}
+		// Subjects kept in a warning tier but absent from the latest
+		// measurement (gone, or the measurement failed) still get a row, so
+		// the overall state is explained (FR-017).
+		prefix := monitor.GrowthSubject(g.Label, "") + "/"
+		var kept []string
+		for k, st := range v.State.Subjects {
+			if sub, ok := strings.CutPrefix(k, prefix); ok && !shown[sub] && st.Tier > alert.OK {
+				kept = append(kept, sub)
+			}
+		}
+		sort.Strings(kept)
+		for _, sub := range kept {
+			fmt.Fprintf(b, "%-9s   %s  %s  %s\n", "", r.String(sub), "not in the latest measurement", stateOf(v, prefix+sub))
 		}
 	}
 }

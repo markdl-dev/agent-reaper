@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -634,5 +636,33 @@ func TestGrowthViewScalesWithSubdirectories(t *testing.T) {
 	}
 	if took > 3*time.Second {
 		t.Fatalf("building the view took %s", took)
+	}
+}
+
+// An unterminated tail in the newest growth segment (a write in progress)
+// is reported as history in progress, like the sample series (FR-024).
+func TestGrowthHistoryInProgress(t *testing.T) {
+	d := privateState(t)
+	r := recorder(d)
+	g := grec("a", "", 0, 42)
+	g.Time = at(0).Time
+	if res := r.RecordWithGrowth(at(0), []GrowthRecord{g}, fixed(nil)); !res.Recorded {
+		t.Fatalf("result = %+v", res)
+	}
+	if v := OpenHistory(d.Path, fixedNow.Add(-time.Hour), fixedNow.Add(time.Hour)); v.InProgress {
+		t.Fatal("complete history reported in progress")
+	}
+	seg := filepath.Join(d.Path, history.DirName, "g-"+fixedNow.UTC().Format("20060102")+"-0001.jsonl")
+	f, err := os.OpenFile(seg, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"v":1,"type":"gro`); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	v := OpenHistory(d.Path, fixedNow.Add(-time.Hour), fixedNow.Add(time.Hour))
+	if !v.InProgress || len(v.Growth) != 1 {
+		t.Fatalf("in progress = %v, growth = %d", v.InProgress, len(v.Growth))
 	}
 }

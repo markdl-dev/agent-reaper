@@ -451,7 +451,11 @@ resolution arguments live with each review.
     anything is written, so growth is never recorded without its sample and stays pending. A
     step's growth lines are appended as one batch, with one write and one flush per segment, so
     a pattern matching thousands of subdirectories does not hold the state lock for thousands
-    of flushes. Baselines are looked up per series from an index built once per view.
+    of flushes. Baselines are looked up per series from an index built once per view. If the
+    sample append fails after its growth lines were written (for example an I/O error), the
+    growth stays recorded and is evaluated with the next recorded sample; it is not requeued,
+    which would duplicate it. Two appends to two files cannot be made atomic without a journal
+    or a single combined series, left as a follow-up if such failures are seen.
   - Retention: with growth targets configured, `retention` must be at least twice
     `growth_interval`. The latest measurement's baseline is the previous one, up to
     2 × `growth_interval` old when the next replaces it; shorter retention would prune it and
@@ -470,7 +474,10 @@ resolution arguments live with each review.
     overall state unknown. The probe is one categorical subject, `probe`, critical when not
     healthy.
   - Display: status JSON gains a `growth` array (label, alert size, total, subdirectories and
-    the largest growers). `sample.probe` shows the address and timeout; history drops both.
+    the largest growers). Text status also lists a subdirectory kept in a warning tier that is
+    not in the latest measurement ("not in the latest measurement"), and the watch line counts
+    a target when its total or any subdirectory warns. `history.in_progress` covers the growth
+    series too. `sample.probe` shows the address and timeout; history drops both.
   - Probe addresses: the scheme must be written exactly `http://`; a percent-encoded path and
     any host not spelled exactly `127.0.0.1`, `[::1]` or lower-case `localhost` are rejected,
     including other spellings of the IPv6 loopback (`[0:0:0:0:0:0:0:1]`), IPv4-mapped and zoned
