@@ -121,9 +121,11 @@ Preconditions:
   and the same with `c-cred.toml` exit 4. Neither `.out` nor `.err` contains `hunter2`, and
   `gw.requests` gains no line.
 - **Growth recorded by watch.** `$V cli -- watch --interval 10s --count 2 --policy
-  @RUN_DIR@/c.toml --state-dir @STATE@`. Exit 0; each line ends with `growth ...` and `gateway ok`, the first with `3 measurement
-  record(s) recorded`. `$V state after-growth` lists a `g-` segment
-  under `./samples/` with mode `-rw-------`. Its records hold the label `fx`, the total and the
+  @RUN_DIR@/c.toml --state-dir @STATE@`. Exit 0; each sample line contains `growth ...` and
+  ends with `gateway ok`. One of the two lines says `3 measurement record(s) recorded`:
+  the walk runs in the background and is recorded with the first sample taken after it
+  completes, which is usually the first line but may be the second. `$V state after-growth`
+  lists a `g-` segment under `./samples/` with mode `-rw-------`. Its records hold the label `fx`, the total and the
   subdirectories `a` and `b` (not `link`), and no path or probe address (`grep -r "$RD"` and
   `grep -r 127.0.0.1` over the state directory find nothing). The sample records hold `probe`
   with outcome, status, latency and reason only.
