@@ -43,6 +43,10 @@ type HostCollector struct {
 	// Agents collects the agent-process view; nil leaves Sample.Agents
 	// absent.
 	Agents *AgentCollector
+	// Probe is the configured loopback health probe; nil means no network
+	// access at all (FR-033). It runs beside the sample, outside its time
+	// budget, within its own timeout.
+	Probe *ProbeConfig
 
 	mu       sync.Mutex
 	inFlight map[string]bool // groups whose previous call has not returned yet
@@ -53,6 +57,14 @@ const (
 	helperMaxOut  = 256 << 10
 	reasonBudget  = "time budget"
 )
+
+// ProbeConfig is a validated probe address and timeout. Do defaults to
+// ProbeHealth (replaceable in tests).
+type ProbeConfig struct {
+	URL     string
+	Timeout time.Duration
+	Do      func(ctx context.Context, url string, timeout time.Duration) ProbeResult
+}
 
 // group is one independently collected part of a sample.
 type group struct {
@@ -73,6 +85,15 @@ func (c *HostCollector) Collect(ctx context.Context) Sample {
 		platform += "/" + src.GOARCH
 	}
 	s := Sample{Time: src.Now().UTC(), Platform: platform, CPUs: src.CPUs()}
+	var probed chan ProbeResult
+	if pc := c.Probe; pc != nil {
+		do := pc.Do
+		if do == nil {
+			do = ProbeHealth
+		}
+		probed = make(chan ProbeResult, 1)
+		go func(ctx context.Context) { probed <- do(ctx, pc.URL, pc.Timeout) }(ctx)
+	}
 	groups := c.groups()
 	ctx, cancel := context.WithTimeout(ctx, c.Budget)
 	defer cancel()
@@ -156,6 +177,10 @@ drain:
 		g.miss(&s, reasonBudget)
 	}
 	finishShares(&s)
+	if probed != nil {
+		r := <-probed // bounded by the probe's own timeout
+		s.Probe = &r
+	}
 	return s
 }
 

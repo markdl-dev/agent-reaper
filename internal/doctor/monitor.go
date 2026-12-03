@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
 	"time"
@@ -21,6 +22,12 @@ var MonitorHelpers = []string{"vm_stat", "iostat", "zprint"}
 // monitoring helpers and the monitoring history (spec 003 FR-042). It writes
 // nothing: history is opened read-only and never created.
 func monitorCapabilities(ctx context.Context, pr Probes, add func(string, string, string), stateDir string) {
+	growthCapabilities(pr, add)
+	if pr.ProbeAddress == "" {
+		add("monitor-probe", Available, "not configured (no network access)")
+	} else {
+		add("monitor-probe", Available, fmt.Sprintf("configured %s (timeout %s); not contacted by doctor", pr.ProbeAddress, pr.ProbeTimeout))
+	}
 	if pr.MonitorSample != nil {
 		s := pr.MonitorSample(ctx)
 		var missing []string
@@ -103,4 +110,47 @@ func monitorCapabilities(ctx context.Context, pr Probes, add func(string, string
 			add("monitor-history", Available, "history directory and segments present and private: "+st.Path())
 		}
 	}
+}
+
+// growthCapabilities reports each growth target's path as it is now: an
+// existing directory (measurable) or not. It only lstats the root and never
+// walks or follows anything (spec 003 contracts/cli.md monitor-growth).
+func growthCapabilities(pr Probes, add func(string, string, string)) {
+	if len(pr.Growth) == 0 {
+		add("monitor-growth", Available, "no growth targets configured")
+		return
+	}
+	bad := 0
+	for _, g := range pr.Growth {
+		name := "monitor-growth:" + g.Label
+		fi, err := os.Lstat(g.Path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			add(name, Unavailable, "path does not exist (measured as absent)")
+		case err != nil:
+			add(name, Unavailable, "path cannot be inspected: "+errReason(err))
+		case fi.Mode()&fs.ModeSymlink != 0:
+			add(name, Unavailable, "path is a symbolic link (never followed; measured as error)")
+		case !fi.IsDir():
+			add(name, Unavailable, "path is not a directory (measured as error)")
+		default:
+			add(name, Available, "existing directory; watch measures it every growth_interval")
+			continue
+		}
+		bad++
+	}
+	if bad == 0 {
+		add("monitor-growth", Available, fmt.Sprintf("%d target(s) configured, all existing directories", len(pr.Growth)))
+	} else {
+		add("monitor-growth", Partial, fmt.Sprintf("%d target(s) configured, %d not measurable now", len(pr.Growth), bad))
+	}
+}
+
+// errReason is an error's cause without the path it names.
+func errReason(err error) string {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return pe.Err.Error()
+	}
+	return err.Error()
 }

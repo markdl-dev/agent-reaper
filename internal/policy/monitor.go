@@ -3,7 +3,11 @@ package policy
 import (
 	"fmt"
 	"math"
+	"net/netip"
+	"net/url"
 	"path"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -29,8 +33,34 @@ type Monitor struct {
 	Thresholds Thresholds
 	// Filesystems are monitored in addition to the home directory's.
 	Filesystems []MonitorFilesystem
+	// Growth targets are measured by watch only (FR-031, FR-032). There are
+	// no default targets.
+	GrowthInterval time.Duration
+	GrowthTimeout  time.Duration
+	Growers        int
+	Growth         []GrowthTarget
+	// OpenClaw is the optional loopback health probe; nil means no probe and
+	// no network access at all (FR-033).
+	OpenClaw *OpenClaw
 
 	nonDefault []string
+}
+
+// GrowthTarget is a configured directory whose growth is measured
+// (data-model.md GrowthTarget).
+type GrowthTarget struct {
+	Label     string // GrowthTarget.label: unique, [A-Za-z0-9._-]{1,64}
+	Path      string // GrowthTarget.path: absolute (after ExpandHome), cleaned
+	Pattern   string // GrowthTarget.pattern: one path component, "*" only wildcard; "" = none
+	AlertSize int64  // GrowthTarget.alert_size: bytes
+}
+
+// OpenClaw is the validated loopback probe (FR-034). URL is the canonical,
+// credential-free address: http, 127.0.0.1 or [::1], an explicit port and
+// /healthz or /readyz.
+type OpenClaw struct {
+	URL     string
+	Timeout time.Duration
 }
 
 // Thresholds are the host alert thresholds (spec FR-018).
@@ -102,6 +132,9 @@ func defaultMonitor() Monitor {
 		MaxGap:         5 * time.Minute,
 		Top:            5,
 		FDCap:          100,
+		GrowthInterval: 6 * time.Hour,
+		GrowthTimeout:  time.Minute,
+		Growers:        3,
 		Thresholds: Thresholds{
 			LoadPerCPUWarning: 2.0, LoadPerCPUCritical: 4.0,
 			MemoryAvailableWarning: 0.10, MemoryAvailableCritical: 0.05, MemoryCompressedShare: 0.50,
@@ -138,6 +171,18 @@ type fileFilesystem struct {
 	FillRateWarning   *int64  `toml:"fill_rate_warning"`
 }
 
+type fileGrowth struct {
+	Label    *string  `toml:"label"`
+	Path     *string  `toml:"path"`
+	Pattern  *string  `toml:"pattern"`
+	AlertGiB *float64 `toml:"alert_gib"`
+}
+
+type fileOpenClaw struct {
+	HealthURL *string `toml:"health_url"`
+	Timeout   *string `toml:"timeout"`
+}
+
 type fileMonitor struct {
 	Interval       *string          `toml:"interval"`
 	SampleBudget   *string          `toml:"sample_budget"`
@@ -151,8 +196,13 @@ type fileMonitor struct {
 	MaxGap         *string          `toml:"max_gap"`
 	Top            *int             `toml:"top"`
 	FDCap          *int             `toml:"fd_cap"`
+	GrowthInterval *string          `toml:"growth_interval"`
+	GrowthTimeout  *string          `toml:"growth_timeout"`
+	Growers        *int             `toml:"growers"`
 	Thresholds     fileThresholds   `toml:"thresholds"`
 	Filesystem     []fileFilesystem `toml:"filesystem"`
+	Growth         []fileGrowth     `toml:"growth"`
+	OpenClaw       *fileOpenClaw    `toml:"openclaw"`
 }
 
 // monParser validates [monitor] values and records the non-default ones.
@@ -256,6 +306,9 @@ func (p *Policy) applyMonitor(f fileMonitor) error {
 	mp.check(m.MaxGap <= m.Persistence, "monitor.max_gap must not exceed monitor.persistence")
 	mp.integer(f.Top, "top", 1, 50, &m.Top)
 	mp.integer(f.FDCap, "fd_cap", 0, 1000, &m.FDCap)
+	mp.dur(f.GrowthInterval, "growth_interval", time.Hour, 168*time.Hour, &m.GrowthInterval)
+	mp.dur(f.GrowthTimeout, "growth_timeout", time.Second, 15*time.Minute, &m.GrowthTimeout)
+	mp.integer(f.Growers, "growers", 1, 20, &m.Growers)
 
 	th, ft := &m.Thresholds, f.Thresholds
 	mp.num(ft.LoadPerCPUWarning, "load_per_cpu_warning", 0.1, 64, &th.LoadPerCPUWarning)
@@ -332,7 +385,164 @@ func (p *Policy) applyMonitor(f fileMonitor) error {
 		}
 		mp.nd = append(mp.nd, desc)
 	}
+	labels := map[string]bool{}
+	for i, fg := range f.Growth {
+		g, err := growthTarget(fg, i)
+		if err != nil {
+			return err
+		}
+		if labels[g.Label] {
+			return errf("monitor.growth[%d]: duplicate label %s", i, g.Label)
+		}
+		labels[g.Label] = true
+		m.Growth = append(m.Growth, g)
+		desc := fmt.Sprintf("growth=%s path=%s", g.Label, g.Path)
+		if g.Pattern != "" {
+			desc += " pattern=" + g.Pattern
+		}
+		mp.nd = append(mp.nd, desc+fmt.Sprintf(" alert_size=%d", g.AlertSize))
+	}
+	if len(m.Growth) > 0 && m.Retention < 2*m.GrowthInterval {
+		// The latest measurement's baseline is the previous one, which is up
+		// to 2 × growth_interval old when the next replaces it; shorter
+		// retention would prune it and lose the growth reading.
+		return errf("monitor.retention (%s) must be at least twice monitor.growth_interval (%s) when growth targets are configured",
+			m.Retention, m.GrowthInterval)
+	}
+	if f.OpenClaw != nil {
+		oc, err := openClaw(*f.OpenClaw)
+		if err != nil {
+			return err
+		}
+		m.OpenClaw = &oc
+		mp.nd = append(mp.nd, fmt.Sprintf("openclaw=%s timeout=%s", oc.URL, oc.Timeout))
+	}
 	m.nonDefault = mp.nd
 	p.Monitor = m
 	return nil
+}
+
+var growthLabel = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+// Bounds of GrowthTarget.alert_size, in GiB (contracts/policy.md).
+const (
+	minAlertGiB     = 0.001
+	maxAlertGiB     = 102400
+	defaultAlertGiB = 5
+)
+
+// growthTarget validates one [[monitor.growth]] entry (data-model.md
+// GrowthTarget.label, .path, .pattern and .alert_size).
+func growthTarget(fg fileGrowth, i int) (GrowthTarget, error) {
+	what := fmt.Sprintf("monitor.growth[%d]", i)
+	if fg.Label == nil || !growthLabel.MatchString(*fg.Label) {
+		return GrowthTarget{}, errf("%s: label must match [A-Za-z0-9._-]{1,64}", what)
+	}
+	raw := ""
+	if fg.Path != nil {
+		raw = *fg.Path
+	}
+	p, err := monitorPath(raw, what)
+	if err != nil {
+		return GrowthTarget{}, err
+	}
+	g := GrowthTarget{Label: *fg.Label, Path: p, AlertSize: defaultAlertGiB << 30}
+	if fg.Pattern != nil {
+		if err := checkPattern(*fg.Pattern); err != nil {
+			return GrowthTarget{}, errf("%s: pattern %v", what, err)
+		}
+		g.Pattern = *fg.Pattern
+	}
+	if fg.AlertGiB != nil {
+		v := *fg.AlertGiB
+		if math.IsNaN(v) || v < minAlertGiB || v > maxAlertGiB {
+			return GrowthTarget{}, errf("%s: alert_gib must be between %g and %d", what, minAlertGiB, maxAlertGiB)
+		}
+		g.AlertSize = int64(v * (1 << 30))
+	}
+	return g, nil
+}
+
+// checkPattern accepts a single path component in which "*" is the only
+// wildcard (FR-031, research R10).
+func checkPattern(p string) error {
+	switch {
+	case p == "" || p == "." || p == "..":
+		return fmt.Errorf("must name one path component")
+	case strings.ContainsAny(p, "/"):
+		return fmt.Errorf("must be a single path component (no /)")
+	case strings.ContainsAny(p, "?[\\"):
+		return fmt.Errorf("supports only the * wildcard (?, [ and \\ are not allowed)")
+	case strings.ContainsFunc(p, func(r rune) bool { return r < 0x20 || r == 0x7f }):
+		return fmt.Errorf("must not contain control characters")
+	}
+	return nil
+}
+
+// Probe paths and timeout bounds (FR-034, FR-035).
+const (
+	minProbeTimeout     = 100 * time.Millisecond
+	maxProbeTimeout     = 10 * time.Second
+	defaultProbeTimeout = 2 * time.Second
+)
+
+var (
+	loopback4 = netip.MustParseAddr("127.0.0.1")
+	loopback6 = netip.MustParseAddr("::1")
+)
+
+// openClaw validates the probe address with parsing only (net/url,
+// net/netip): no name is ever resolved. Errors name the scheme, host, port
+// and path, never userinfo, a query or the raw input (FR-034).
+func openClaw(f fileOpenClaw) (OpenClaw, error) {
+	const what = "monitor.openclaw.health_url"
+	if f.HealthURL == nil {
+		return OpenClaw{}, errf("%s is required when [monitor.openclaw] is present", what)
+	}
+	u, err := url.Parse(*f.HealthURL)
+	if err != nil {
+		// url.Parse errors quote the input, which may hold credentials.
+		return OpenClaw{}, errf("%s is not a valid URL", what)
+	}
+	safe := u.Scheme + "://" + u.Host + u.EscapedPath() // u.Host excludes userinfo
+	switch {
+	case u.User != nil:
+		return OpenClaw{}, errf("%s must not contain credentials (%s)", what, safe)
+	case u.Scheme != "http" || !strings.HasPrefix(*f.HealthURL, "http://"):
+		return OpenClaw{}, errf("%s must use plain http (%s)", what, safe)
+	case u.Opaque != "":
+		return OpenClaw{}, errf("%s must be an absolute http URL", what)
+	case u.RawQuery != "" || u.ForceQuery:
+		return OpenClaw{}, errf("%s must not contain a query (%s)", what, safe)
+	case u.Fragment != "" || strings.Contains(*f.HealthURL, "#"):
+		return OpenClaw{}, errf("%s must not contain a fragment (%s)", what, safe)
+	}
+	host, port := u.Hostname(), u.Port()
+	n, err := strconv.Atoi(port)
+	if port == "" || err != nil || n < 1 || n > 65535 {
+		return OpenClaw{}, errf("%s must name an explicit port from 1 to 65535 (%s)", what, safe)
+	}
+	// Only these exact spellings: another spelling of a loopback address
+	// (0:0:0:0:0:0:0:1, a zone, a mapped address) is rejected, not normalized.
+	var addr netip.Addr
+	switch host {
+	case "127.0.0.1", "localhost": // localhost is the IPv4 loopback, never resolved
+		addr = loopback4
+	case "::1":
+		addr = loopback6
+	default:
+		return OpenClaw{}, errf("%s host must be 127.0.0.1, [::1] or localhost (%s)", what, safe)
+	}
+	if u.EscapedPath() != u.Path || (u.Path != "/healthz" && u.Path != "/readyz") {
+		return OpenClaw{}, errf("%s path must be exactly /healthz or /readyz (%s)", what, safe)
+	}
+	oc := OpenClaw{URL: "http://" + netip.AddrPortFrom(addr, uint16(n)).String() + u.Path, Timeout: defaultProbeTimeout}
+	if f.Timeout != nil {
+		d, err := time.ParseDuration(*f.Timeout)
+		if err != nil || d < minProbeTimeout || d > maxProbeTimeout {
+			return OpenClaw{}, errf("monitor.openclaw.timeout must be a duration between %s and %s", minProbeTimeout, maxProbeTimeout)
+		}
+		oc.Timeout = d
+	}
+	return oc, nil
 }

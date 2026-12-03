@@ -463,7 +463,7 @@ increment, phases are grouped by user story:
 
 **Independent test**: e2e T049.
 
-- [ ] T043 [P] [US3] Write failing tests in `internal/policy/monitor_test.go` for
+- [x] T043 [P] [US3] Write failing tests in `internal/policy/monitor_test.go` for
   `[[monitor.growth]]` and the growth keys:
   - label uniqueness and pattern `[A-Za-z0-9._-]{1,64}`;
   - path rules;
@@ -472,10 +472,10 @@ increment, phases are grouped by user story:
   - `alert_gib` bounds;
   - `growth_interval`, `growth_timeout` and `growers` bounds;
   - no default targets.
-- [ ] T044 [US3] Implement the growth policy keys in `internal/policy/monitor.go`, per
+- [x] T044 [US3] Implement the growth policy keys in `internal/policy/monitor.go`, per
   `data-model.md` GrowthTarget.label, GrowthTarget.path, GrowthTarget.pattern and
   GrowthTarget.alert_size.
-- [ ] T045 [P] [US3] Write failing walker tests in `internal/monitor/growth_test.go`:
+- [x] T045 [P] [US3] Write failing walker tests in `internal/monitor/growth_test.go`:
   - allocated size within ±1% of the fixture's known blocks;
   - a hard link is counted once;
   - a symlink root gives `error` and is not followed;
@@ -488,9 +488,13 @@ increment, phases are grouped by user story:
   - a deadline gives `timeout`;
   - entries vanishing mid-walk are tolerated;
   - no regular file is ever opened.
-- [ ] T046 [US3] Implement the walker in `internal/monitor/growth.go` (research R10), with
+  As built: other-filesystem exclusion is proven through the walker's stat seam
+  (`TestGrowthOtherDeviceSkipped`); `TestGrowthOtherDeviceReal` runs only when
+  `AGENT_REAPER_TEST_MOUNT` names a disposable tree with a mount point, and is otherwise skipped
+  with that reason. Added: a directory swapped for a symlink mid-walk is not followed.
+- [x] T046 [US3] Implement the walker in `internal/monitor/growth.go` (research R10), with
   display-sanitized labels and subdirectory names.
-- [ ] T047 [P] [US3] Write failing tests:
+- [x] T047 [P] [US3] Write failing tests:
   - in `internal/monitor/growth_sched_test.go`:
     - targets become due by `growth_interval`;
     - they are measured oldest first, one at a time, by a goroutine that never delays the
@@ -502,7 +506,11 @@ increment, phases are grouped by user story:
     - the top growers are listed;
   - in `internal/history/history_test.go`: `g-` segments are appended in the same recording step
     and are pruned by retention only.
-- [ ] T048 [US3] Implement growth scheduling, recording and display:
+  As built: the same-step append is `TestRecorderAppendsGrowthWithSample`
+  (`internal/monitor/growth_sched_test.go`), since the recorder owns the locked step; retention-only
+  pruning of `g-` segments was already covered by `TestPruneRetentionAndCap` in
+  `internal/history/history_test.go`.
+- [x] T048 [US3] Implement growth scheduling, recording and display:
   - the scheduler and baselines in `internal/monitor/growth_sched.go`;
   - the growth series in `internal/history/segment.go`, with records per `data-model.md` Growth
     record.v, Growth record.type, Growth record.time, Growth record.label, Growth record.subdir,
@@ -512,7 +520,7 @@ increment, phases are grouped by user story:
   - display of the last values and ages in `internal/report/status.go` and
     `internal/report/watch.go`;
   - `status` never walks.
-- [ ] T049 [P] [US3] Write e2e tests in `test/e2e/growth_test.go`:
+- [x] T049 [P] [US3] Write e2e tests in `test/e2e/growth_test.go`:
   - `TestGrowthFixture`: seed history with a baseline 25 h old through recorded `g-` lines
     written by a test helper in the history format; grow the fixture by more than its alert
     size; run `watch --count 1`; then `status` shows `warning` with a correct delta.
@@ -521,6 +529,9 @@ increment, phases are grouped by user story:
   - `TestGrowthRedaction`: a target label and subdirectory name carrying planted secret-shaped
     strings and terminal escape sequences are redacted and sanitized in output and history
     (SC-008, FR-044).
+  As built: `TestGrowthFixture` runs `watch --count 2` (the measurement runs beside sampling and
+  is recorded with the next recorded sample), and its fixture includes a symlink to a larger
+  outside tree that must not count.
 
 ## Phase 9: User Story 5 — Optional OpenClaw gateway health (P3)
 
@@ -528,7 +539,7 @@ increment, phases are grouped by user story:
 
 **Independent test**: e2e T053.
 
-- [ ] T050 [P] [US5] Write failing tests in `internal/policy/monitor_test.go` for
+- [x] T050 [P] [US5] Write failing tests in `internal/policy/monitor_test.go` for
   `[monitor.openclaw]`. Reject:
   - `https`;
   - a non-loopback host (including `127.0.0.2`, `0.0.0.0`, a hostname or an IPv4-mapped form);
@@ -539,7 +550,7 @@ increment, phases are grouped by user story:
   - a timeout outside 100 ms to 10 s.
 
   Accept `localhost`, which is rewritten to `127.0.0.1` without name resolution.
-- [ ] T051 [P] [US5] Write failing tests in `internal/monitor/probe_test.go`, against a local
+- [x] T051 [P] [US5] Write failing tests in `internal/monitor/probe_test.go`, against a local
   `httptest` server on `127.0.0.1`:
   - a 2xx response is `ok`, with latency;
   - a 500 response is `critical`;
@@ -550,7 +561,7 @@ increment, phases are grouped by user story:
   - the server sees no `Authorization` or `Cookie` header;
   - `HTTP_PROXY`/`http_proxy` in the environment are ignored;
   - the dial guard refuses non-loopback addresses.
-- [ ] T052 [US5] Implement the probe:
+- [x] T052 [US5] Implement the probe:
   - address validation in `internal/policy/monitor.go`, using `net/url` and `net/netip` (parsing
     only);
   - the client in `internal/monitor/probe.go` (research R11);
@@ -563,20 +574,22 @@ increment, phases are grouped by user story:
   - history records only outcome, status, latency and the reason category;
   - the output line naming the address and timeout, in `internal/report/status.go`;
   - history stores no body.
-- [ ] T053 [P] [US5] Write e2e test `TestProbeFixture` in `test/e2e/probe_test.go`:
+- [x] T053 [P] [US5] Write e2e test `TestProbeFixture` in `test/e2e/probe_test.go`:
   - a local fixture server covers each outcome;
   - an invalid address in the policy gives exit 4 and the server receives 0 requests;
   - with the probe removed, `TestNoNetworkByDefault` still holds;
   - the output line names the address and timeout;
   - history contains no body, no address and no free-form error text;
   - planted secret-shaped text in a response body never appears in output or history (SC-008).
+  As built: the invalid-address cases are `TestProbeInvalidAddressRefused` (exit 4 for `status`
+  and `watch`, no credential echo, 0 requests).
 
 ## Phase 10: Increment C polish
 
-- [ ] T054 [P] Write tests, then the implementation, for the doctor checks `monitor-growth` and
+- [x] T054 [P] Write tests, then the implementation, for the doctor checks `monitor-growth` and
   `monitor-probe` (not contacted), in `internal/doctor/monitor_test.go` and
   `internal/doctor/monitor.go`. Document growth targets and the probe in `README.md`.
-- [ ] T055 Increment C verification: the same commands as T030. Record the results in
+- [x] T055 Increment C verification: the same commands as T030. Record the results in
   `specs/003-resource-monitoring/verification.md` under "Increment C".
 
 ---

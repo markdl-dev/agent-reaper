@@ -414,3 +414,48 @@ func TestRolledCrashTailAndBlankLines(t *testing.T) {
 		t.Fatalf("blank line: damaged %d", got.Damaged)
 	}
 }
+
+// A batch is written with one write and one flush per segment, not one per
+// line, rolling over at the segment size like single appends.
+func TestAppendBatchFlushesOncePerSegment(t *testing.T) {
+	state, _ := stateDir(t)
+	s := mustWrite(t, state)
+	var syncs int
+	orig := fsyncFD
+	fsyncFD = func(fd int) error { syncs++; return orig(fd) }
+	t.Cleanup(func() { fsyncFD = orig })
+	lines := make([][]byte, 3000)
+	for i := range lines {
+		lines[i] = []byte(fmt.Sprintf(`{"g":%d}`, i))
+	}
+	n, err := s.AppendBatch(SeriesGrowth, day0, lines)
+	if err != nil || n != len(lines) {
+		t.Fatalf("AppendBatch = %d, %v", n, err)
+	}
+	if syncs > 2 { // the new segment's file and its directory
+		t.Fatalf("%d flushes for one batch", syncs)
+	}
+	// A batch larger than a segment rolls over; every line is readable in order.
+	big := make([][]byte, 50)
+	for i := range big {
+		big[i] = []byte(fmt.Sprintf(`{"b":%d,"pad":"%s"}`, i, strings.Repeat("x", 100<<10)))
+	}
+	if n, err := s.AppendBatch(SeriesGrowth, day0, big); err != nil || n != len(big) {
+		t.Fatalf("big AppendBatch = %d, %v", n, err)
+	}
+	if got := names(t, filepath.Join(state, DirName)); strings.Join(got, ",") != "g-20261120-0001.jsonl,g-20261120-0002.jsonl" {
+		t.Fatalf("segments = %v", got)
+	}
+	r, err := Open(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	got, err := r.Read(SeriesGrowth, day0)
+	if err != nil || len(got.Lines) != len(lines)+len(big) || got.Damaged != 0 || !strings.HasPrefix(string(got.Lines[len(got.Lines)-1]), `{"b":49,`) {
+		t.Fatalf("read %d lines, damaged %d, %v", len(got.Lines), got.Damaged, err)
+	}
+	if _, err := s.AppendBatch(SeriesGrowth, day0, [][]byte{[]byte("ok"), []byte("two\nlines")}); err == nil {
+		t.Fatal("a batch with an invalid line was accepted")
+	}
+}

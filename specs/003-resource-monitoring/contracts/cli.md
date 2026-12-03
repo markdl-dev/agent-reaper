@@ -60,8 +60,10 @@ AGENTS    claude-code 14 procs, 3 sessions, 3.1 GiB | codex 2 procs, 1 sessions,
             the runaways category is in report mode; it must be in plan or apply mode for a plan to include it
             meets the runaway-candidate conditions on this sample; plan re-checks it over its own stability window
           high CPU (not persistent, not a runaway flag): node (pid 5150) 1.40 cores [cpu ≥ 90%]
-GROWTH    caches  12.4 GiB  +5.6 GiB in 26h   WARNING             (increment C)
-GATEWAY   GET http://127.0.0.1:<port>/healthz (timeout 2s): ok 4 ms (increment C)
+GROWTH    caches  12.4 GiB  +5.6 GiB in 26h (measured 1h0m0s ago)    warning
+            largest growers: node +2.0 GiB, …
+          young  1.0 GiB  growth: insufficient history (measured …)   unknown
+GATEWAY   loopback GET http://127.0.0.1:<port>/healthz (timeout 2s): ok, HTTP 200, 4 ms  ok
 RECENT ALERTS  <time> fs.free:<fs-key> ok→warning (14.8% < 15%) …
 Effective non-default monitoring settings: …
 ```
@@ -71,8 +73,10 @@ values print `n/a (<reason>)` and are left out of the overall state.
 
 ## `watch` output
 
-- **Text**: one line per sample with the time, overall state, short metric summary, and
-  `[not recorded: <reason>]` where applicable. Each recorded alert event follows on an indented
+- **Text**: one line per sample with the time, overall state, short metric summary,
+  `agents N flagged`, `growth N warning` (plus how many growth records this sample recorded)
+  when growth targets are configured, `gateway ok` or `gateway critical (<reason>)` when the
+  probe is configured, and `[not recorded: <reason>]` where applicable. Each recorded alert event follows on an indented
   line, marked `(suppressed)` where applicable.
 - **JSON**: one object per line, `{"v":1,"type":"watch-sample","recorded":bool,"reason":…,"sample":…,"derived":…,"states":…,"events":[…]}`.
 
@@ -93,9 +97,16 @@ values print `n/a (<reason>)` and are left out of the overall state.
   "states": {"<subject>": {"state": "ok|warning|critical|unknown|not_applicable",
                            "tier": "…", "value": …, "threshold": …}},
   "events": [ … the most recent recorded events within the history window (up to 20) … ],
-  "settings": {"non_default": { … }}
+  "settings": {"non_default": { … }},
+  "growth": [{"label": "…", "alert_size": 0,
+              "total": {"size": Value, "status": "…", "measured": "…", "delta": Value, "baseline_age": 0},
+              "subdirs": [ … ], "growers": [ … ]}]
 }
 ```
+
+`growth` is present only when growth targets are configured. `sample.probe` is present only when
+the probe is configured, with `address`, `timeout` (seconds), `outcome`, `http_status`, `latency`
+and `reason`.
 
 ## `doctor` additions
 
@@ -105,6 +116,7 @@ Each check line reports `available`, `partial` or `unavailable`, with a reason.
 - `monitor-helper:vm_stat`, `monitor-helper:zprint`, `monitor-helper:iostat` (darwin only).
 - `monitor-history`: whether the history directory exists and passes its checks. Read-only.
 - `monitor-growth`: the number of configured targets, and whether each path is currently an
-  existing directory and not a symlink. Increment C.
-- `monitor-probe`: `configured <address>` or `not configured`. The probe is never contacted.
-  Increment C.
+  existing directory and not a symlink, with one `monitor-growth:<label>` line per target. Only
+  the root is inspected (lstat); nothing is walked and the path is not printed.
+- `monitor-probe`: `configured <address> (timeout <t>); not contacted by doctor`, or
+  `not configured (no network access)`. The probe is never contacted.

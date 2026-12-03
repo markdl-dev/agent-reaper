@@ -138,14 +138,66 @@ func TestNoSignallingOutsideAllowedFiles(t *testing.T) {
 	}
 }
 
-func TestNoNetworkImports(t *testing.T) {
-	for _, f := range productFiles(t) {
+// netAllowed lists the only files that may import a network package, and
+// which ones (spec 003 FR-033…FR-036, research R11): the loopback probe
+// client, and the policy parser that validates its address by parsing only.
+var netAllowed = map[string]map[string]bool{
+	"internal/monitor/probe.go":  {"net": true, "net/http": true},
+	"internal/policy/monitor.go": {"net/url": true, "net/netip": true},
+}
+
+// networkViolations lists every import of net or net/... outside netAllowed.
+func networkViolations(files []file) []string {
+	var out []string
+	for _, f := range files {
 		for _, im := range f.ast.Imports {
 			path, _ := strconv.Unquote(im.Path.Value)
-			if path == "net" || strings.HasPrefix(path, "net/") {
-				t.Errorf("%s imports %s; this feature must not access the network (FR-046)", f.rel, path)
+			if (path == "net" || strings.HasPrefix(path, "net/")) && !netAllowed[f.rel][path] {
+				out = append(out, f.rel+" imports "+path)
 			}
 		}
+	}
+	return out
+}
+
+func TestNoNetworkImports(t *testing.T) {
+	for _, v := range networkViolations(productFiles(t)) {
+		t.Errorf("%s; only the loopback probe may access the network (FR-033, FR-046)", v)
+	}
+}
+
+// The amended guard still rejects network imports in any other file, and
+// any other network package in the two allowed files.
+func TestNoNetworkImportsSelfTest(t *testing.T) {
+	plant := func(rel, src string) file {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, rel, src, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return file{rel: rel, ast: f, fset: fset}
+	}
+	files := []file{
+		plant("internal/monitor/probe.go", "package monitor\nimport (\n_ \"net\"\n_ \"net/http\"\n)\n"),
+		plant("internal/policy/monitor.go", "package policy\nimport (\n_ \"net/url\"\n_ \"net/netip\"\n)\n"),
+		plant("internal/monitor/collector.go", "package monitor\nimport _ \"net\"\n"),
+		plant("internal/monitor/probe_extra.go", "package monitor\nimport _ \"net/http\"\n"),
+		plant("internal/policy/policy.go", "package policy\nimport _ \"net/url\"\n"),
+		plant("internal/monitor/probe.go", "package monitor\nimport _ \"net/smtp\"\n"),
+		plant("internal/policy/monitor.go", "package policy\nimport n \"net/http\"\nvar _ = n.Get\n"),
+		plant("internal/cli/x.go", "package cli\nimport _ \"net/http/httptest\"\n"),
+	}
+	got := networkViolations(files)
+	want := []string{
+		"internal/monitor/collector.go imports net",
+		"internal/monitor/probe_extra.go imports net/http",
+		"internal/policy/policy.go imports net/url",
+		"internal/monitor/probe.go imports net/smtp",
+		"internal/policy/monitor.go imports net/http",
+		"internal/cli/x.go imports net/http/httptest",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("violations =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 

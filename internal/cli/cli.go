@@ -411,6 +411,10 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			// and monitored filesystems (spec 003 FR-042).
 			home, _ := os.UserHomeDir()
 			pr.HistoryWindow = monitor.HistoryWindow(pol)
+			pr.Growth = monitor.GrowthTargets(pol)
+			if oc := pol.Monitor.OpenClaw; oc != nil {
+				pr.ProbeAddress, pr.ProbeTimeout = oc.URL, oc.Timeout
+			}
 			pr.MonitorSample = func(ctx context.Context) monitor.Sample {
 				c := &monitor.HostCollector{Src: newSources(), Budget: pol.Monitor.SampleBudget, Filesystems: monitor.FSTargets(pol, home)}
 				return c.Collect(ctx)

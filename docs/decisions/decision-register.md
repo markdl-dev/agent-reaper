@@ -46,6 +46,7 @@ resolution arguments live with each review.
 | DR-014 | 2026-12-01 | governance | Binding documentation check after every pull-request merge (constitution v1.3.0) | Mark explicit | approved | n/a |
 | DR-015 | 2026-12-01 | verification | Project verification skill `verify-agent-reaper`, checked after every merge | Mark explicit | verified (PR #26) | n/a |
 | DR-016 | 2026-12-02 | F03 increment B | Agent-process view: membership, threshold comparison, alerting and what is recorded | Delegated project choice | verified (PR #28) | n/a |
+| DR-017 | 2026-12-02 | F03 increment C | Growth targets and the loopback probe: what is recorded, when, and how addresses are checked | Delegated project choice | implementing | n/a |
 
 ## Entries
 
@@ -419,3 +420,83 @@ resolution arguments live with each review.
 - **Revisit if:** F02 changes its threshold comparison, or operators find per-process subjects
   too noisy.
 
+### DR-017 — Growth targets and the loopback probe (F03 increment C)
+
+- **Trigger and evidence:** implementing FR-031…FR-036 (tasks T043–T054) left choices the spec
+  does not settle.
+- **Decision and rationale:**
+  - Growth records: a pattern target records its total and one record per matching immediate
+    subdirectory, all with the measurement's start time. A hard-linked file shared by two
+    subdirectories counts once, in the first one walked. A failed measurement is one record with
+    its status and no size. Records hold a definition hash of path and pattern, never the path.
+  - Scheduling: one goroutine in `watch` measures due targets one at a time, never-measured
+    first and then oldest first. A measurement is due when its last one, of any status, is at
+    least `growth_interval` old, so a failing target is not retried at every sample. Completed
+    measurements wait until the next recorded sample; if that sample is not recorded (for
+    example a busy lock), they wait for the one after. Growth lines are appended before the
+    sample line in the same locked step.
+  - Validation: growth lines are validated on read like sample records. An invalid or damaged
+    growth line stops recording until it is inspected, as for samples (constitution Principle
+    I).
+  - Alerting: each target is a `growth:` subject, warning at or over the alert size. A matched
+    subdirectory is a subject only while its growth is not clear of the alert size or it is
+    already in a warning tier (so it still recovers through `clear_samples`), at most 32 per
+    target with warning tiers first. Every observed subject is stored in the state recorded
+    with each sample, and a pattern can match thousands of directories; without a bound one
+    sample could exceed the 1 MiB history line limit and stop recording. A warning
+    subdirectory missing from the latest successful measurement gets a recovery observation, so
+    it clears through `clear_samples` with a recovery event; when the target's latest
+    measurement failed it is unreadable and keeps its tier, like agent subjects. Stale alert
+    state (FR-023) is not used to choose or carry growth subjects.
+  - Recording: a sample or growth line longer than the history line limit is refused before
+    anything is written, so growth is never recorded without its sample and stays pending. A
+    step's growth lines are appended as one batch, with one write and one flush per segment, so
+    a pattern matching thousands of subdirectories does not hold the state lock for thousands
+    of flushes. Baselines are looked up per series from an index built once per view. If the
+    sample append fails after its growth lines were written (for example an I/O error), the
+    growth stays recorded and is evaluated with the next recorded sample; it is not requeued,
+    which would duplicate it. Two appends to two files cannot be made atomic without a journal
+    or a single combined series, left as a follow-up if such failures are seen.
+  - Retention: with growth targets configured, `retention` must be at least twice
+    `growth_interval`. The latest measurement's baseline is the previous one, up to
+    2 × `growth_interval` old when the next replaces it; shorter retention would prune it and
+    drop the growth reading (and any warning) without recovery. Alternative rejected: keeping
+    growth segments past retention, which would break the retention promise.
+  - Identities: a label changed by redaction gets `#` and 8 characters of the definition hash
+    (never derived from the label itself). Subdirectories whose names sanitize alike are merged
+    into one record with their summed size; a numbered suffix would move to another directory
+    when one disappears, and a hash of the raw name would let a guess be confirmed.
+  - Time limit: each walk runs in its own goroutine. At the target's time limit the runner
+    records `timeout` and moves on even when a filesystem call is blocked in the kernel (for
+    example on an unresponsive network filesystem), which no context can interrupt. While that
+    walk has not returned, the target records `timeout` again without starting a second walk,
+    so at most one abandoned walk exists per target. A walk that returns only after its limit
+    is a timeout too, never a size. Growth and the gateway probe are not host metrics, so neither makes the
+    overall state unknown. The probe is one categorical subject, `probe`, critical when not
+    healthy.
+  - Display: status JSON gains a `growth` array (label, alert size, total, subdirectories and
+    the largest growers). Text status also lists a subdirectory kept in a warning tier that is
+    not in the latest measurement ("not in the latest measurement"), and the watch line counts
+    a target when its total or any subdirectory warns. `history.in_progress` covers the growth
+    series too. `sample.probe` shows the address and timeout; history drops both.
+  - Probe addresses: the scheme must be written exactly `http://`; a percent-encoded path and
+    any host not spelled exactly `127.0.0.1`, `[::1]` or lower-case `localhost` are rejected,
+    including other spellings of the IPv6 loopback (`[0:0:0:0:0:0:0:1]`), IPv4-mapped and zoned
+    addresses. The probe runs beside the sample, outside the sample time budget, bounded by its
+    own timeout, which also covers reading the first 4 KiB of the body: a 2xx response whose
+    body stalls is a `timeout`, not healthy.
+  - Testing: other-filesystem exclusion is proven with a stat seam that reports a different
+    device for one directory; a real mount point is tested only when the environment names one
+    (`AGENT_REAPER_TEST_MOUNT`), because tests cannot mount filesystems without privileges. The
+    growth e2e test runs `watch --count 2`, not 1, so the background measurement is always
+    recorded.
+- **Alternatives:** measure growth inside the sample budget (rejected: FR-032 forbids delaying
+  sampling); retry failed measurements every sample (rejected: a denied target would be walked
+  continuously); record the probe address (rejected: FR-036).
+- **Trade-offs:** a target redefined in policy starts a new baseline, so its growth is
+  `insufficient history` for at least 3 hours. A measurement finishing just after the final
+  sample of a counted `watch` run is discarded.
+- **Authority:** delegated project choice (2026-11-29 delegation).
+- **Status:** implementing (F03 increment C).
+- **Revisit if:** operators need growth for targets on network filesystems, or a gateway needs
+  authenticated health checks (out of scope by D-19).

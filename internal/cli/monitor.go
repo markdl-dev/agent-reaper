@@ -30,6 +30,11 @@ func monitorSetup(o *options, stderr io.Writer) (*policy.Policy, *monitor.HostCo
 	home, _ := os.UserHomeDir()
 	c := &monitor.HostCollector{Src: newSources(), Budget: pol.Monitor.SampleBudget, Filesystems: monitor.FSTargets(pol, home),
 		Agents: &monitor.AgentCollector{Procs: newCollector(), Policy: pol, Home: home, OpenFiles: newOpenFiles, Identity: proc.ReadIdentity}}
+	if oc := pol.Monitor.OpenClaw; oc != nil {
+		// Opt-in only: without [monitor.openclaw] nothing touches the network
+		// (FR-033).
+		c.Probe = &monitor.ProbeConfig{URL: oc.URL, Timeout: oc.Timeout}
+	}
 	return pol, c, home, ExitOK
 }
 
@@ -88,6 +93,15 @@ func runWatch(o *options, stdout, stderr io.Writer) int {
 		Cap: pol.Monitor.HistoryCap, Window: monitor.HistoryWindow(pol)}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	// Growth targets are measured only here, one at a time in their own
+	// goroutine, never delaying the sampling cadence (FR-032).
+	var growth *monitor.GrowthRunner
+	if targets := monitor.GrowthTargets(pol); len(targets) > 0 {
+		growth = &monitor.GrowthRunner{Targets: targets, Interval: pol.Monitor.GrowthInterval, Timeout: pol.Monitor.GrowthTimeout}
+		now := time.Now().UTC()
+		hv := monitor.OpenHistory(sd.Path, now.Add(-monitor.HistoryWindow(pol)), now)
+		growth.Start(ctx, monitor.LastMeasured(hv.Growth))
+	}
 	start := time.Now()
 	for n := 0; o.count == 0 || n < o.count; n++ {
 		if n > 0 {
@@ -106,7 +120,7 @@ func runWatch(o *options, stdout, stderr io.Writer) int {
 		if ctx.Err() != nil {
 			return ExitOK
 		}
-		v := watchOnce(ctx, pol, c, rec, sd, interval)
+		v := watchOnce(ctx, pol, c, rec, sd, interval, growth)
 		interrupted := ctx.Err() != nil
 		if interrupted && !v.Recorded {
 			return ExitOK // interrupted mid-sample: nothing was written, nothing to show
@@ -128,19 +142,26 @@ func runWatch(o *options, stdout, stderr io.Writer) int {
 	return ExitOK
 }
 
-func watchOnce(ctx context.Context, pol *policy.Policy, c *monitor.HostCollector, rec *monitor.Recorder, sd *state.Dir, interval time.Duration) monitor.View {
+func watchOnce(ctx context.Context, pol *policy.Policy, c *monitor.HostCollector, rec *monitor.Recorder, sd *state.Dir, interval time.Duration, growth *monitor.GrowthRunner) monitor.View {
 	s := c.Collect(ctx)
 	hv := monitor.OpenHistory(sd.Path, s.Time.Add(-monitor.HistoryWindow(pol)), time.Now().UTC()) // read-time cutoff
 	v := monitor.Evaluate(pol, s, hv, interval)
 	if ctx.Err() != nil {
 		return v
 	}
-	res := rec.Record(s, func(s monitor.Sample, hv monitor.HistoryView) monitor.View {
+	var measured []monitor.GrowthRecord
+	if growth != nil {
+		measured = growth.Take() // completed measurements only; never waits
+	}
+	res := rec.RecordWithGrowth(s, measured, func(s monitor.Sample, hv monitor.HistoryView) monitor.View {
 		return monitor.Evaluate(pol, s, hv, interval)
 	})
+	if growth != nil && res.GrowthRecorded < len(measured) {
+		growth.Requeue(measured[res.GrowthRecorded:]) // recorded with a later sample
+	}
 	if res.Recorded && res.View != nil {
 		v = *res.View // evaluated from the history re-read under the lock
 	}
-	v.Recorded, v.RecordReason, v.CapUnmet = res.Recorded, res.Reason, res.Prune.CapUnmet
+	v.Recorded, v.RecordReason, v.CapUnmet, v.GrowthRecorded = res.Recorded, res.Reason, res.Prune.CapUnmet, res.GrowthRecorded
 	return v
 }

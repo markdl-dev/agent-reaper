@@ -176,6 +176,9 @@ func (p *Policy) ExpandHome(home string) {
 	for i := range p.Monitor.Filesystems {
 		p.Monitor.Filesystems[i].Path = expand(p.Monitor.Filesystems[i].Path)
 	}
+	for i := range p.Monitor.Growth {
+		p.Monitor.Growth[i].Path = expand(p.Monitor.Growth[i].Path)
+	}
 }
 
 // Parse validates policy TOML strictly.
