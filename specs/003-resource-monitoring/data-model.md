@@ -103,7 +103,8 @@ Fields:
 - `http_status`: int, or 0.
 - `latency`: seconds.
 - `reason`: a fixed category, one of `ok`, `http_status`, `timeout`, `refused`, `redirect` or
-  `error`.
+  `error`. A 2xx response whose body stalls past the timeout is `timeout`, and one whose body
+  breaks off is `error`; `http_status` keeps the status received.
 
 There is never a body. History records `outcome`, `http_status`, `latency` and `reason` only
 (FR-036). A recorded probe carrying an address or timeout is invalid.

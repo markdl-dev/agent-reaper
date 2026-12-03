@@ -150,6 +150,9 @@ func TestOpenClawRejected(t *testing.T) {
 		"http://gateway.local:9000/healthz",
 		"http://[::ffff:127.0.0.1]:9000/healthz",
 		"http://[::1%25lo0]:9000/healthz",
+		"http://[0:0:0:0:0:0:0:1]:9000/healthz", // only the literal [::1] (FR-034)
+		"http://[::0:1]:9000/healthz",
+		"http://[0::1]:9000/healthz",
 		"http://127.1:9000/healthz",
 		"http://0177.0.0.1:9000/healthz",
 		"http://2130706433:9000/healthz",

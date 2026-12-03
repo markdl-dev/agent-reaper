@@ -106,11 +106,15 @@ func ProbeHealth(ctx context.Context, address string, timeout time.Duration) Pro
 		res.Reason = probeErrReason(err)
 		return res
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, probeBodyLimit))
+	_, rerr := io.Copy(io.Discard, io.LimitReader(resp.Body, probeBodyLimit))
 	resp.Body.Close()
 	res.Latency = time.Since(start).Seconds()
 	res.HTTPStatus = resp.StatusCode
 	switch {
+	case rerr != nil:
+		// The body stalled past the timeout or broke off: not healthy,
+		// whatever the status said.
+		res.Reason = probeErrReason(rerr)
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
 		res.Outcome, res.Reason = ProbeOK, ProbeReasonOK
 	case resp.StatusCode >= 300 && resp.StatusCode < 400:

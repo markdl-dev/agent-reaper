@@ -515,11 +515,15 @@ func openClaw(f fileOpenClaw) (OpenClaw, error) {
 	if port == "" || err != nil || n < 1 || n > 65535 {
 		return OpenClaw{}, errf("%s must name an explicit port from 1 to 65535 (%s)", what, safe)
 	}
-	if host == "localhost" {
-		host = "127.0.0.1" // treated as the IPv4 loopback without name resolution
-	}
-	addr, err := netip.ParseAddr(host)
-	if err != nil || addr.Zone() != "" || (addr != loopback4 && addr != loopback6) {
+	// Only these exact spellings: another spelling of a loopback address
+	// (0:0:0:0:0:0:0:1, a zone, a mapped address) is rejected, not normalized.
+	var addr netip.Addr
+	switch host {
+	case "127.0.0.1", "localhost": // localhost is the IPv4 loopback, never resolved
+		addr = loopback4
+	case "::1":
+		addr = loopback6
+	default:
 		return OpenClaw{}, errf("%s host must be 127.0.0.1, [::1] or localhost (%s)", what, safe)
 	}
 	if u.EscapedPath() != u.Path || (u.Path != "/healthz" && u.Path != "/readyz") {

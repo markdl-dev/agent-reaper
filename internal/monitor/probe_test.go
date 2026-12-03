@@ -104,6 +104,31 @@ func TestProbeRedirectNotFollowed(t *testing.T) {
 
 // At most 4 KiB of the body is read: the client closes the connection, so
 // the server cannot deliver a 10 MiB body.
+// A 2xx header followed by a body that stalls past the timeout is a timeout,
+// not a healthy result.
+func TestProbeStalledBodyTimeout(t *testing.T) {
+	release := make(chan struct{})
+	srv := loopbackServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(200)
+		w.Write([]byte("partial"))
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	})
+	defer close(release)
+	start := time.Now()
+	r := probe(t, srv.URL+"/healthz", 200*time.Millisecond)
+	if r.Outcome != ProbeCritical || r.Reason != ProbeReasonTimeout || r.HTTPStatus != 200 {
+		t.Fatalf("result = %+v", r)
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Fatalf("timeout not enforced: %s", time.Since(start))
+	}
+}
+
 func TestProbeBodyBounded(t *testing.T) {
 	var wrote atomic.Int64
 	var completed atomic.Bool

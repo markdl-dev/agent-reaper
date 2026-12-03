@@ -457,10 +457,12 @@ resolution arguments live with each review.
     healthy.
   - Display: status JSON gains a `growth` array (label, alert size, total, subdirectories and
     the largest growers). `sample.probe` shows the address and timeout; history drops both.
-  - Probe addresses: the scheme must be written exactly `http://`; a percent-encoded path, an
-    IPv4-mapped or zoned IPv6 address and any host other than `127.0.0.1`, `[::1]` or lower-case
-    `localhost` are rejected. The probe runs beside the sample, outside the sample time budget,
-    bounded by its own timeout.
+  - Probe addresses: the scheme must be written exactly `http://`; a percent-encoded path and
+    any host not spelled exactly `127.0.0.1`, `[::1]` or lower-case `localhost` are rejected,
+    including other spellings of the IPv6 loopback (`[0:0:0:0:0:0:0:1]`), IPv4-mapped and zoned
+    addresses. The probe runs beside the sample, outside the sample time budget, bounded by its
+    own timeout, which also covers reading the first 4 KiB of the body: a 2xx response whose
+    body stalls is a `timeout`, not healthy.
   - Testing: other-filesystem exclusion is proven with a stat seam that reports a different
     device for one directory; a real mount point is tested only when the environment names one
     (`AGENT_REAPER_TEST_MOUNT`), because tests cannot mount filesystems without privileges. The
