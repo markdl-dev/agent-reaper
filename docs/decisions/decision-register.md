@@ -37,8 +37,8 @@ resolution arguments live with each review.
 | DR-005 | 2026-11-29 | F03 / governance | `watch` may prune its own expired monitoring history (constitution v1.2.0, Principles I and II) | Recommendation approved | verified | cleared (PR #21 merged) |
 | DR-006 | 2026-11-29 | F03 | `status` and `doctor` write nothing; only `watch` records | Delegated project choice | verified | n/a |
 | DR-007 | 2026-11-29 | F03 | Generic, relative default alert thresholds | Delegated project choice | verified (host metrics); implementing (later increments) | n/a |
-| DR-008 | 2026-11-29 | F03 | Deliver F03 in three increments (A host + history, B agents + kernel zone, C growth + probe) | Delegated project choice | implementing | n/a |
-| DR-009 | 2026-11-29 | F03 | Growth measurements in a separate, retention-only series | Delegated project choice | implementing | n/a |
+| DR-008 | 2026-11-29 | F03 | Deliver F03 in three increments (A host + history, B agents + kernel zone, C growth + probe) | Delegated project choice | verified (PRs #22, #28, #30; T056) | n/a |
+| DR-009 | 2026-11-29 | F03 | Growth measurements in a separate, retention-only series | Delegated project choice | verified (PR #30) | n/a |
 | DR-011 | 2026-11-29 | state (F02 code, reused by F03) | Harden default state-path ancestor creation against symlinked ancestors | Delegated project choice | proposed | open (non-blocking) |
 | DR-012 | 2026-12-01 | F03 increment A | Bounded history recovery: look back at most one more day for still-fresh alert state | Recommendation approved | verified | n/a |
 | DR-013 | 2026-12-01 | review workflow | Bounded review-convergence choices are delegated project decisions | Mark explicit | approved | n/a |
@@ -46,7 +46,7 @@ resolution arguments live with each review.
 | DR-014 | 2026-12-01 | governance | Binding documentation check after every pull-request merge (constitution v1.3.0) | Mark explicit | approved | n/a |
 | DR-015 | 2026-12-01 | verification | Project verification skill `verify-agent-reaper`, checked after every merge | Mark explicit | verified (PR #26) | n/a |
 | DR-016 | 2026-12-02 | F03 increment B | Agent-process view: membership, threshold comparison, alerting and what is recorded | Delegated project choice | verified (PR #28) | n/a |
-| DR-017 | 2026-12-02 | F03 increment C | Growth targets and the loopback probe: what is recorded, when, and how addresses are checked | Delegated project choice | implementing | n/a |
+| DR-017 | 2026-12-02 | F03 increment C | Growth targets and the loopback probe: what is recorded, when, and how addresses are checked | Delegated project choice (exact loopback spellings: Recommendation approved) | verified (PR #30) | n/a |
 
 ## Entries
 
@@ -184,9 +184,10 @@ resolution arguments live with each review.
   Each increment is safe alone, and increment A has no network code.
 - **Alternatives:** a single PR; rejected on DR-001 grounds.
 - **Authority:** delegated project choice.
-- **Status:** implementing. Increment A merged in PR #22 and increment B in PR #28; increment C
-  and aggregate acceptance remain. `specs/003-resource-monitoring/plan.md` lists the delivery
-  breakdown.
+- **Status:** verified. Increment A merged in PR #22 (`9bdd125`), increment B in PR #28
+  (`c990c14`) and increment C in PR #30 (`44fe966`). Aggregate acceptance (T056) is recorded in
+  `specs/003-resource-monitoring/verification.md`. `specs/003-resource-monitoring/plan.md` lists
+  the delivery breakdown.
 - **Revisit if:** review shows an increment is too large or depends on a later one.
 
 ### DR-009 — Growth measurements in a separate, retention-only series
@@ -197,8 +198,9 @@ resolution arguments live with each review.
   it would defeat the cap. Carrying baselines forward inside every record; rejected because it
   inflates records.
 - **Authority:** delegated project choice.
-- **Status:** implementing (F03 increment C; the format is defined in increment A's history
-  store).
+- **Status:** verified. PR #30 (`44fe966`): growth records live in their own `g-` segments,
+  pruned by retention only; `specs/003-resource-monitoring/verification.md` (increment C and
+  aggregate acceptance).
 - **Revisit if:** growth history becomes large enough to need its own cap.
 
 ### DR-010 — Proposal: stopping a command's own timed-out helper is not a signal to a host workload
@@ -496,7 +498,11 @@ resolution arguments live with each review.
 - **Trade-offs:** a target redefined in policy starts a new baseline, so its growth is
   `insufficient history` for at least 3 hours. A measurement finishing just after the final
   sample of a counted `watch` run is discarded.
-- **Authority:** delegated project choice (2026-11-29 delegation).
-- **Status:** implementing (F03 increment C).
+- **Authority:** delegated project choice (2026-11-29 delegation). Mark approved the
+  exact-spelling loopback restriction on 2026-12-03.
+- **Status:** verified. PR #30, merged as `44fe966` after an independent full review (pass 7)
+  and exact-head CI (run 47120314539); `specs/003-resource-monitoring/verification.md`
+  (increment C and aggregate acceptance). The deferred follow-up stays open: growth already
+  appended is kept when the following sample append fails (see Recording above).
 - **Revisit if:** operators need growth for targets on network filesystems, or a gateway needs
   authenticated health checks (out of scope by D-19).

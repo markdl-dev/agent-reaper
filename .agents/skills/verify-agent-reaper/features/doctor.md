@@ -12,6 +12,10 @@ capability and monitoring sources. It never writes.
 - `doctor-state` reports the state directory, plans and ledger given with `--state-dir`.
 - `doctor-monitor` reports monitoring metrics, helpers (`vm_stat`, `iostat`, `zprint` on
   macOS) and history.
+- `doctor-growth` reports `monitor-growth` (no targets, or how many are measurable now) and one
+  `monitor-growth:<label>` row per target, without printing the path or walking the tree.
+- `doctor-probe` reports `monitor-probe`: `not configured (no network access)`, or the address
+  and timeout with `not contacted by doctor`.
 
 ## How to get to it (user POV)
 
@@ -29,6 +33,10 @@ Preconditions:
   length'` is greater than 0 and `.schema_version` is 1.
 - **After a plan.** After the cleanup flow, run `$V cli -- doctor --state-dir @STATE@`. The
   `audit-ledger` row reports the ledger as intact.
+- **Growth and probe, default.** With no `--policy`, `monitor-growth` says `no growth targets
+  configured` and `monitor-probe` says `not configured (no network access)`.
+- **Growth and probe, configured.** Follow the growth and probe setup in
+  [host-monitoring.md](./host-monitoring.md), then the "Doctor with growth and probe" step there.
 - **Read-only.** `$V state before`/`after` around `doctor` are identical.
 
 ## Gotchas
