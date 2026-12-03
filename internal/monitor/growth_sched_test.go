@@ -523,3 +523,68 @@ func TestGrowthSubdirSubjectsBounded(t *testing.T) {
 		t.Fatalf("state is %d bytes (%v)", len(b), err)
 	}
 }
+
+// A sample too large for a history line is refused before any growth line is
+// written, so its measurements are not recorded and stay pending (FR-032).
+func TestRecorderOversizedSampleWritesNoGrowth(t *testing.T) {
+	d := privateState(t)
+	r := recorder(d)
+	g := grec("a", "", 0, 42)
+	g.Time = at(0).Time
+	var obs []alert.Observation
+	for i := range 20000 {
+		obs = append(obs, alert.Observation{Subject: fmt.Sprintf("growth:a/%0100d", i), Readable: true, Cond: alert.Conditions{WarnClear: true, CritClear: true}})
+	}
+	res := r.RecordWithGrowth(at(0), []GrowthRecord{g}, fixed(obs))
+	if res.Recorded || res.GrowthRecorded != 0 {
+		t.Fatalf("result = %+v", res)
+	}
+	st, err := history.Open(d.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lines, _ := st.Read(history.SeriesGrowth, fixedNow.Add(-time.Hour))
+	if len(lines.Lines) != 0 {
+		t.Fatalf("growth written for a refused sample: %d lines", len(lines.Lines))
+	}
+}
+
+// A warning subdirectory missing from the latest successful measurement
+// recovers through clear_samples instead of vanishing; when the target's
+// latest measurement failed it is unreadable and keeps its tier (FR-021).
+func TestGrowthVanishedSubdirCarried(t *testing.T) {
+	ts := gtargets("caches")
+	ts[0].Pattern, ts[0].AlertSize = "*", 1<<20
+	ts[0].Def = GrowthDef(ts[0].Path, "*")
+	rec := func(subdir string, age time.Duration, size int64) GrowthRecord {
+		return GrowthRecord{V: 1, Type: "growth", Time: fixedNow.Add(-age), Label: "caches", Subdir: subdir, Def: ts[0].Def, Size: i64(size)}
+	}
+	prev := map[string]alert.SubjectState{
+		"growth:caches/gone":  {Tier: alert.Warning, Readable: true},
+		"growth:caches/quiet": {Tier: alert.OK, Readable: true},
+		"growth:other/x":      {Tier: alert.Warning, Readable: true},
+	}
+	hist := []GrowthRecord{rec("", 26*time.Hour, 0), rec("gone", 26*time.Hour, 0), rec("", time.Hour, 1)}
+	find := func(obs []alert.Observation, subject string) *alert.Observation {
+		for i := range obs {
+			if obs[i].Subject == subject {
+				return &obs[i]
+			}
+		}
+		return nil
+	}
+	obs := GrowthObservations(BuildGrowthView(ts, hist, 3), 0.1, prev)
+	o := find(obs, "growth:caches/gone")
+	if o == nil || !o.Readable || !o.Cond.WarnClear || !o.Cond.CritClear || o.Cond.Warn {
+		t.Fatalf("vanished warning subdirectory = %+v", o)
+	}
+	if find(obs, "growth:caches/quiet") != nil || find(obs, "growth:other/x") != nil {
+		t.Fatal("an ok subject or another target's subject is carried")
+	}
+	failed := append(hist, GrowthRecord{V: 1, Type: "growth", Time: fixedNow, Label: "caches", Def: ts[0].Def, Status: GrowthDenied})
+	obs = GrowthObservations(BuildGrowthView(ts, failed, 3), 0.1, prev)
+	if o := find(obs, "growth:caches/gone"); o == nil || o.Readable || o.Reason != "measurement denied" {
+		t.Fatalf("subdirectory of a failed measurement = %+v", o)
+	}
+}

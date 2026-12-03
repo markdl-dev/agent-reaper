@@ -8,6 +8,7 @@ import (
 	"math"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -428,6 +429,52 @@ func BuildGrowthView(targets []GrowthTarget, recs []GrowthRecord, growers int) [
 	return out
 }
 
+// growthCand is a subdirectory observation competing for the per-target
+// bound: held when its subject is already in a warning tier.
+type growthCand struct {
+	o     alert.Observation
+	held  bool
+	delta float64
+}
+
+// carryGrowthSubjects keeps the target's subdirectory subjects that prev holds
+// in a warning tier but this measurement does not observe (alert.Evaluate
+// drops absent subjects), like carryAgentSubjects: unreadable, retaining the
+// tier (FR-021), when the latest measurement failed or the subdirectory has
+// no growth reading; otherwise the subdirectory is gone and gets a recovery
+// observation, so the warning clears only through clear_samples.
+func carryGrowthSubjects(v GrowthTargetView, prev map[string]alert.SubjectState, observed []growthCand) []growthCand {
+	prefix := GrowthSubject(v.Label, "") + "/"
+	seen := map[string]bool{}
+	for _, c := range observed {
+		seen[c.o.Subject] = true
+	}
+	present := map[string]bool{}
+	for _, e := range v.Subdirs {
+		present[GrowthSubject(v.Label, e.Subdir)] = true
+	}
+	var keys []string
+	for k, st := range prev {
+		if strings.HasPrefix(k, prefix) && !seen[k] && st.Tier > alert.OK {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	var out []growthCand
+	for _, k := range keys {
+		switch {
+		case v.Total.Status != "":
+			out = append(out, growthCand{o: alert.Observation{Subject: k, Readable: false, Reason: "measurement " + v.Total.Status}, held: true})
+		case present[k]:
+			out = append(out, growthCand{o: alert.Observation{Subject: k, Readable: false, Reason: "growth unavailable"}, held: true})
+		default:
+			out = append(out, growthCand{o: alert.Observation{Subject: k, Readable: true,
+				Cond: alert.Conditions{WarnClear: true, CritClear: true}, Value: "not in the latest measurement"}, held: true})
+		}
+	}
+	return out
+}
+
 // growthSubdirSubjects bounds the subdirectory subjects observed per target,
 // so the alert state recorded with each sample stays well inside a history
 // line however many subdirectories a pattern matches (FR-024).
@@ -455,11 +502,6 @@ func GrowthObservations(views []GrowthTargetView, margin float64, prev map[strin
 		}
 		return alert.Observation{}, false
 	}
-	type cand struct {
-		o     alert.Observation
-		held  bool
-		delta float64
-	}
 	for _, v := range views {
 		if v.Total.Measured.IsZero() {
 			continue
@@ -467,7 +509,7 @@ func GrowthObservations(views []GrowthTargetView, margin float64, prev map[strin
 		if o, ok := observe(v.Label, v.Total, v.AlertSize); ok {
 			obs = append(obs, o)
 		}
-		var cands []cand
+		var cands []growthCand
 		for _, s := range v.Subdirs {
 			o, ok := observe(v.Label, s, v.AlertSize)
 			if !ok {
@@ -477,8 +519,9 @@ func GrowthObservations(views []GrowthTargetView, margin float64, prev map[strin
 			if !held && o.Cond.WarnClear {
 				continue // quiet: nothing to report or recover
 			}
-			cands = append(cands, cand{o, held, s.Delta.Num})
+			cands = append(cands, growthCand{o, held, s.Delta.Num})
 		}
+		cands = append(cands, carryGrowthSubjects(v, prev, cands)...)
 		sort.SliceStable(cands, func(i, j int) bool {
 			if cands[i].held != cands[j].held {
 				return cands[i].held

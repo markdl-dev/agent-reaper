@@ -142,7 +142,9 @@ A stable string:
 - `agent:<pid>:<start µs>`;
 - `growth:<label>[/<subdir>]` (a subdirectory is a subject only while its growth is not clear of
   the alert size or its subject is in a warning tier; at most 32 per target, warning tiers first,
-  so the state recorded with each sample stays within a history line);
+  so the state recorded with each sample stays within a history line; a warning subdirectory
+  missing from the latest measurement recovers through `clear_samples`, or is unreadable when the
+  measurement failed);
 - `probe`.
 
 ## AlertState

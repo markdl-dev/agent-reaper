@@ -443,7 +443,12 @@ resolution arguments live with each review.
     already in a warning tier (so it still recovers through `clear_samples`), at most 32 per
     target with warning tiers first. Every observed subject is stored in the state recorded
     with each sample, and a pattern can match thousands of directories; without a bound one
-    sample could exceed the 1 MiB history line limit and stop recording.
+    sample could exceed the 1 MiB history line limit and stop recording. A warning
+    subdirectory missing from the latest successful measurement gets a recovery observation, so
+    it clears through `clear_samples` with a recovery event; when the target's latest
+    measurement failed it is unreadable and keeps its tier, like agent subjects.
+  - Recording: a sample or growth line longer than the history line limit is refused before
+    anything is written, so growth is never recorded without its sample and stays pending.
   - Identities: a label changed by redaction gets `#` and 8 characters of the definition hash
     (never derived from the label itself). Subdirectories whose names sanitize alike are merged
     into one record with their summed size; a numbered suffix would move to another directory

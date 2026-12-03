@@ -130,6 +130,13 @@ func (r *Recorder) RecordWithGrowth(s Sample, growth []GrowthRecord, eval Evalua
 	if err != nil {
 		return RecordResult{Reason: "cannot encode record: " + err.Error()}
 	}
+	// Refuse a line the store would reject before writing anything, so growth
+	// is never recorded without its sample (and stays pending for the next).
+	for _, l := range append([][]byte{line}, glines...) {
+		if len(l)+1 > history.MaxLine {
+			return RecordResult{Reason: fmt.Sprintf("record of %d bytes exceeds the %d-byte history line limit; not recorded", len(l), history.MaxLine)}
+		}
+	}
 	for i, gl := range glines {
 		if err := st.Append(history.SeriesGrowth, growth[i].Time, gl); err != nil {
 			return RecordResult{Reason: "growth not recorded: " + err.Error(), GrowthRecorded: i}
