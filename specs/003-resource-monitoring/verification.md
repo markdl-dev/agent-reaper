@@ -241,9 +241,91 @@ merge.
   nothing from the run is left running. Run evidence is kept locally under `.verify/`
   (git-ignored).
 
+### Review
+
+Independent full review (review-loop `--final`, Codex gpt-5.6-sol at high reasoning): complete
+at pass 7 (head `6c18eab`). Passes 1–6 raised 19 findings forming 18 distinct issues (4 P1,
+14 P2): 16 fixed with regression tests, each shown failing on the earlier code in an isolated
+copy; 1 deferred; 1 judged invalid. Changes made during review, beyond the plan:
+
+- a walk blocked on a hung filesystem ends as `timeout` at its deadline, the target is not walked
+  again while that walk is still blocked, and a result arriving after the deadline is a timeout;
+- redacted labels stay distinct (a definition-hash suffix); subdirectories whose names sanitize
+  alike are merged, with their sizes summed; baselines are matched per label, definition and
+  subdirectory, in one indexed pass;
+- alert state keeps at most 32 subdirectory subjects per target, warnings first; a warned
+  subdirectory that vanishes or is not measured stays until recovery is proven, and `status`
+  shows it as "not in the latest measurement";
+- stale alert state is ignored when choosing growth subjects;
+- growth lines are appended with one write and one flush per segment; an oversized sample or
+  growth line is refused before anything is written; growth history reports `in_progress`;
+- with growth targets, `monitor.retention` must be at least twice `monitor.growth_interval`;
+- the probe host must be spelled exactly `127.0.0.1`, `[::1]` or `localhost` (owner-approved);
+- a response body that stalls after a 2xx status is `critical` with reason `timeout`;
+- the `watch` line counts subdirectory growth alerts.
+
+Deferred (P2): growth already appended stays in history when the following sample append fails;
+see DR-017. Invalid: listing every subdirectory in text `status` (the contract shows each total
+and its largest growers; JSON lists all).
+
+### Delivery
+
+- **PR #30:** merged as `44fe966` (squash). The merged tree is identical to the reviewed head
+  `6c18eab`.
+- **Exact-head CI:** run 47120314539, with lint, ubuntu and macos all green.
+- **Independent review:** complete at pass 7 (head `6c18eab`), full scope.
+- **Merged is not released:** no tag or release was made.
+
 ### Not covered by increment C
 
 - A real second filesystem for the walker unless `AGENT_REAPER_TEST_MOUNT` is set.
-- The verifier map covers growth and the probe after merge (post-merge
-  `/maintain-verification-skill`).
+- A growth delta and its `warning` through the CLI: a baseline must be at least 3 h old, so the
+  verifier shows sizes only and `TestGrowthFixture` (a seeded 25 h baseline) proves SC-006.
+
+## Aggregate whole-feature acceptance (T056)
+
+Date: 2026-12-03. Base: `main` @ `44fe966` (increments A, B and C merged as PRs #22, #28, #30).
+Host: macOS, darwin/arm64.
+
+### Commands and results
+
+| Check | Result |
+| --- | --- |
+| Full CI on the merge commit `44fe966` (run 47123730310, push) | lint (staticcheck), test (macos-latest), test (ubuntu-latest): all success |
+| `gofmt -l .`; `go vet ./...` (darwin and `GOOS=linux`) | no output; ok |
+| Cross builds darwin/arm64, darwin/amd64, linux/amd64 | ok |
+| `go test -race -count=1 -v ./...` (quickstart table on macOS) | every package ok, 0 failures; `test/e2e` 355.1 s; skipped: `TestGrowthOtherDeviceReal` (no `AGENT_REAPER_TEST_MOUNT`) and the lock-holder helper process |
+| Read-only live `status`, default policy, empty state directory | exit 0 in 1.2 s; the state directory stayed empty |
+| `watch --interval 10s --count 2`, temporary state directory | exit 0; 2 sample lines; 2 records in one owner-only segment |
+
+`staticcheck` is not installed locally; the CI lint job runs it on the merge commit. The live
+commands ran through the project verifier (`verify-agent-reaper`) on the built merge commit, with
+an isolated HOME, a run-owned state directory and only run-owned fixtures. Evidence is kept
+locally under `.verify/` (git-ignored).
+
+### Success-criteria walk
+
+| Criterion | Evidence | Result |
+| --- | --- | --- |
+| SC-001 render within 5 s on a host with at least 700 processes; every available metric has a value | Live: 724 processes (60 run-owned `sleep` processes added to reach the threshold, then stopped by recorded pid), default policy, no growth or probe: `status --json` 1.2 s and `status` 1.2 s, exit 0; `doctor` reports all host metrics readable and all 32 metric values are `ok`. e2e `TestStatusLiveRender` | met |
+| SC-002 `status`/`doctor` write nothing and signal nothing; `watch` changes only history | e2e `TestStatusReadOnly`, `TestWatchRecordsAndInterrupt`; live: state listings identical around `status` (an empty and a configured run); the probe fixture alive with no signals | met |
+| SC-003 no network by default; invalid probe addresses refused; no redirect | e2e `TestNoNetworkByDefault`, `TestProbeFixture`, `TestProbeInvalidAddressRefused`; lint `TestNoNetworkImports`; `internal/policy` address tests. Live: `doctor` reports the probe without contacting it; `127.0.0.2` and credentialed addresses exit 4 without echoing the password and with 0 requests | met |
+| SC-004 missing, denied or unparsable source is `unavailable`, never `ok` | `internal/monitor` `TestCollectFaultsAreUnavailableNeverZero`, `TestKernelZoneUnavailableCountsForAvailability`, `TestLoadHistoryRefusedIsUnavailable` | met |
+| SC-005 hysteresis, suppression, rise never suppressed | `internal/alert` `TestLowerIsWorseHysteresis`, `TestCooldownSuppressionAndRise`, `TestCooldownExpiresAllowsReport` and the table tests | met |
+| SC-006 growth delta ±1%; symlinked and other-filesystem content excluded | e2e `TestGrowthFixture`; `internal/monitor` walker tests (other filesystem via the stat seam). Live: a 5 MiB tree with a symlink to 16 MiB outside measures 5 MiB; subdirectories `a` and `b`, not the link | met |
+| SC-007 fill rate ±5% and time-to-full tier | `internal/monitor` `TestFillRateAndTimeToFull`, `TestFillRateRequiresSameDevice` | met |
+| SC-008 no planted secret in output or history | e2e `TestMonitorRedaction`, `TestAgentViewFlags`, `TestGrowthRedaction`, the `TestProbeFixture` body check. Live: no path or probe address in history | met |
+| SC-009 runaway flags with the right threshold; suggestion only for candidates; 0 plans, records, signals | e2e `TestAgentViewFlags`. Live: the `hog` fixture flagged `rss` and `high_cpu`, `runaway_candidate`, suggestion `agent-reaper plan --runaway <pid>`, `mode_permits` false | met |
+| SC-010 `watch --count 3` records 3; interrupt leaves no partial record or child | e2e `TestWatchRecordsAndInterrupt`; live `watch --count 2` recorded 2 | met |
+
+### Delivery
+
+| Increment | PR | Merge commit | Review | CI on exact head |
+| --- | --- | --- | --- | --- |
+| A — host metrics, alerts, history, `status`/`watch` | #22 | `9bdd125` | independent final review loop, full completion | run 46611297638 |
+| B — agent view, kernel zone | #28 | `c990c14` | independent final review loop, full completion (pass 8; fresh cycle pass 1) | run 46752340265 |
+| C — growth, probe | #30 | `44fe966` | independent final review loop, full completion (pass 7) | run 47120314539 |
+| Aggregate acceptance (T056) | this PR | — | independent final review loop | required before merge |
+
+Issue #3 closes after this PR merges.
 

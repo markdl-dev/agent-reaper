@@ -49,6 +49,7 @@ $V launch                     # build, create the run, print checkout/branch/hea
 $V doctor                     # read-only: is this run worth driving?
 $V fixture <label> <kind>     # start one disposable fixture; prints label=pid
 $V pid <label>                # pid of a fixture
+$V port <label>               # loopback port of a healthz fixture
 $V cli -- <agent-reaper args> # run the built binary in the run's isolation, record evidence
 $V guard-plan <plan-id>       # refuse unless the plan targets only this run's fixtures (cli runs it before apply)
 $V signals                    # liveness and received signals of every fixture
@@ -75,6 +76,7 @@ Fixture kinds (built from `internal/testfixture/fixture` of the same checkout):
 | `text` | unmarked process whose arguments contain `claude mcp` | `not-agent` |
 | `mux` | detached process named `tmux` | `protected` (multiplexer) |
 | `hog` | like `orphan`, but busy: holds 80 MiB and spins one CPU core | `in-use` (busy); on macOS a runaway candidate in the `status` agent view |
+| `healthz` | loopback HTTP server on `127.0.0.1:<port>` (`$V port <label>`): `/healthz` 200, `/readyz` 503, anything else 404; logs method, path and header names (never values) to `<label>.requests` in the evidence | `not-agent`; the target of the gateway probe |
 
 Fixtures exit on their own after `VERIFY_FIXTURE_TTL` (default `600s`), so a
 missed cleanup cannot leave them running for long.
@@ -90,7 +92,8 @@ Ready when it prints `evidence: <dir>` and the `agent-reaper <version> commit
 (`BIN=<run>/bin/agent-reaper`, `GOTOOLCHAIN=local` unless set, and
 `GOFLAGS=-mod=readonly GOWORK=off`, so no `vendor/` tree or Go workspace is
 used and `go.mod`/`go.sum` are never rewritten) and builds the
-fixture program from the same checkout. Requirements: Go 1.25 and `jq`
+fixture program from the same checkout, plus the skill's own `healthz` fixture
+(`scripts/healthz/main.go`, standard library only). Requirements: Go 1.25 and `jq`
 (`/usr/bin/jq` on macOS 15 and later). Nothing is installed.
 
 Several sessions can run at once: each `launch` creates its own run, and
@@ -174,6 +177,8 @@ Everything goes to `.verify/evidence/<run>/` (owner-only) and survives
   branch-local, platform, built version.
 - `build-cwd.txt` and `build.log`: where and how the binary was built.
 - `NNN-<command>.cmd|out|err|exit`: every `cli` call, numbered in order.
+- `<label>.requests`: requests a `healthz` fixture received (method, path,
+  status, header names).
 - `fixtures.tsv`: label, pid, start time, executable and ps start time of each
   fixture.
 - `doctor-NNN.txt`, `guard.txt`, `signals-NNN.txt`, `state-<tag>.txt`,

@@ -1,9 +1,11 @@
 # Host monitoring
 
 `status` shows one read-only sample of host pressure and agent processes, with an alert state
-per subject, and `watch` samples in the foreground, recording each sample to history in the
+per subject, the last recorded growth of configured directories and, when configured, a loopback
+gateway health check, and `watch` samples in the foreground, recording each sample to history in the
 state directory. Nothing is reclaimed, restarted, planned or sent anywhere, and no host
-workload is signalled. The only signals go to the command's own read-only helper children:
+workload is signalled. No network connection is made unless a probe is configured. The only
+signals go to the command's own read-only helper children:
 when one exceeds its time limit or output cap, or when the command is interrupted while
 sampling.
 
@@ -28,11 +30,25 @@ sampling.
 - `watch-record` appends one record per sample under `<state>/samples/` and prints one line per
   sample, including `agents N flagged`.
 - `watch-history` lets a later `status` report the recorded history.
+- `growth` (`[[monitor.growth]]`): only `watch` measures a target, at most once per
+  `growth_interval`, in the background. `status` shows the last recorded size per target as a
+  `GROWTH` line (and `.growth` in JSON) and never walks a directory. Growth needs a baseline at
+  least 3 h old, so a fresh run shows the size with state `unknown`. Symbolic links are not
+  followed. History keeps labels, subdirectory names, sizes and durations, never the path.
+- `gateway-probe` (`[monitor.openclaw] health_url`): `status` and `watch` send one GET per
+  sample to a loopback address and show a `GATEWAY` line (`.sample.probe` in JSON). A 2xx is
+  `ok`; anything else is `critical` with a reason. History keeps only outcome, status code,
+  latency and reason, never the address.
+- `probe-address-validation`: any address other than `http` to exactly `127.0.0.1`, `[::1]` or
+  `localhost` with an explicit port and path `/healthz` or `/readyz` is refused when the policy
+  loads (exit 4), without repeating credentials and without any request.
 
 ## How to get to it (user POV)
 
 - `agent-reaper status [--json] [--state-dir <dir>] [--policy <path>]`
 - `agent-reaper watch [--interval <dur>] [--count <n>] [--json] [--state-dir <dir>]`
+- Growth targets and the probe are set in the policy file (`--policy`), under `[monitor]`,
+  `[[monitor.growth]]` and `[monitor.openclaw]`.
 
 ## Driving it with verify-reaper
 
@@ -74,6 +90,52 @@ Preconditions:
 - **History in status.** Run `$V cli -- status --state-dir @STATE@`. The `History:` line reports
   the recorded samples.
 
+- **Growth and probe setup.** Start a `healthz` fixture (`$V fixture gw healthz`), build a
+  growth tree under the run directory and write the policies there:
+
+  ```sh
+  EV=$($V evidence); RD=$(dirname "$(dirname "$EV")")/runs/$(basename "$EV"); P=$($V port gw)
+  mkdir -p "$RD/growth/a" "$RD/growth/b" "$RD/outside"
+  dd if=/dev/zero of="$RD/growth/a/f" bs=1048576 count=4 2>/dev/null
+  dd if=/dev/zero of="$RD/growth/b/f" bs=1048576 count=1 2>/dev/null
+  dd if=/dev/zero of="$RD/outside/big" bs=1048576 count=16 2>/dev/null
+  ln -s "$RD/outside" "$RD/growth/link"
+  g() { printf 'version = 1\n[monitor]\ngrowth_interval = "1h"\n[[monitor.growth]]\nlabel = "fx"\npath = "%s"\npattern = "*"\nalert_gib = 1\n[monitor.openclaw]\nhealth_url = "%s"\ntimeout = "2s"\n' "$RD/growth" "$1"; }
+  g "http://127.0.0.1:$P/healthz" >"$RD/c.toml"
+  g "http://127.0.0.1:$P/readyz"  >"$RD/c-bad.toml"
+  g "http://127.0.0.2:$P/healthz" >"$RD/c-host.toml"
+  g "http://user:hunter2@127.0.0.1:$P/healthz" >"$RD/c-cred.toml"
+  ```
+
+- **Doctor with growth and probe.** `$V cli -- doctor --policy @RUN_DIR@/c.toml --state-dir
+  @STATE@`. Exit 0; `monitor-growth` reports 1 target and `monitor-growth:fx` the directory;
+  `monitor-probe` says `configured` and `not contacted by doctor`. `gw.requests` in the evidence
+  is still empty.
+- **Probe in status.** Around `$V state before`/`after`, run `$V cli -- status --policy
+  @RUN_DIR@/c.toml --state-dir @STATE@`: a `GATEWAY` line `loopback GET
+  http://127.0.0.1:<port>/healthz (timeout 2s): ok, HTTP 200`, and a `GROWTH` line for `fx`
+  (`unavailable (not measured yet ...)`, state `unknown`). The state listings are identical.
+  With `@RUN_DIR@/c-bad.toml` the line ends `critical (http_status 503)`. `gw.requests` lists one `GET` per command, and
+  its header names never include `Authorization`, `Cookie` or `Proxy-Authorization`.
+- **Refused addresses.** `$V cli -- status --policy @RUN_DIR@/c-host.toml --state-dir @STATE@`
+  and the same with `c-cred.toml` exit 4. Neither `.out` nor `.err` contains `hunter2`, and
+  `gw.requests` gains no line.
+- **Growth recorded by watch.** `$V cli -- watch --interval 10s --count 2 --policy
+  @RUN_DIR@/c.toml --state-dir @STATE@`. Exit 0; each sample line contains `growth ...` and
+  ends with `gateway ok`. One of the two lines says `3 measurement record(s) recorded`:
+  the walk runs in the background and is recorded with the first sample taken after it
+  completes, which is usually the first line but may be the second. `$V state after-growth`
+  lists a `g-` segment under `./samples/` with mode `-rw-------`. Its records hold the label `fx`, the total and the
+  subdirectories `a` and `b` (not `link`), and no path or probe address (`grep -r "$RD"` and
+  `grep -r 127.0.0.1` over the state directory find nothing). The sample records hold `probe`
+  with outcome, status, latency and reason only.
+- **Growth in status.** `$V cli -- status --json --policy @RUN_DIR@/c.toml --state-dir @STATE@`:
+  `.growth[0].label` is `fx`, `.growth[0].total.size.value` is 5 MiB of allocated storage (the
+  16 MiB behind the symlink is not counted), `.growth[0].subdirs` names `a` and `b`, and
+  `.growth[0].total.delta.availability` is `insufficient_history`. `.sample.probe` holds the
+  address, timeout, outcome, status, latency and reason. The text form shows `GROWTH    fx  5 MiB
+  growth: insufficient history`.
+
 ## Gotchas
 
 - `watch --interval` is at least `10s`; `--count 2` therefore takes about 10 s.
@@ -91,5 +153,12 @@ Preconditions:
   `--runaway` command; only a busy process (the `hog` kind) is a runaway candidate.
 - Lowering thresholds flags many real host processes too and adds `agent:<pid>:<start>`
   transitions to the output. That is expected; it changes nothing on the host.
+- A growth delta and its alert need a baseline at least 3 h old, so a verifier run cannot show
+  them through the CLI. The e2e test `TestGrowthFixture` seeds a 25 h baseline in the history
+  format and proves the ±1% delta and the `warning`; cite it instead of waiting.
+- `retention` must be at least twice `growth_interval` when growth targets are set (the default
+  retention allows `growth_interval` up to its maximum, 168h).
+- A probe address with another IPv6 loopback spelling (`[0::1]`, `[::0:1]`) is refused like any
+  other host.
 - Persistent high CPU needs recorded history spanning `monitor.persistence` (15 min by
   default), so a short run shows `high CPU` only.

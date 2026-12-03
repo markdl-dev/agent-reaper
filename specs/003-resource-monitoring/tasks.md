@@ -596,7 +596,7 @@ increment, phases are grouped by user story:
 
 # Aggregate whole-feature acceptance (after A, B and C are merged)
 
-- [ ] T056 On merged `main`, run:
+- [x] T056 On merged `main`, run:
   - full CI on the merge commit;
   - the quickstart table on macOS;
   - the SC-001…SC-010 walk, with evidence;

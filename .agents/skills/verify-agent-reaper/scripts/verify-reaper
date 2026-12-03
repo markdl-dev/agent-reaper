@@ -242,7 +242,10 @@ cmd_launch() {
     GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=${GOTOOLCHAIN:-local} make -s build BIN="$RUN_DIR/bin/agent-reaper" \
       COMMIT="$head" VERSION="$version" \
       BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" &&
-    GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=${GOTOOLCHAIN:-local} CGO_ENABLED=0 go build -o "$RUN_DIR/bin/fixture" ./internal/testfixture/fixture
+    GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=${GOTOOLCHAIN:-local} CGO_ENABLED=0 go build -o "$RUN_DIR/bin/fixture" ./internal/testfixture/fixture &&
+    # The loopback HTTP fixture for the gateway probe belongs to this skill
+    # (standard library only), not to the checkout under test.
+    GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=${GOTOOLCHAIN:-local} CGO_ENABLED=0 go build -o "$RUN_DIR/bin/healthz" "$SCRIPT_DIR/healthz/main.go"
   ) >"$EVIDENCE/build.log" 2>&1 || { cat "$EVIDENCE/build.log" >&2; rm -rf "$RUN_DIR"; die "build failed (evidence: $EVIDENCE)"; }
   "$RUN_DIR/bin/agent-reaper" version | grep -q " commit $head " || {
     rm -rf "$RUN_DIR"
@@ -522,6 +525,7 @@ cmd_fixture() {
     daemon)   exe=$RUN_DIR/bin/hermes ;;
     text)     extra=(-- claude mcp) ;;
     mux)      exe=$RUN_DIR/bin/tmux ;;
+    healthz)  ;;
     *) die "unknown fixture kind $kind" ;;
   esac
   local child=log-signals
@@ -533,7 +537,12 @@ cmd_fixture() {
   # cleanup never signals them close to it (see cmd_cleanup).
   echo $(( $(date +%s) + ${FIXTURE_TTL%s} )) >"$RUN_DIR/logs/$label.deadline"
   [ ${#extra[@]} -gt 0 ] && args+=("${extra[@]}")
-  if [ $mode = parent ]; then
+  if [ "$kind" = healthz ]; then
+    # Loopback HTTP server: /healthz 200, /readyz 503, else 404. Its request
+    # log (method, path, header names only) goes straight to the evidence.
+    env -i PATH=/usr/bin:/bin HOME="$RUN_HOME" XPC_SERVICE_NAME=0 "$RUN_DIR/bin/healthz" --pidfile "$pidf" \
+      --portfile "$RUN_DIR/logs/$label.port" --log "$EVIDENCE/$label.requests" --ttl "$FIXTURE_TTL" </dev/null >/dev/null 2>&1 &
+  elif [ $mode = parent ]; then
     # A non-agent /bin/sh holder stays alive as the agent-marked parent's own
     # live parent, so parent and child are both attached (in-use), as under a
     # live harness session. The holder is recorded and cleaned up too.
@@ -570,6 +579,15 @@ cmd_fixture() {
 }
 
 cmd_pid() { load_run; awk -F'\t' -v l="$1" '$1==l {print $2}' "$RUN_DIR/fixtures.tsv"; }
+
+# port <label>: the loopback port of a healthz fixture.
+cmd_port() {
+  load_run
+  local label=${1:?label}
+  case $label in *[!A-Za-z0-9_-]* | "") die "label must be [A-Za-z0-9_-]";; esac
+  [ -s "$RUN_DIR/logs/$label.port" ] || die "no healthz fixture $label in run $RUN"
+  cat "$RUN_DIR/logs/$label.port"
+}
 
 # guard-plan <plan-id>: refuse unless every planned member is a live fixture
 # of this run with its recorded identity. Run it before every apply.
@@ -673,11 +691,12 @@ case ${1:-help} in
   cli) shift; cmd_cli "$@" ;;
   fixture) shift; cmd_fixture "$@" ;;
   pid) shift; cmd_pid "$@" ;;
+  port) shift; cmd_port "$@" ;;
   guard-plan) shift; cmd_guard_plan "$@" ;;
   signals) shift; cmd_signals "$@" ;;
   state) shift; cmd_state "$@" ;;
   cleanup) shift; cmd_cleanup "$@" ;;
   evidence) load_run; echo "$EVIDENCE" ;;
-  help) sed -n '2,4p' "$0"; echo "commands: launch doctor cli fixture pid guard-plan signals state cleanup evidence" ;;
+  help) sed -n '2,4p' "$0"; echo "commands: launch doctor cli fixture pid port guard-plan signals state cleanup evidence" ;;
   *) echo "verify-reaper: unknown command: $1 (see 'verify-reaper help')" >&2; exit 2 ;;
 esac
