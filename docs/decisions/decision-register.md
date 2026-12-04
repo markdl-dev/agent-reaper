@@ -48,7 +48,7 @@ resolution arguments live with each review.
 | DR-016 | 2026-12-02 | F03 increment B | Agent-process view: membership, threshold comparison, alerting and what is recorded | Delegated project choice | verified (PR #28) | n/a |
 | DR-017 | 2026-12-02 | F03 increment C | Growth targets and the loopback probe: what is recorded, when, and how addresses are checked | Delegated project choice (exact loopback spellings: Recommendation approved) | verified (PR #30) | n/a |
 | DR-018 | 2026-12-04 | doctor (F01 code; found in F03 T056) | Bounded macOS privacy-permission check: a child process with a time limit; a timeout reports access unknown | Recommendation approved | verified (PR #32) | n/a |
-| DR-019 | 2026-12-05 | F04 / governance | Narrow private dashboard-authentication write exception (constitution v1.4.0) | Recommendation approved | approved; review and merge pending | pending amendment merge |
+| DR-019 | 2026-12-05 | F04 / governance | Narrow private dashboard-authentication write exception (constitution v1.4.0) | Recommendation approved | approved; amendment merged (PR #34); F04 implementation pending | cleared |
 
 ## Entries
 
@@ -595,8 +595,22 @@ resolution arguments live with each review.
   be decided during pre-v1 development, with material security risks escalated. This does not
   waive review, CI, acceptance or access controls. Private operational authority stays outside
   the repository.
-- **Status:** approved; amendment draft, independent review and merge pending. F04
-  implementation remains gated on the reviewed amendment's merge. Not implemented or released.
+- **Status:** approved. The amendment merged in PR #34 (`d768e95`) after an independent full
+  review (clean final pass) and required CI on the exact reviewed head; the merged tree matches
+  that head; post-merge CI on `d768e95` passed. This clears the F04 implementation gate. Not
+  implemented or released; the F04 token-file tests below are still required.
+- **Post-merge check (PR #34):**
+  - The constitution, product plan (§2, SC-1, SC-2) and roadmap (CC-1, CC-2) were read back
+    on `main` and match v1.4.0; no change needed.
+  - This register's DR-019 row and status were stale ("merge pending"); corrected here.
+  - `README.md` still describes `watch`'s v1.2.0 exception correctly and documents no
+    `serve`, so no change is needed until F04 ships.
+  - ADR 0002 is the historical v1.2.0 record and is left unchanged.
+  - The verification skill (`SKILL.md`, `features/`, `scripts/verify-reaper`) is still
+    accurate because no command, option, default or output changed.
+  - The F04 spec and plan are not on `main` yet; their constitution check goes with F04
+    increment A.
+  - Remaining gaps: the F04 implementation and its token-file proofs.
 - **Verification required:** independent full review, exact-head required CI, normal protected
   merge and post-merge documentation check. F04 must additionally prove hostile-file refusal,
   token secrecy, bounded serialized writes and unchanged neighbouring files using fixtures.
