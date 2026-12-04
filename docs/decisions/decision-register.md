@@ -48,6 +48,7 @@ resolution arguments live with each review.
 | DR-016 | 2026-12-02 | F03 increment B | Agent-process view: membership, threshold comparison, alerting and what is recorded | Delegated project choice | verified (PR #28) | n/a |
 | DR-017 | 2026-12-02 | F03 increment C | Growth targets and the loopback probe: what is recorded, when, and how addresses are checked | Delegated project choice (exact loopback spellings: Recommendation approved) | verified (PR #30) | n/a |
 | DR-018 | 2026-12-04 | doctor (F01 code; found in F03 T056) | Bounded macOS privacy-permission check: a child process with a time limit; a timeout reports access unknown | Recommendation approved | verified (PR #32) | n/a |
+| DR-019 | 2026-12-05 | F04 / governance | Narrow private dashboard-authentication write exception (constitution v1.4.0) | Recommendation approved | approved; review and merge pending | pending amendment merge |
 
 ## Entries
 
@@ -559,3 +560,38 @@ resolution arguments live with each review.
   (merge); the clean T056 run passed `TestDoctorStateDirFlag` and the privacy tests.
 - **Revisit if:** a child is seen not to exit after its limit, or macOS offers a
   non-blocking way to check Full Disk Access.
+
+### DR-019 — Private dashboard-authentication bookkeeping
+
+- **Trigger:** F04 proposes an owner-only `dashboard-token`, but constitution v1.3.0
+  Principles I and II authorize only plan bookkeeping and monitoring history. The plan's
+  unconditional compliance pass was incorrect.
+- **Decision:** add a narrowly bounded dashboard-authentication exception in v1.4.0 (MINOR,
+  following the bounded state-write precedent in DR-005). Explicit foreground `serve` may
+  create its private state directory under existing rules and create or replace only the
+  fixed token file. Directory mode is 0700; token-file mode is 0600. Updates are serialized
+  and bounded. Only a temporary file belonging to the same atomic write may be renamed or
+  removed; no stale-file sweep or token-file deletion is authorized.
+- **Safety:** refuse hostile links, path escapes, unexpected owners/types and multiply linked
+  token files; fail closed on unsafe existing state. Never print, log, render or commit the
+  token, or put it in URLs, plans or history. Consumption and expiry invalidate it without
+  deleting the file. No workload, neighbouring file, plan, audit or history write is added.
+  Existing binding restrictions, Host checks, one-time-token exchange, session protections,
+  Origin and CSRF checks remain mandatory. This decision grants no broader bind permission.
+- **Alternatives:** print a token (rejected: secret-output requirement); silently treat the
+  token file as read-only (rejected: it is a host filesystem mutation); defer all security to
+  review (rejected: review is a backstop, not a guarantee).
+- **Trade-offs:** one private authentication artifact and filesystem/concurrency tests, in
+  exchange for login without putting credentials in terminal output. No new dependency,
+  installed service, spending or host permission expansion.
+- **Authority:** recommendation approved by the owner; bounded product-security design may
+  be decided during pre-v1 development, with material security risks escalated. This does not
+  waive review, CI, acceptance or access controls. Private operational authority stays outside
+  the repository.
+- **Status:** approved; amendment draft, independent review and merge pending. F04
+  implementation remains gated on the reviewed amendment's merge. Not implemented or released.
+- **Verification required:** independent full review, exact-head required CI, normal protected
+  merge and post-merge documentation check. F04 must additionally prove hostile-file refusal,
+  token secrecy, bounded serialized writes and unchanged neighbouring files using fixtures.
+- **Revisit if:** implementation needs more filesystem authority, a material vulnerability is
+  found, authentication can be bypassed, exposure broadens, or before v1 readiness.

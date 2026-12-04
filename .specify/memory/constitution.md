@@ -5,8 +5,9 @@
 ### I. Observe First
 
 Every command, page and scheduled job MUST be read-only unless it is explicitly executing an
-authorized plan. There are two exceptions: the plan workflow's own bookkeeping, as defined in
-Principle II, and the monitoring-history exception below. `scan`, `explain`, `status`, `report`, `doctor`, and the dashboard without
+authorized plan. The only exceptions are the plan workflow's own bookkeeping, as defined in
+Principle II, the monitoring-history exception below, and the dashboard-authentication
+exception below. `scan`, `explain`, `status`, `report`, `doctor`, and the dashboard without
 actions enabled MUST NOT send signals, delete or move files, run Git commands that change
 state, fetch from remotes, or push. Read-only behaviour MUST be proven by tests, not by naming.
 
@@ -34,6 +35,23 @@ These writes and deletions are host filesystem mutations and MUST be treated as 
 and any file outside that directory. Its signalling is restricted exactly as for the observe
 commands named above.
 
+**Dashboard-authentication exception.** Explicit foreground `serve` may open, and when
+absent create, the private state directory under the existing state-directory rules. It may
+create or replace only the fixed `dashboard-token` authentication file there, with an
+owner-only directory (0700) and owner-readable/writable file (0600). Token updates MUST be
+serialized and bounded. A private temporary file used for that same atomic write may be
+removed or renamed only as part of that write; this is not permission to sweep stale files.
+These are host filesystem mutations, not workload actions or plan executions.
+
+Symbolic links, path escapes, unexpected owners, unexpected file types and multiply linked
+token files MUST be refused before writing; unsafe existing state MUST fail closed, not be
+repaired by widening permissions. Tokens MUST NOT be printed, logged, rendered in pages,
+placed in URLs, plans or history, or committed. Expiry and consumption MUST invalidate the
+authentication value without requiring deletion of the token file. No plans, audit records,
+history, neighbouring files or workloads may be modified under this exception. Tests MUST
+prove these boundaries using task-owned fixtures, including hostile links and unsafe state.
+All other dashboard security controls in Principles VI and VIII remain mandatory.
+
 Every other command, page and scheduled job remains bound by the rule above. Tests MUST prove
 that neighbouring files, plans, audit records and targets outside the directory can be neither
 deleted nor modified, including through symbolic or hard links. Whether a scheduled job may run `watch` is decided by the scheduler feature, under this
@@ -49,14 +67,15 @@ Every mutation MUST be the execution of a persisted plan that lists exact target
 snapshots, reasons, evidence and the policy digest, and that the operator authorized by plan
 identifier and digest. Execution MUST NOT add, broaden or substitute targets; it may only skip.
 
-Two kinds of write are not plan executions:
+Three kinds of write are not plan executions:
 
 - the bookkeeping that the plan workflow itself requires: persisting plans, appending audit
   records, and atomically writing or replacing the tool's own integrity metadata (such as the
   audit anchor), including removing a temporary file that the same write just created;
-- the bounded monitoring-history maintenance permitted by Principle I.
+- the bounded monitoring-history maintenance permitted by Principle I;
+- the bounded dashboard-authentication bookkeeping permitted by Principle I.
 
-Neither may touch workloads, user data or any file the tool does not own. Outside plan execution,
+None may touch workloads, user data or any file the tool does not own. Outside plan execution,
 plans and audit records are never deleted. Monitoring-history segments are the only recorded data
 that may be deleted, and only under Principle I's exception.
 
@@ -208,4 +227,4 @@ expanding guidance, PATCH for clarifications. Reviews of every specification, pl
 request MUST check compliance with these principles; deviations must be justified in writing
 or rejected.
 
-**Version**: 1.3.0 | **Ratified**: 2026-11-28 | **Last Amended**: 2026-12-01
+**Version**: 1.4.0 | **Ratified**: 2026-11-28 | **Last Amended**: 2026-12-05
