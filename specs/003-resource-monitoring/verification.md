@@ -380,6 +380,7 @@ after the tests. Go 1.25.7, `GOTOOLCHAIN=local`. Host: macOS 26.5, darwin/arm64.
 | `gofmt -l .`; `go vet ./...` (darwin and `GOOS=linux`); cross builds darwin/arm64, darwin/amd64, linux/amd64 | no output; ok; ok |
 | `go test -race -count=1 ./...` | exit 0 in 352 s: 633 passed, 0 failed; skipped `TestGrowthOtherDeviceReal` (no `AGENT_REAPER_TEST_MOUNT`) and the lock-holder helper process; no test process left |
 | Live verifier run (`verify-agent-reaper` from the same checkout, isolated HOME, run-owned state and fixtures) | `launch` reports the checkout clean and merged; every step exited as expected; cleanup stopped all five fixtures, evidence kept |
+| `watch --interval 10s --count 2`, default policy, a new empty temporary state directory (separate verifier run) | exit 0; 2 sample lines; exactly 2 records in one owner-only segment (`-rw-------`); no plan or audit file |
 
 `staticcheck` is not installed locally; CI runs it.
 
