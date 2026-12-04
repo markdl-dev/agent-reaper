@@ -110,8 +110,8 @@ own feature directories; the mapping is recorded below once created.
   (detection), U19, U20, U22, U28 (state), H16, H25, H26, §4.
 - **Completion:** real host status renders; growth fixture detects growth; probes
   never mutate; CI green.
-- **Status:** increments merged (PRs #22, #28, #30); aggregate acceptance (T056) open after a
-  failed clean rerun (`specs/003-resource-monitoring/verification.md`).
+- **Status:** merged (PRs #22, #28, #30, fixes in #32); aggregate acceptance (T056) passed on a
+  clean checkout of `b6a5119` (`specs/003-resource-monitoring/verification.md`).
 
 ### F04 — Secure read-only dashboard
 
