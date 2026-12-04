@@ -1,6 +1,6 @@
 # Data Model: Secure Read-Only Dashboard (F04)
 
-All dashboard state is in memory except the token file. Nothing here is persisted by the
+All dashboard state is in memory except the token file (written once at start). Nothing here is persisted by the
 dashboard other than `dashboard-token`.
 
 ## ListenAddress
@@ -29,10 +29,11 @@ Validation happens before any listener is created (FR-003, FR-004).
 | `IssuedAt` | Start time. |
 | `ExpiresAt` | `IssuedAt` + 10 minutes. |
 | `Used` | Set on the first successful login. |
-| File | `<state>/dashboard-token`, mode 0600, regular file, owner = invoking user, opened with no-follow; replaced at each start; never deleted. |
+| File | `<state>/dashboard-token`, mode 0600, regular file, one hard link, owner = invoking user. Replaced once at each start by an atomic write through `<state>/dashboard-token.tmp` (exclusive, no-follow, 0600) under the state lock (research R3); never deleted. A leftover temporary passing the same checks is removed by the next write. |
 
 States: `issued` → `used` (successful login) or `expired` (time). Failed logins leave it
-`issued`.
+`issued`. State changes are in memory only; the file is not rewritten. A server accepts only
+its own `Digest`; a file replaced by another server leaves this token unusable (fail closed).
 
 ## LoginNonce
 

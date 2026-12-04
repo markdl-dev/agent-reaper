@@ -42,8 +42,8 @@ Go module at the repository root: `internal/dashboard/` (new), `internal/cli/`,
 
 - [ ] T004 [P] Write table tests in `internal/dashboard/listen_test.go` for listen validation with an injected interface list: loopback v4/v6 accepted; `0.0.0.0`, `::`, RFC 1918, link-local, public, hostnames and malformed values refused; a tailnet-range address accepted only when assigned locally; interface lookup error refuses every non-loopback address (data-model.md `ListenAddress.IP`, `ListenAddress.Port`; FR-002…FR-004)
 - [ ] T005 [P] Write tests in `internal/dashboard/hosts_test.go` for allowed-host derivation and `--allow-host` validation (data-model.md `AllowedHosts.Hosts`, `AllowedHosts.AllowHost`): wildcard, IP literal, no-dot, upper-case normalisation, over-long names
-- [ ] T006 [P] Write tests in `internal/dashboard/auth_test.go` for the login token: 32 random bytes, file mode 0600, no-follow (a planted symlink is refused), non-private state directory refused, file replaced at start, digest-only in memory, single use, 10-minute expiry with an injected clock, failed attempts do not consume (data-model.md `LoginToken.Secret`, `LoginToken.Digest`, `LoginToken.ExpiresAt`, `LoginToken.Used`, `LoginToken.File`; FR-007…FR-009, FR-055)
-- [ ] T007 [P] Write tests in `internal/dashboard/auth_test.go` for login nonces and sessions: nonce expiry and 64-entry bound (data-model.md `LoginNonce.Value`, `LoginNonce.ExpiresAt`); session ID stored hashed, CSRF per session, idle 30 min and total 12 h expiry, 16-session bound, logout ends it (data-model.md `Session.ID`, `Session.CSRF`, `Session.CreatedAt`; FR-010…FR-012); comparisons use constant time (FR-014)
+- [ ] T006 [P] Write tests in `internal/dashboard/auth_test.go` for the login token: 32 random bytes, file mode 0600, no-follow (a planted symlink at `dashboard-token` or `dashboard-token.tmp` is refused), a hard-linked, foreign-owned or non-regular token file refused, non-private state directory refused, file replaced atomically at start through `dashboard-token.tmp` with the state lock held (a held lock makes start fail after the bounded retry; nothing written), a valid leftover temporary removed, no temporary left after success or failure, neighbouring files unchanged, a value written by another server rejected, digest-only in memory, single use, 10-minute expiry with an injected clock, failed attempts do not consume (data-model.md `LoginToken.Secret`, `LoginToken.Digest`, `LoginToken.ExpiresAt`, `LoginToken.Used`, `LoginToken.File`; FR-007…FR-009, FR-055)
+- [ ] T007 [P] Write tests in `internal/dashboard/auth_test.go` for login nonces and sessions: nonce expiry and 64-entry bound (data-model.md `LoginNonce.Value`, `LoginNonce.ExpiresAt`); session ID stored hashed, CSRF per session, idle 30 min and total 12 h expiry, 16-session bound, logout ends it (data-model.md `Session.ID`, `Session.CSRF`, `Session.CreatedAt`, `Session.LastSeen`; FR-010…FR-012); comparisons use constant time (FR-014)
 - [ ] T008 [P] Write tests in `internal/dashboard/auth_test.go` for the login limiter: 5 failures within a minute block logins for 60 s with 429; successful login unaffected outside the block (data-model.md `LoginLimiter.Failures`, `LoginLimiter.BlockedUntil`; FR-013)
 - [ ] T009 [P] Write middleware tests in `internal/dashboard/guard_test.go` with `httptest`: security headers on every response including errors (FR-051); Host check first, 421 for a foreign Host on every route with no body data (FR-015); 405 for wrong methods and no state change on GET (FR-019); POST without or with a foreign Origin → 403 (FR-017); POST without or with a wrong CSRF field → 403 (FR-018); protected route without session → 401 with the login page and no host data (FR-016); check order Host → method → Origin/CSRF → session
 - [ ] T010 [P] Write tests in `internal/dashboard/server_test.go` for request limits: header over 16 KiB → 431, body over 4 KiB → 413, absolute-form target → 400, and the configured server timeouts (FR-052)
@@ -53,7 +53,7 @@ Go module at the repository root: `internal/dashboard/` (new), `internal/cli/`,
 
 - [ ] T012 Implement listen validation and the interface lookup seam in `internal/dashboard/listen.go` (research R2; data-model.md `ListenAddress.IP`, `ListenAddress.Port`, `ListenAddress.Kind`) until T004 passes
 - [ ] T013 Implement allowed-host derivation and `--allow-host` validation in `internal/dashboard/hosts.go` (research R5a; data-model.md `AllowedHosts.Hosts`, `AllowedHosts.AllowHost`) until T005 passes
-- [ ] T014 Implement token file, login nonces, sessions and the limiter in `internal/dashboard/auth.go`, reusing `internal/state` private-directory checks (research R3, R4, R5b, R7) until T006–T008 pass
+- [ ] T014 Implement token file, login nonces, sessions and the limiter in `internal/dashboard/auth.go`, reusing `internal/state` private-directory checks and `state.Dir.Lock` for the token write (research R3, R4, R5b, R7; data-model.md `LoginToken.Secret`, `LoginToken.Digest`, `LoginToken.IssuedAt`, `LoginToken.ExpiresAt`, `LoginToken.Used`, `LoginToken.File`, `LoginNonce.Value`, `LoginNonce.ExpiresAt`, `Session.ID`, `Session.CSRF`, `Session.CreatedAt`, `Session.LastSeen`, `LoginLimiter.Failures`, `LoginLimiter.BlockedUntil`) until T006–T008 pass
 - [ ] T015 Implement the middleware chain (headers, limits, Host, method, Origin, CSRF, session) in `internal/dashboard/guard.go` (research R5, R6) until T009 passes
 - [ ] T016 Implement the `http.Server` with limits and the route table (login, logout, static only at this point) in `internal/dashboard/server.go` (research R8) until T010 passes
 - [ ] T017 Implement the single-flight page-data cache in `internal/dashboard/data.go` (research R8, data-model.md `PageData`) until T011 passes
@@ -69,10 +69,10 @@ refuses everything else.
 
 ### Tests first
 
-- [ ] T018 [P] [US1] Write e2e `TestServeRefusesListenAddresses` in `test/e2e/dashboard_test.go`: `serve --listen` with `0.0.0.0:0`, `[::]:0`, a LAN address, a public address, a hostname → exit 5 (or 2 for malformed), nothing listening afterwards (SC-002)
+- [ ] T018 [P] [US1] Write e2e `TestServeRefusesListenAddresses` in `test/e2e/dashboard_test.go`: `serve --listen` with `0.0.0.0:0`, `[::]:0`, a LAN address, a public address, a hostname → exit 5 (or 2 for malformed), nothing listening afterwards; a port already in use → exit 1; `--allow-actions` or any flag disabling a check → usage error, exit 2 (SC-002, FR-005)
 - [ ] T019 [P] [US1] Write e2e `TestServeAP5` in `test/e2e/dashboard_test.go` against the built binary on an ephemeral loopback port with a temporary state dir and HOME: no session → 401; bad Host → 421; cross-origin login and logout → 403; missing/wrong CSRF → 403; no refused body contains host data (SC-001)
 - [ ] T020 [P] [US1] Write e2e `TestServeTokenOnce` in `test/e2e/dashboard_test.go`: stdout prints URL and token path but not the token; the token file is 0600; one successful login sets `agent_reaper_session` with `HttpOnly` and `SameSite=Strict`; reuse of the token fails; a restart replaces the token and the old one fails; logout ends the session (SC-003, FR-008, FR-010, FR-012)
-- [ ] T021 [P] [US1] Write e2e `TestServeReadOnly` in `test/e2e/dashboard_test.go`: tree snapshots of the state dir and HOME before/after a full session show only `dashboard-token` added; disposable fixtures report no signals; interrupt exits 0 and deletes nothing (SC-004, FR-021…FR-023)
+- [ ] T021 [P] [US1] Write e2e `TestServeReadOnly` in `test/e2e/dashboard_test.go`: tree snapshots of the state dir and HOME before/after a full session show only `dashboard-token` (and `lock`, when new) added and no `dashboard-token.tmp`; disposable fixtures report no signals; interrupt exits 0 and deletes nothing (SC-004, FR-021…FR-023)
 
 ### Implementation
 
@@ -91,7 +91,7 @@ refuses everything else.
 
 - [ ] T024 [P] [US2] Write e2e `TestDashboardInventoryMatchesScan` in `test/e2e/dashboard_test.go`: orphan, mux and secret-argv fixtures; logged-in `/` shows the same classification and reasons as `scan --json` for those pids and the collection time (SC-006, SC-008, FR-040, FR-044)
 - [ ] T025 [P] [US2] Write e2e `TestDashboardExplain` in `test/e2e/dashboard_test.go`: `/process/<pid>-<start>` matches `explain --json`; an unknown reference → 404; a gone process → "gone" (data-model.md `ProcessRef`; FR-041, FR-045)
-- [ ] T026 [P] [US2] Write e2e `TestDashboardRedaction` in `test/e2e/dashboard_test.go`: planted secrets in argv, executable path and a credential URL, and the login token, absent from every page body, response header and process output (SC-005, FR-030…FR-033)
+- [ ] T026 [P] [US2] Write e2e `TestDashboardRedaction` in `test/e2e/dashboard_test.go`: planted secrets in argv, executable path, a credential URL and a fixture environment value, and the login token, absent from every page body, response header and process output; 4xx/5xx bodies and stderr carry no request data or host data (SC-005, FR-030…FR-033)
 - [ ] T027 [P] [US2] Write unit tests in `internal/dashboard/pages_test.go` that templates escape markup in process names and arguments (FR-033) and that no page references another origin (SC-009)
 
 ### Implementation
@@ -128,7 +128,7 @@ refuses everything else.
 
 - [ ] T038 [US4] Export the audit document builder in `internal/report/audit.go` (no CLI output change) until T037 passes
 - [ ] T039 [US4] Add a lock-free ledger view in `internal/audit/view.go` (incomplete tail = in progress, no `LockHeld`) until T035 passes
-- [ ] T040 [US4] Implement the audit data kind, `templates/audit.html` and its handler in `internal/dashboard/` until T036 passes
+- [ ] T040 [US4] Implement the audit data kind, `templates/audit.html` and its handler in `internal/dashboard/` (data-model.md `AuditPage.Page`, `AuditPage.Size`, `AuditPage.InProgress`, `AuditPage.Problems`) until T036 passes
 
 ## Phase 7: User Story 5 — Use the dashboard remotely through Tailscale (P3)
 
@@ -174,6 +174,6 @@ increment B adds the remaining read-only pages, diagnostics and documentation.
 
 | Increment | Tasks | Requirements | Base | Independent acceptance | Rollback |
 | --- | --- | --- | --- | --- | --- |
-| A — envelope, login, inventory, explanation | T001–T031 | FR-001…FR-023, FR-030…FR-033, FR-040, FR-041, FR-044, FR-045, FR-047, FR-050…FR-055; SC-001…SC-005, SC-006/SC-008 (inventory, explanation), SC-007, SC-009 | `main` (≥ `438fcab`) | AP-5 and bind refusals against the built binary; one-time login; inventory and explanation match the CLI; only the token file written; no signals | revert; stale token file is useless |
+| A — envelope, login, inventory, explanation | T001–T031 | FR-001…FR-023, FR-030…FR-033, FR-040, FR-041, FR-044, FR-045, FR-047, FR-050…FR-055; SC-001…SC-005, SC-006/SC-008 (inventory, explanation), SC-007, SC-009 | `main` (≥ `d768e95`, constitution v1.4.0) | AP-5 and bind refusals against the built binary; one-time login; inventory and explanation match the CLI; only the token file written; no signals | revert; stale token file is useless |
 | B — status, audit, doctor, docs, visual check | T032–T046 | FR-042, FR-043, FR-046, FR-060, FR-061; SC-006/SC-008 (status, audit), SC-010; SC-001/SC-004/SC-005/SC-009 over new routes | `main` after A | all pages match the CLI; no lock probe; docs; screenshots | revert; A keeps working |
 | Aggregate | T047 | SC-001…SC-010 together | `main` after B | verification.md walk; then close #4 | n/a |

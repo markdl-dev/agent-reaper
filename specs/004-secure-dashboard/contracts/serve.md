@@ -16,10 +16,10 @@ Exit codes (existing table):
 | Code | When |
 | --- | --- |
 | 0 | stopped by interrupt |
-| 1 | runtime error (port in use, listener failure) |
+| 1 | runtime error (port in use, listener failure, state lock still busy after 2 s at start) |
 | 2 | usage error (bad flag, invalid `--allow-host`, malformed `--listen`) |
 | 4 | policy invalid |
-| 5 | refused: listen address not allowed; tailnet interfaces unknown for a non-loopback address; state directory or token file not private |
+| 5 | refused: listen address not allowed; tailnet interfaces unknown for a non-loopback address; state directory not private; token file or `dashboard-token.tmp` is a link, not a regular file, not owned by the user, or multiply linked |
 
 ## HTTP routes
 

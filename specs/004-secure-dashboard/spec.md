@@ -34,9 +34,9 @@
   an embedded browser dashboard on loopback or the tailnet) and §4 (OpenClaw's precedent:
   loopback or exact tailnet binds, token even on loopback, Origin and Host checks, a one-time
   token exchanged for a cookie, public funnel exposure refused).
-- Constitution v1.3.0: Principles I (observe first), V (explicit, bounded side effects), VI
-  (secrets never leak), VIII (secure remote surface) and X (simplicity; server-rendered,
-  embedded, standard library first).
+- Constitution v1.4.0 (amended from v1.3.0 by DR-019 for the token file): Principles I
+  (observe first), V (explicit, bounded side effects), VI (secrets never leak), VIII (secure
+  remote surface) and X (simplicity; server-rendered, embedded, standard library first).
 - Delivery note (advisory planning input, not a requirement): consider a first increment that
   lands `serve` with the whole security envelope (bind rules, login and session, Host, Origin
   and CSRF checks, headers, AP-5 tests) and at least one read-only page, before the remaining
@@ -236,8 +236,8 @@ uses. A live tailnet check is optional and recorded as unverified when no tailne
 
 - **FR-001**: The system MUST provide a `serve` command that starts the dashboard in the
   foreground and stops on interrupt.
-- **FR-002**: By default `serve` MUST listen only on a loopback address (127.0.0.1) and a
-  chosen or configured port, and MUST print the address it listens on.
+- **FR-002**: By default `serve` MUST listen only on a loopback address (127.0.0.1) and the
+  `--listen` port (default 7341), and MUST print the address it listens on.
 - **FR-003**: `serve` MUST accept a listen address option. It MUST accept a loopback address,
   or an exact address currently assigned to a Tailscale interface on this host. It MUST refuse
   wildcard addresses, any other private, link-local or public address, and hostnames, before
@@ -253,8 +253,8 @@ uses. A live tailnet check is optional and recorded as unverified when no tailne
 #### Login token and sessions
 
 - **FR-007**: At each start, `serve` MUST create a new login token with at least 128 bits of
-  randomness and write it to a token file readable only by the owner, inside the private state
-  directory or another owner-only location, replacing any earlier token.
+  randomness and write it to the owner-only token file in the private state directory,
+  replacing any earlier token (constitution v1.4.0 dashboard-authentication exception).
 - **FR-008**: `serve` MUST print the token file's path, never the token. The token MUST NOT
   appear in any page, URL, log, error message or command output.
 - **FR-009**: A token MUST be usable for exactly one successful login and MUST expire if it is
@@ -289,13 +289,17 @@ uses. A live tailnet check is optional and recorded as unverified when no tailne
 - **FR-020**: The dashboard MUST NOT offer any action other than login and logout: no signals,
   plan creation or execution, file changes, configuration changes or remote requests. An
   option to enable actions MUST NOT exist in this feature.
-- **FR-021**: Apart from writing its own token file (and creating the private state directory
-  under the existing state-directory rules when it is absent), `serve` MUST NOT create, change,
-  move or delete any file, and MUST NOT take or probe the state lock.
+- **FR-021**: Apart from the token write allowed by constitution v1.4.0 (creating the private
+  state directory and its lock under the existing rules when absent, and one atomic write of
+  its own token file through the fixed temporary `dashboard-token.tmp`, serialized by the state
+  lock taken without waiting and released when the write ends), `serve` MUST NOT create,
+  change, move or delete any file. Page and authentication requests MUST NOT take or probe the
+  state lock.
 - **FR-022**: `serve` MUST NOT send signals to any process other than its own short-lived
   read-only helpers (the existing helper rules of F01 and F03).
 - **FR-023**: Read-only behaviour MUST be proven by tests against the built binary (state
-  directory and HOME unchanged except the token file; fixtures unsignalled), not by naming.
+  directory and HOME unchanged except the token file, and the state directory and lock file
+  when absent before; fixtures unsignalled), not by naming.
 
 #### Redaction
 
@@ -344,7 +348,9 @@ uses. A live tailnet check is optional and recorded as unverified when no tailne
 - **FR-054**: The number of concurrent collections MUST be bounded (one per data kind), each
   with the existing time limits.
 - **FR-055**: `serve` MUST refuse to start when the token location or state directory is not
-  private, as the other state commands do.
+  private, as the other state commands do, or when the existing token file or a leftover
+  temporary is a symbolic link, not a regular file, not owned by the user, or has more than one
+  hard link (fail closed; nothing is repaired or widened).
 
 #### Documentation and diagnostics
 
@@ -379,7 +385,8 @@ uses. A live tailnet check is optional and recorded as unverified when no tailne
 - **SC-003**: A login token works exactly once; 0 logins succeed with a used, expired or
   replaced token.
 - **SC-004**: Across every dashboard test, 0 processes are signalled and 0 files change in the
-  state directory or HOME other than the token file.
+  state directory or HOME other than the token file (and the state directory and its lock file
+  when they did not exist); no `dashboard-token.tmp` remains.
 - **SC-005**: 0 planted fixture secrets (in arguments, executable paths and URLs) appear in any
   page, response header, log or command output; the login token appears in none of them.
 - **SC-006**: For the same fixtures, the inventory, explanation, resources and audit pages show
@@ -404,7 +411,8 @@ uses. A live tailnet check is optional and recorded as unverified when no tailne
 - Sessions are in memory only; restarting `serve` logs everyone out.
 - Running two dashboards on one state directory is not a supported use. Each start writes its
   own new token; the earlier server keeps its sessions but its unused token is lost from the
-  file, so it accepts no new logins. No marker file is created (FR-021).
+  file, so it accepts no new logins (fail closed: it never accepts the newer value). No marker
+  file is created (FR-021).
 - The server speaks plain HTTP on loopback; HTTPS for remote use comes from `tailscale serve`.
   The server does not terminate TLS itself.
 - Plans are visible through the audit history only; separate plan pages are left to F07.

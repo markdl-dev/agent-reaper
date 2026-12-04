@@ -34,17 +34,29 @@ Each entry records a decision, why, and the alternatives considered. Requirement
 
 ## R3 — Login token (FR-007…FR-009, FR-014)
 
-- **Decision:** 32 random bytes from `crypto/rand`, base64url-encoded. Written to
-  `<state>/dashboard-token` with `O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW`, mode 0600, after
-  checking the state directory with the existing private-directory rules; the file is
-  checked to be a regular, owner-only file. The server keeps only a SHA-256 of the token and
-  compares with `crypto/subtle`. Valid for one successful login and for 10 minutes. `serve`
-  prints the file path, never the token. The file is not deleted at exit (Principle I).
+- **Decision:** 32 random bytes from `crypto/rand`, base64url-encoded. Written once, at start,
+  under constitution v1.4.0's dashboard-authentication exception (DR-019):
+  1. check the state directory with the existing private-directory rules (creating it when
+     absent);
+  2. take the existing state lock (`state.Dir.Lock`, non-blocking), retrying for at most 2 s;
+     still busy → refuse to start (exit 1, "state lock busy"), nothing written;
+  3. `lstat` `dashboard-token` and `dashboard-token.tmp`: each must be absent or a regular,
+     owner-owned file with one hard link, else refuse (exit 5); a valid leftover
+     `dashboard-token.tmp` from an interrupted write is removed;
+  4. create `dashboard-token.tmp` with `O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW`, mode 0600, write,
+     `fsync`, rename over `dashboard-token`, `fsync` the directory; on any error remove the
+     temporary;
+  5. release the lock.
+  The server keeps only a SHA-256 of its own token and compares with `crypto/subtle`; it never
+  accepts a value it did not generate. Valid for one successful login and for 10 minutes;
+  consumption and expiry are in memory and never touch the file. `serve` prints the file path,
+  never the token. The file is not deleted at exit.
 - **Re-issue:** restarting `serve` issues a new token. A second browser needs a restart.
   (An explicit re-issue command would be a writing command outside this read-only scope.)
-- **Two servers on one state directory:** the later start overwrites the file; the earlier
-  server's unused token is lost, so it accepts no new logins. No marker or lock file is added
-  (FR-021).
+- **Two servers on one state directory:** the lock serializes the two writes; the later start
+  replaces the file; the earlier server's unused token is lost, so it accepts no new logins
+  and never accepts the newer value (fail closed). No marker file is added and the lock is not
+  held for the server's lifetime, so `watch`, `plan` and `apply` are not blocked (FR-021).
 - **Alternatives:** printing the token (rejected: FR-008, SC-8); a token in the URL (rejected:
   history, referrer and log leakage); a long-lived password (rejected: D-12 one-time token).
 
@@ -127,8 +139,8 @@ img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
   `LockHeld`: an incomplete final line is shown as "possibly in progress", a complete
   invalid line as damage.
 - **Rationale:** `LockHeld` takes a brief shared `flock` probe. Repeated page loads could make
-  a CLI `apply` or `plan` fail with "state lock busy". The dashboard must not take or probe
-  the lock (FR-021).
+  a CLI `apply` or `plan` fail with "state lock busy". Page and authentication requests must
+  not take or probe the lock (FR-021); only the start-up token write takes it (R3).
 - **Alternatives:** reusing the CLI `audit` path unchanged (rejected for the reason above).
 
 ## R10 — Page data and redaction (FR-030…FR-033, FR-040…FR-045)
@@ -142,8 +154,9 @@ img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
 
 ## R11 — Network lint (Principle V)
 
-- **Decision:** extend `test/lint` `netAllowed` with the dashboard's server and listen files
-  only (`net`, `net/http`, `net/netip`). The existing guard keeps every other file free of
+- **Decision:** extend `test/lint` `netAllowed` with the dashboard's HTTP-facing files only:
+  `net`/`net/netip` in `listen.go`; `net/http` in `server.go`, `guard.go` and `pages.go`
+  (task T002). The existing guard keeps every other file free of
   network packages; a new lint test asserts the dashboard has no outbound client
   (`http.Client`, `http.Get`, `net.Dial*`).
 

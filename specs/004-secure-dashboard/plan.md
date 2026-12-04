@@ -23,7 +23,8 @@ entities in [data-model.md](data-model.md); the command and HTTP contract in
 `crypto/rand`, `crypto/subtle`, `net/netip`); existing `golang.org/x/sys` and
 `BurntSushi/toml`. No new dependency.
 
-**Storage**: one owner-only file, `<state>/dashboard-token`; everything else in memory. Reads
+**Storage**: one owner-only file, `<state>/dashboard-token`, written once per start under the
+state lock; everything else in memory. Reads
 of the existing history and audit ledger, read-only and without the state lock.
 
 **Testing**: `go test -race`; unit tests with injected clocks, interface lists and
@@ -39,7 +40,8 @@ detection may be partial and fails closed).
 page loads run at most one collection per data kind (SC-007).
 
 **Constraints**: no outbound connections (except the already-configured loopback probe of
-`status`); no file changes except the token file; no signals except existing read-only helper
+`status`); no file changes except the start-up token write (and creating the state
+directory and lock when absent); no signals except existing read-only helper
 time limits; no JavaScript; bounded request sizes and times (research R8).
 
 **Scale/Scope**: one operator per host; ≤ 16 sessions; four page kinds plus login.
@@ -50,23 +52,22 @@ time limits; no JavaScript; bounded request sizes and times (research R8).
 
 | Principle | How the design complies | Status |
 | --- | --- | --- |
-| I Observe first | Requires the v1.4.0 dashboard-authentication exception (DR-019): only private state-directory creation and bounded serialized `dashboard-token` writes, plus same-write temporary cleanup; hostile links/types/owners refused. No other file or workload mutation. Fixture tests and e2e tree snapshots must prove this (FR-020…FR-023). | pending amendment merge and implementation tests |
-| II Preview equals execution | Dashboard authentication is explicitly exempted from plan execution only under Principle I's bounded exception in v1.4.0; it does not authorize workload actions. | pending amendment merge |
+| I Observe first | Uses the v1.4.0 dashboard-authentication exception (DR-019, merged in PR #34): private state directory and lock created when absent; one atomic `dashboard-token` write per start through `dashboard-token.tmp` under the non-blocking state lock; hostile links, types, owners and hard links refused; each server accepts only its own token. No other file or workload mutation. Proven by T006 and e2e tree snapshots (FR-020…FR-023, FR-055). | pass (design); tests pending (T006, T021) |
+| II Preview equals execution | The token write is the third non-plan write under v1.4.0; no plan execution and no workload action. | pass |
 | III Revalidate, fail closed | Unknown tailnet interfaces → refuse non-loopback; unknown process reference → 404; unavailable data shown as such. | pass |
 | IV Protect live services | Read-only; no signals. | pass |
 | V Explicit, bounded side effects | Listening only when `serve` is run; no outbound client (lint); request size/time limits; single-flight collections. | pass |
 | VI Secrets never leak | Pages use the CLI's redacted documents; token never rendered or printed; error pages carry no request data; SC-005 grep. | pass |
-| VII Auditable actions | No actions; audit ledger shown read-only. | pass |
-| VIII Secure remote surface | Loopback default; wildcard/LAN/public refused; tailnet only as exact local address; one-time token → HttpOnly SameSite=Strict session; Host allowlist first; Origin + CSRF on every POST; no actions and no `--allow-actions`. | pass |
+| VII Auditable actions | No actions; audit ledger shown read-only. The only write (start-up token) serializes on the state lock; page and authentication requests never take it (R9), so CLI `plan`/`apply` are not blocked. | pass |
+| VIII Secure remote surface | Every request is authenticated except the minimum needed to authenticate: `GET`/`POST /login` and `/static/style.css`, which carry no host data, pass the Host check first, and change no state except the token-for-session exchange (POST also needs Origin and login CSRF). Loopback default; wildcard/LAN/public refused; tailnet only as exact local address; one-time token → HttpOnly SameSite=Strict session; Host allowlist first; Origin + CSRF on every POST; no actions and no `--allow-actions`. | pass |
 | IX Test-first safety | Each control gets failing tests before implementation (tasks phase), including AP-5 against the built binary. | pass (planned) |
 | X Simplicity | Standard library; server-rendered; no JavaScript; one new package. | pass |
 
-Post-design re-check: the earlier unconditional pass was incorrect under constitution
-v1.3.0. DR-019 approves a narrow v1.4.0 amendment to Principles I and II. Merge the
-independently reviewed amendment with required exact-head CI before F04 implementation;
-then re-check all principles and prove the token-file safety requirements in tests. This
-plan is not evidence that the amendment has merged or that the implementation is verified.
-One recorded limitation: the
+Post-design re-check: the first plan's unconditional pass was incorrect under constitution
+v1.3.0. The v1.4.0 amendment (DR-019) merged in PR #34 (`d768e95`) after independent review
+and exact-head CI; all principles were re-checked against it (table above). The token-file
+safety requirements are still to be proven by tests; this plan is not evidence that the
+implementation is verified. One recorded limitation: the
 `100.64.0.0/10` range is shared with other CGNAT/VPN uses (research R2); the address must still
 be assigned locally, and every authentication check applies.
 
@@ -126,7 +127,7 @@ B only adds read-only pages and documentation behind the same envelope.
   SC-009.
 - **Seams:** `internal/dashboard` (all files), `internal/cli` (`serve`), `test/lint`
   (`netAllowed` for `listen.go` and `server.go`, no outbound client), `test/e2e`.
-- **Base and dependencies:** `main` after F03 (`438fcab` or later). No dependency on B.
+- **Base and dependencies:** `main` with constitution v1.4.0 (`d768e95` or later). No dependency on B.
 - **Tests:** unit (listen validation, token, sessions, limiter, CSRF, headers, single flight),
   e2e AP-5 against the built binary, read-only tree snapshots, fixture signal logs, redaction
   grep, scan/explain equivalence.
@@ -151,7 +152,7 @@ B only adds read-only pages and documentation behind the same envelope.
   lock probe (lint or test seam); doctor row; e2e AP-5 and headers over the new routes;
   browser visual check with screenshots.
 - **Independent acceptance:** all four page kinds match the CLI for the same fixtures; the
-  state directory is unchanged except the token file; documentation describes the tailnet
+  state directory is unchanged except the token file (and lock, when new); documentation describes the tailnet
   route and refused exposures.
 - **Rollback:** revert the PR; increment A keeps working.
 
@@ -164,6 +165,6 @@ quickstart table on macOS, SC-001…SC-010 together (including a live-host run w
 
 ## Complexity Tracking
 
-The token-file design conflicted with v1.3.0 Principles I and II. Resolve through the
-reviewed v1.4.0 amendment (DR-019), not an implicit waiver. All other controls and the
-whole-feature acceptance remain required.
+The token-file design conflicted with v1.3.0 Principles I and II and was resolved by the
+reviewed v1.4.0 amendment (DR-019, PR #34), not an implicit waiver. No remaining violation.
+All other controls and the whole-feature acceptance remain required.
