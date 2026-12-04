@@ -597,8 +597,20 @@ resolution arguments live with each review.
   the repository.
 - **Status:** approved. The amendment merged in PR #34 (`d768e95`) after an independent full
   review (clean final pass) and required CI on the exact reviewed head; the merged tree matches
-  that head. This clears the F04 implementation gate. Not implemented or released; the F04
-  token-file tests below are still required.
+  that head; post-merge CI on `d768e95` passed. This clears the F04 implementation gate. Not
+  implemented or released; the F04 token-file tests below are still required.
+- **Post-merge check (PR #34):**
+  - The constitution, product plan (§2, SC-1, SC-2) and roadmap (CC-1, CC-2) were read back
+    on `main` and match v1.4.0; no change needed.
+  - This register's DR-019 row and status were stale ("merge pending"); corrected here.
+  - `README.md` still describes `watch`'s v1.2.0 exception correctly and documents no
+    `serve`, so no change is needed until F04 ships.
+  - ADR 0002 is the historical v1.2.0 record and is left unchanged.
+  - The verification skill (`SKILL.md`, `features/`, `scripts/verify-reaper`) is still
+    accurate because no command, option, default or output changed.
+  - The F04 spec and plan are not on `main` yet; their constitution check goes with F04
+    increment A.
+  - Remaining gaps: the F04 implementation and its token-file proofs.
 - **Verification required:** independent full review, exact-head required CI, normal protected
   merge and post-merge documentation check. F04 must additionally prove hostile-file refusal,
   token secrecy, bounded serialized writes and unchanged neighbouring files using fixtures.
