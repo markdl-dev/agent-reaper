@@ -115,6 +115,7 @@ B only adds read-only pages and documentation behind the same envelope.
 
 ### Increment A — `serve` with the full security envelope, inventory and explanation pages
 
+- **Tasks:** T001–T031 (`tasks.md` Phases 1–4).
 - **Requirements:** FR-001…FR-023, FR-030…FR-033, FR-040, FR-041, FR-044, FR-045, FR-047,
   FR-050…FR-055; SC-001…SC-005, SC-006 (inventory, explanation), SC-007, SC-008 (those pages),
   SC-009.
@@ -134,6 +135,7 @@ B only adds read-only pages and documentation behind the same envelope.
 
 ### Increment B — resources, history and audit pages; doctor; documentation; visual check
 
+- **Tasks:** T032–T046 (`tasks.md` Phases 5–8).
 - **Requirements:** FR-042, FR-043, FR-046, FR-060, FR-061; SC-006 (status, audit), SC-008
   (those pages), SC-010; re-runs SC-001, SC-004, SC-005 and SC-009 over the new routes.
 - **Seams:** `internal/dashboard` (pages, data kinds), `internal/report` (audit document
@@ -153,8 +155,7 @@ B only adds read-only pages and documentation behind the same envelope.
 After A and B are merged: on a clean checkout of `main`, full CI on the merge commit, the
 quickstart table on macOS, SC-001…SC-010 together (including a live-host run with at least
 700 processes for SC-007 and the browser visual check), recorded in
-`specs/004-secure-dashboard/verification.md`. Only then close issue #4. Exact task IDs per
-increment are recorded by the tasks phase in `tasks.md`.
+`specs/004-secure-dashboard/verification.md` (task T047). Only then close issue #4.
 
 ## Complexity Tracking
 
