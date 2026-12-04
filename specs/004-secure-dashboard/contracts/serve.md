@@ -1,0 +1,76 @@
+# Contract: `agent-reaper serve` and the dashboard HTTP surface
+
+## Command
+
+```text
+agent-reaper serve [--listen <ip:port>] [--allow-host <name>]... [--state-dir <dir>] [--policy <path>]
+```
+
+- Foreground; stops on interrupt (SIGINT/SIGTERM): stops listening, ends sessions, exits 0.
+- Prints, to stdout, one line each: the URL it listens on (`http://127.0.0.1:7341/`), the
+  token file path, the token expiry. Never the token.
+- There is no `--allow-actions` and no option that disables a check (FR-005, FR-020).
+
+Exit codes (existing table):
+
+| Code | When |
+| --- | --- |
+| 0 | stopped by interrupt |
+| 1 | runtime error (port in use, listener failure) |
+| 2 | usage error (bad flag, invalid `--allow-host`, malformed `--listen`) |
+| 4 | policy invalid |
+| 5 | refused: listen address not allowed; tailnet interfaces unknown for a non-loopback address; state directory or token file not private |
+
+## HTTP routes
+
+| Method | Path | Auth | Response |
+| --- | --- | --- | --- |
+| GET | `/login` | none | login form (CSRF field, sets `agent_reaper_login`) |
+| POST | `/login` | Origin + login CSRF | success: sets `agent_reaper_session`, 303 to `/`; bad token: 401 with form; rate-limited: 429 |
+| POST | `/logout` | session + Origin + session CSRF | 303 to `/login`; session ended |
+| GET | `/` | session | process inventory |
+| GET | `/process/<pid>-<start>` | session | explanation; unknown reference 404 |
+| GET | `/status` | session | resources, alert states, history summary |
+| GET | `/audit?page=<n>` | session | audit records, newest first, 100 per page |
+| GET | `/static/style.css` | none | embedded stylesheet |
+| any other | | | 404 (after the Host and auth checks) |
+
+## Refusals (AP-5)
+
+| Condition | Status | Body |
+| --- | --- | --- |
+| `Host` not allowed (any route) | 421 | plain text, no host data |
+| no valid session (protected route) | 401 | login page, no host data |
+| `POST` with missing or foreign `Origin` | 403 | plain text |
+| `POST` with missing or wrong CSRF field | 403 | plain text |
+| method not allowed for route | 405 | plain text |
+| header too large / body over 4 KiB / absolute-form target | 431 / 413 / 400 | plain text |
+
+Checks run in the order Host → method → Origin/CSRF (POST) → session → handler.
+
+## Response headers (every response)
+
+`Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self';
+form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, `X-Content-Type-Options:
+nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`,
+`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`,
+`Cache-Control: no-store`, `Permissions-Policy` denying every feature.
+
+## Cookies
+
+| Name | Attributes |
+| --- | --- |
+| `agent_reaper_login` | `HttpOnly; SameSite=Strict; Path=/login; Max-Age=600` |
+| `agent_reaper_session` | `HttpOnly; SameSite=Strict; Path=/` (no `Domain`, no `Secure`; see research R4) |
+
+## Pages
+
+Every page shows its collection time and renders availability states (`ok`, `partial`,
+`unavailable`, `unknown`, `insufficient_history`, stale) as text, never as healthy. All data
+comes from the same documents as the CLI JSON output and is escaped by context.
+
+## `doctor`
+
+New row `dashboard`: `available` when the state directory can hold a private token file and
+the default listen address is allowed; otherwise `unavailable` with the reason. Nothing is
+started or written.

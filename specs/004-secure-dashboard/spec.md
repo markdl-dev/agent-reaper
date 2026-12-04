@@ -212,9 +212,8 @@ uses. A live tailnet check is optional and recorded as unverified when no tailne
 - The token file location is not private (wrong owner or mode) or cannot be written: `serve`
   refuses to start.
 - Two `serve` processes on the same state directory: each start writes a new token, so the
-  token file only ever holds the latest one; whether a second server is refused while one is
-  running is a planning decision (see Assumptions). In either case no token works for a server
-  that did not create it.
+  token file only ever holds the latest one. No token works for a server that did not create
+  it (see Assumptions).
 - The port is in use: `serve` exits with a clear error.
 - A request with an absolute-form target, an over-long header or body, or a slow client: it is
   refused or times out within the limits.
@@ -290,8 +289,9 @@ uses. A live tailnet check is optional and recorded as unverified when no tailne
 - **FR-020**: The dashboard MUST NOT offer any action other than login and logout: no signals,
   plan creation or execution, file changes, configuration changes or remote requests. An
   option to enable actions MUST NOT exist in this feature.
-- **FR-021**: Apart from writing its own token file, `serve` MUST NOT create, change, move or
-  delete any file, and MUST NOT take the state lock.
+- **FR-021**: Apart from writing its own token file (and creating the private state directory
+  under the existing state-directory rules when it is absent), `serve` MUST NOT create, change,
+  move or delete any file, and MUST NOT take or probe the state lock.
 - **FR-022**: `serve` MUST NOT send signals to any process other than its own short-lived
   read-only helpers (the existing helper rules of F01 and F03).
 - **FR-023**: Read-only behaviour MUST be proven by tests against the built binary (state
@@ -325,7 +325,8 @@ uses. A live tailnet check is optional and recorded as unverified when no tailne
   data (for example a process identity from the current inventory); an unknown reference MUST
   give 404.
 - **FR-046**: The dashboard MUST read the state directory (history and audit) without writing
-  to it or taking the lock, and MUST tolerate concurrent writers as the CLI views do.
+  to it or taking the lock, and MUST tolerate concurrent writers: an incomplete final record is
+  shown as possibly in progress, never as damage and never hidden.
 - **FR-047**: Pages MUST work without JavaScript; any script MUST only enhance a page that
   already works.
 
@@ -401,10 +402,9 @@ uses. A live tailnet check is optional and recorded as unverified when no tailne
   read-only dashboard); a stale token is useless because it was consumed, expired or replaced.
   Whether stopping should also overwrite it is a planning decision.
 - Sessions are in memory only; restarting `serve` logs everyone out.
-- Running two dashboards on one state directory is not a supported use; refusing the second
-  start (for example with an owner-only marker of the running server) or letting both run with
-  separate tokens is a planning decision, constrained by FR-021 (no file changes other than the
-  token file) and by Principle I.
+- Running two dashboards on one state directory is not a supported use. Each start writes its
+  own new token; the earlier server keeps its sessions but its unused token is lost from the
+  file, so it accepts no new logins. No marker file is created (FR-021).
 - The server speaks plain HTTP on loopback; HTTPS for remote use comes from `tailscale serve`.
   The server does not terminate TLS itself.
 - Plans are visible through the audit history only; separate plan pages are left to F07.

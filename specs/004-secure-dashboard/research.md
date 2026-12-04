@@ -1,0 +1,163 @@
+# Research: Secure Read-Only Dashboard (F04)
+
+Each entry records a decision, why, and the alternatives considered. Requirement IDs refer to
+`spec.md`.
+
+## R1 — Server stack
+
+- **Decision:** a new package `internal/dashboard` using the Go standard library only:
+  `net/http` (server, handlers), `html/template` (pages, contextual escaping), `embed`
+  (templates and one stylesheet). No JavaScript in this feature.
+- **Rationale:** constitution Principle X and the technology constraints name exactly this
+  stack. `html/template` escapes by context, which covers FR-033. Every page works without
+  script (FR-047), so the content security policy can forbid scripts entirely.
+- **Alternatives:** a router or session library (rejected: new dependency without need); a
+  single-page app (rejected: Node toolchain, larger attack surface).
+
+## R2 — Listen address validation (FR-002…FR-004)
+
+- **Decision:** default `127.0.0.1:7341`. `--listen <ip:port>` takes a literal IP only.
+  Accepted: any loopback address (`127.0.0.0/8`, `::1`), or an address that is (a) inside the
+  Tailscale ranges `100.64.0.0/10` or `fd7a:115c:a1e0::/48` and (b) assigned to an interface
+  of this host at start. Everything else is refused with exit 5 (refused) before listening:
+  wildcards, other private, link-local and public addresses, and any hostname. If the
+  interface list cannot be read, every non-loopback address is refused with that reason.
+- **Rationale:** D-12 and G2. A literal IP avoids DNS answers that change between check and
+  bind. Checking that the address is assigned locally prevents binding to a remote tailnet
+  peer's address by mistake (the bind would fail anyway) and documents intent.
+- **Limitation (recorded):** the CGNAT range `100.64.0.0/10` is also used by some other VPNs
+  and carrier networks. An address there that is assigned locally but not by Tailscale would be
+  accepted. Login, Host, Origin and CSRF checks still apply. Detecting the Tailscale interface
+  by name is not reliable across platforms (`utun*` on macOS) and is not used.
+- **Alternatives:** asking the Tailscale daemon (rejected: outbound connection, new
+  dependency); allowing any private address with authentication (rejected: D-12 refuses LAN).
+
+## R3 — Login token (FR-007…FR-009, FR-014)
+
+- **Decision:** 32 random bytes from `crypto/rand`, base64url-encoded. Written to
+  `<state>/dashboard-token` with `O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW`, mode 0600, after
+  checking the state directory with the existing private-directory rules; the file is
+  checked to be a regular, owner-only file. The server keeps only a SHA-256 of the token and
+  compares with `crypto/subtle`. Valid for one successful login and for 10 minutes. `serve`
+  prints the file path, never the token. The file is not deleted at exit (Principle I).
+- **Re-issue:** restarting `serve` issues a new token. A second browser needs a restart.
+  (An explicit re-issue command would be a writing command outside this read-only scope.)
+- **Two servers on one state directory:** the later start overwrites the file; the earlier
+  server's unused token is lost, so it accepts no new logins. No marker or lock file is added
+  (FR-021).
+- **Alternatives:** printing the token (rejected: FR-008, SC-8); a token in the URL (rejected:
+  history, referrer and log leakage); a long-lived password (rejected: D-12 one-time token).
+
+## R4 — Sessions and cookies (FR-010…FR-012)
+
+- **Decision:** in-memory map from a SHA-256 of a 32-byte random session ID to a session (CSRF
+  token, created, last seen). Idle expiry 30 minutes, total lifetime 12 hours, at most 16
+  sessions (oldest ended first). Cookie `agent_reaper_session`: `HttpOnly`,
+  `SameSite=Strict`, `Path=/`, no `Domain`, no `Max-Age` (session cookie).
+- **Secure flag:** not set. On loopback the server speaks plain HTTP, and browsers would not
+  send a `Secure` cookie back. Behind `tailscale serve` the browser connection is HTTPS but the
+  server cannot know that without trusting a forwarded header. The cookie is still confined to
+  the exact host by having no `Domain` and is never sent cross-site.
+- **Alternatives:** signed stateless cookies (rejected: cannot be revoked by logout);
+  persistent sessions (rejected: writes files).
+
+## R5 — Request checks and their order (FR-015…FR-019)
+
+Handler chain, outermost first:
+
+1. Security headers on every response (R6).
+2. Request limits (R8).
+3. Host check: the `Host` header, lower-cased, must equal one of the allowed hosts (R5a),
+   else **421** with a plain body. Runs before any routing, so a rebinding page gets nothing.
+4. Method rules: only `GET`/`HEAD` for pages and assets, `POST` for `/login` and `/logout`;
+   others 405.
+5. For `POST`: Origin check, then CSRF check. A missing or non-matching `Origin` → **403**.
+   The `Origin` must equal `http://<host>` for loopback hosts or `https://<name>` for allowed
+   tailnet names. A missing or wrong CSRF form field → **403**.
+6. Authentication: everything except `GET /login`, `POST /login` and `/static/*` needs a
+   valid session, else **401** with the login page body (no host data).
+7. Login rate limit (R7) on `POST /login`.
+
+### R5a — Allowed hosts
+
+- Listener `127.0.0.1:P`: `127.0.0.1:P` and `localhost:P`. Listener `[::1]:P`: `[::1]:P` and
+  `localhost:P`. A tailnet listener `ip:P`: that exact `ip:P`.
+- `--allow-host <name>` (repeatable) adds a DNS name for the `tailscale serve` route, accepted
+  with no port (HTTPS default) or with the listen port. Validated as a lower-case DNS name with
+  at least one dot, no wildcard, no IP literal.
+
+### R5b — CSRF tokens
+
+- Login form: a random token placed in a short-lived pre-session cookie
+  (`agent_reaper_login`, `HttpOnly`, `SameSite=Strict`, 10 minutes) and in a hidden field;
+  both must match (double submit, bound to the server's memory of issued login nonces).
+- Logout and any later state change: the session's CSRF token in a hidden field.
+
+## R6 — Security headers (FR-051)
+
+On every response: `Content-Security-Policy: default-src 'none'; style-src 'self';
+img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
+`X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`,
+`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`,
+`Cache-Control: no-store` (assets: `no-store` too, for simplicity), and
+`Permissions-Policy` with every feature denied.
+
+## R7 — Login rate limiting (FR-013)
+
+- **Decision:** a single global limiter: after 5 failed logins within 1 minute, every login is
+  refused with 429 for 60 seconds. Failed attempts never consume the token.
+- **Rationale:** there is one operator; a 256-bit token cannot be guessed, so the limiter
+  mainly bounds work and log noise.
+
+## R8 — Bounded resources (FR-052…FR-054)
+
+- **Server:** `ReadHeaderTimeout` 5 s, `ReadTimeout` 10 s, `WriteTimeout` 30 s,
+  `IdleTimeout` 60 s, `MaxHeaderBytes` 16 KiB, request bodies capped at 4 KiB
+  (`http.MaxBytesReader`), absolute-form request targets refused.
+- **Collections:** one shared cache per data kind (inventory, status, audit). A request
+  reuses a result younger than 5 seconds; otherwise it joins an in-flight collection or
+  starts one (single flight). At most one collection per kind runs. Each uses the existing
+  collector budgets and the server's 60-second command context.
+- **Rationale:** a refresh storm cannot start unbounded scans (SC-007).
+
+## R9 — Read-only state access (FR-021, FR-046)
+
+- **Decision:** history is read through the existing `monitor.Status` view (read-only, no
+  lock). The audit ledger is read with the existing ledger reader, but without
+  `LockHeld`: an incomplete final line is shown as "possibly in progress", a complete
+  invalid line as damage.
+- **Rationale:** `LockHeld` takes a brief shared `flock` probe. Repeated page loads could make
+  a CLI `apply` or `plan` fail with "state lock busy". The dashboard must not take or probe
+  the lock (FR-021).
+- **Alternatives:** reusing the CLI `audit` path unchanged (rejected for the reason above).
+
+## R10 — Page data and redaction (FR-030…FR-033, FR-040…FR-045)
+
+- **Decision:** pages render the existing report documents, which are already redacted and
+  shortened by the CLI code: `report.BuildDocument` (scan), `report.ToProcessJSON` (explain),
+  `report.Status` (status), and a new exported audit document builder extracted from
+  `report.WriteAudit` (no output change for the CLI). Process pages use the reference
+  `<pid>-<start time>` from the current inventory; anything else is 404.
+- **Rationale:** one redaction path for CLI and dashboard; SC-006 compares like with like.
+
+## R11 — Network lint (Principle V)
+
+- **Decision:** extend `test/lint` `netAllowed` with the dashboard's server and listen files
+  only (`net`, `net/http`, `net/netip`). The existing guard keeps every other file free of
+  network packages; a new lint test asserts the dashboard has no outbound client
+  (`http.Client`, `http.Get`, `net.Dial*`).
+
+## R12 — Diagnostics and documentation (FR-060, FR-061)
+
+- `doctor` gains a `dashboard` row: whether the state directory is usable for the token file
+  and whether the default listen address is allowed; it starts nothing.
+- `docs/dashboard.md` describes `serve`, the token file, the `tailscale serve` route
+  (`tailscale serve --bg http://127.0.0.1:7341` with `--allow-host <machine>.<tailnet>.ts.net`),
+  the direct tailnet bind, and that Funnel, LAN and wildcard binds are unsupported.
+
+## R13 — Visual check (SC-010)
+
+- **Decision:** a local browser check against the built binary with screenshots of each page,
+  logged out and logged in, using a browser already on the machine (no installation). If no
+  browser automation is available, the check is recorded as not run with that reason. CI runs
+  the HTTP-level checks.
