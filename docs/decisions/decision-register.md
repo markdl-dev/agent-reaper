@@ -37,7 +37,7 @@ resolution arguments live with each review.
 | DR-005 | 2026-11-29 | F03 / governance | `watch` may prune its own expired monitoring history (constitution v1.2.0, Principles I and II) | Recommendation approved | verified | cleared (PR #21 merged) |
 | DR-006 | 2026-11-29 | F03 | `status` and `doctor` write nothing; only `watch` records | Delegated project choice | verified | n/a |
 | DR-007 | 2026-11-29 | F03 | Generic, relative default alert thresholds | Delegated project choice | verified (host metrics); implementing (later increments) | n/a |
-| DR-008 | 2026-11-29 | F03 | Deliver F03 in three increments (A host + history, B agents + kernel zone, C growth + probe) | Delegated project choice | verified (PRs #22, #28, #30; T056) | n/a |
+| DR-008 | 2026-11-29 | F03 | Deliver F03 in three increments (A host + history, B agents + kernel zone, C growth + probe) | Delegated project choice | increments merged (PRs #22, #28, #30); aggregate acceptance (T056) open | n/a |
 | DR-009 | 2026-11-29 | F03 | Growth measurements in a separate, retention-only series | Delegated project choice | verified (PR #30) | n/a |
 | DR-011 | 2026-11-29 | state (F02 code, reused by F03) | Harden default state-path ancestor creation against symlinked ancestors | Delegated project choice | proposed | open (non-blocking) |
 | DR-012 | 2026-12-01 | F03 increment A | Bounded history recovery: look back at most one more day for still-fresh alert state | Recommendation approved | verified | n/a |
@@ -47,6 +47,7 @@ resolution arguments live with each review.
 | DR-015 | 2026-12-01 | verification | Project verification skill `verify-agent-reaper`, checked after every merge | Mark explicit | verified (PR #26) | n/a |
 | DR-016 | 2026-12-02 | F03 increment B | Agent-process view: membership, threshold comparison, alerting and what is recorded | Delegated project choice | verified (PR #28) | n/a |
 | DR-017 | 2026-12-02 | F03 increment C | Growth targets and the loopback probe: what is recorded, when, and how addresses are checked | Delegated project choice (exact loopback spellings: Recommendation approved) | verified (PR #30) | n/a |
+| DR-018 | 2026-12-04 | doctor (F01 code; found in F03 T056) | Bounded macOS privacy-permission check: a child process with a time limit; a timeout reports access unknown | Recommendation approved | implementing | n/a |
 
 ## Entries
 
@@ -184,9 +185,9 @@ resolution arguments live with each review.
   Each increment is safe alone, and increment A has no network code.
 - **Alternatives:** a single PR; rejected on DR-001 grounds.
 - **Authority:** delegated project choice.
-- **Status:** verified. Increment A merged in PR #22 (`9bdd125`), increment B in PR #28
-  (`c990c14`) and increment C in PR #30 (`44fe966`). Aggregate acceptance (T056) is recorded in
-  `specs/003-resource-monitoring/verification.md`. `specs/003-resource-monitoring/plan.md` lists
+- **Status:** increments merged: A in PR #22 (`9bdd125`), B in PR #28 (`c990c14`) and C in
+  PR #30 (`44fe966`). Aggregate acceptance (T056) is open: a clean rerun on `4c80ef8` failed
+  (`specs/003-resource-monitoring/verification.md`, DR-018). `specs/003-resource-monitoring/plan.md` lists
   the delivery breakdown.
 - **Revisit if:** review shows an increment is too large or depends on a later one.
 
@@ -199,8 +200,7 @@ resolution arguments live with each review.
   inflates records.
 - **Authority:** delegated project choice.
 - **Status:** verified. PR #30 (`44fe966`): growth records live in their own `g-` segments,
-  pruned by retention only; `specs/003-resource-monitoring/verification.md` (increment C and
-  aggregate acceptance).
+  pruned by retention only; `specs/003-resource-monitoring/verification.md` (increment C).
 - **Revisit if:** growth history becomes large enough to need its own cap.
 
 ### DR-010 — Proposal: stopping a command's own timed-out helper is not a signal to a host workload
@@ -506,3 +506,53 @@ resolution arguments live with each review.
   appended is kept when the following sample append fails (see Recording above).
 - **Revisit if:** operators need growth for targets on network filesystems, or a gateway needs
   authenticated health checks (out of scope by D-19).
+
+### DR-018 — Bounded macOS privacy-permission check in `doctor`
+
+- **Trigger and evidence:** the clean T056 rerun on `4c80ef8` (2026-12-04,
+  `specs/003-resource-monitoring/verification.md`). `doctor` checks Full Disk Access by opening
+  `~/Library/Application Support/com.apple.TCC`. The code assumed this open never blocks, but
+  it stayed blocked in `open(2)` for over 9 minutes on macOS 26.5, so `doctor` hung. The cause
+  was not proven; a pending privacy prompt for a new binary is the likely one.
+- **Decision and rationale:** the check stays, with the same path and meaning, but the open runs
+  in a child process of the same binary (`internal/proc/self_unix.go`, `RunSelf`). The child
+  gets only two environment variables, the path and a 5 s limit. It opens and closes the path
+  and exits with a status for opened, denied, missing or another error; if the open has not
+  returned by the limit, the child exits by itself, which also ends the blocked open. Nothing
+  signals it. `doctor` waits for it by polling `wait4` with `WNOHANG`, with no goroutine and no
+  blocked thread, and reads its error output from a pipe only after reaping it. On timeout
+  `privacy-protected-folders` is `unavailable` with "Full Disk Access unknown: the read-only
+  check timed out".
+- **Bound on blocked work:** `doctor` waits at most the limit plus 1 s in every case. If the
+  child has not exited by then (it could not complete its own exit), `doctor` closes its end of
+  the pipe and stops waiting. Nothing of the child remains in `doctor`'s process except its
+  process-table entry: no goroutine, thread or descriptor. The child is re-parented to the
+  system and collected when it ends. No user-space call can end a process whose exit the kernel
+  is holding, so this is the strongest bound available; the earlier `exec.CommandContext`
+  version would instead have left two goroutines and a thread blocked in `wait4`.
+- **Alternatives:**
+  - an in-process open with a timeout: rejected. A goroutine blocked in `open(2)` cannot be
+    stopped, so it would be abandoned with its thread and descriptor.
+  - `exec.CommandContext` with a kill at the limit: rejected after review. If the child does
+    not exit, its `Wait` and context goroutines stay blocked for good.
+  - running a fixed system program (for example `head -c 0`): rejected. Denied and missing
+    would have to be told apart by parsing its error text.
+  - skipping the check or reporting it unknown without trying: rejected. It would hide a real
+    limit of scheduled jobs, and the owner asked to keep it.
+- **Safety and resources:** no permission is requested or added, and no signal is sent. The
+  child is the running binary, not a program found on `PATH`. A new lint check allows a direct
+  process start (`os.StartProcess`, `syscall.ForkExec`, `syscall.Exec`) only in `self_unix.go`;
+  it previously covered only `os/exec`. One extra short-lived process per `doctor` on macOS;
+  none on Linux, which has no such check.
+- **Tests:** `internal/doctor/privacy_test.go`. Opened, denied (mode 000), missing and nested
+  refusal. A FIFO with no writer as an open that never returns: the child ends itself at the
+  limit and is reaped (`kill(pid, 0)` is `ESRCH`), and no goroutine or descriptor remains. A
+  child that ignores its limit, standing in for one that cannot exit: the probe returns at the
+  hard bound with no goroutine or descriptor added, the child is still alive at that point, and
+  it later exits normally (never signalled). A timeout reports `unavailable` and "unknown". No test opens anything under the real home directory;
+  the `internal/cli` tests run with a private `HOME`.
+- **Authority:** Mark approved the recommendation on 2026-12-04 (bounded check, timeout
+  reported as unknown, no permission change and no skipped check).
+- **Status:** implementing.
+- **Revisit if:** a child is seen not to exit after its limit, or macOS offers a
+  non-blocking way to check Full Disk Access.

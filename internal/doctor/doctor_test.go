@@ -54,7 +54,7 @@ func probes(t *testing.T, goos string) Probes {
 			}
 			return "/usr/bin/" + n, nil
 		},
-		OpenReadOnly: func(string) error { return fs.ErrPermission },
+		OpenReadOnly: func(context.Context, string) error { return fs.ErrPermission },
 	}
 }
 
@@ -160,7 +160,7 @@ func TestDoctorPrivacyWithoutHome(t *testing.T) {
 	pr := probes(t, "darwin")
 	pr.Paths = paths.Env{GOOS: "darwin", Getenv: func(string) string { return "" }}
 	probed := false
-	pr.OpenReadOnly = func(string) error { probed = true; return nil }
+	pr.OpenReadOnly = func(context.Context, string) error { probed = true; return nil }
 	m := byName(Run(context.Background(), pr))
 	if probed || m["privacy-protected-folders"].Status != Unavailable {
 		t.Errorf("probed=%v cap=%+v", probed, m["privacy-protected-folders"])

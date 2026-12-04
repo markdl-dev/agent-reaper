@@ -284,6 +284,10 @@ and its largest growers; JSON lists all).
 
 ## Aggregate whole-feature acceptance (T056)
 
+**Superseded; T056 is open.** The walk below was run from a working checkout without a
+recorded clean-build provenance, so it does not count as acceptance. A clean rerun failed (see
+"Clean rerun on `4c80ef8`" after this section).
+
 Date: 2026-12-03. Base: `main` @ `44fe966` (increments A, B and C merged as PRs #22, #28, #30).
 Host: macOS, darwin/arm64.
 
@@ -325,7 +329,44 @@ locally under `.verify/` (git-ignored).
 | A — host metrics, alerts, history, `status`/`watch` | #22 | `9bdd125` | independent final review loop, full completion | run 46611297638 |
 | B — agent view, kernel zone | #28 | `c990c14` | independent final review loop, full completion (pass 8; fresh cycle pass 1) | run 46752340265 |
 | C — growth, probe | #30 | `44fe966` | independent final review loop, full completion (pass 7) | run 47120314539 |
-| Aggregate acceptance (T056) | this PR | — | independent final review loop | required before merge |
+| Aggregate acceptance (T056) | #31 | `4c80ef8` | independent final review loop | run on the PR head |
 
-Issue #3 closes after this PR merges.
+### Clean rerun on `4c80ef8` (2026-12-04)
+
+Source: a new detached worktree of `main` @ `4c80ef8` (`origin/main`), with
+`git status --porcelain --ignored` empty before the build, after it and after the tests. Go
+1.25.7, `GOTOOLCHAIN=local`.
+
+| Check | Result |
+| --- | --- |
+| `gofmt -l .`; `go vet ./...` (darwin and `GOOS=linux`); cross builds | no output; ok; ok |
+| `go test -race -count=1 ./...` | exit 1 after 602 s: 598 passed, 2 skipped, 2 failed |
+
+- `internal/cli` `TestDoctorStateDirFlag` hit the 10-minute package timeout. `doctor` was
+  blocked in `open(2)` of the real home's `Library/Application Support/com.apple.TCC` (its
+  privacy-permission check) for over 9 minutes. The check had no time limit, and the unit test
+  used the real home directory.
+- `test/e2e` `TestPlanRunawayRequiresSelection` failed once under the full concurrent run
+  ("plan must contain only the fixture: []") and passed 3 of 3 times alone.
+
+The live verifier pass and the SC walk were not run.
+
+Diagnosis and fixes (follow-up PR):
+
+- Privacy check: DR-018. The open now runs in a child process with a 5 s limit that ends
+  itself at the limit; `doctor` waits at most 1 s longer, with no goroutine or blocked thread,
+  and the row reports access unknown on timeout. The `internal/cli` tests run
+  with a private `HOME`.
+- Runaway-plan failure: a test-fixture defect, not product behaviour. The `hog` and `alloc`
+  fixtures wrote one byte per page once and never touched their memory again. During a full
+  race run on this 16 GiB host, macOS reclaimed it: a `--rss-mib=160` hog sampled every second
+  fell from 165 MiB to 3 MiB resident within 10 s of the load starting and stayed there (299 of
+  309 samples under 64 MiB). A fixture under its runaway threshold is then correctly not
+  planned or flagged. The same load also failed `TestAgentViewFlags` ("pid … not in the agent
+  view") in 3 of 3 runs with the old fixture. The fixtures now fill their memory with random
+  bytes and touch every page every 200 ms. Under the same load the hog stayed at or above
+  163 MiB and `alloc` at or above 99 MiB, with `alloc` at most 0.2% CPU (still idle). The
+  runaway-plan failure message now includes the exclusion reasons.
+
+Issue #3 stays open until T056 passes on a clean checkout of `main` that includes these fixes.
 

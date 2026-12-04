@@ -330,7 +330,7 @@ func TestPlanRunawayRequiresSelection(t *testing.T) {
 	// Always restrict e2e plans to fixture pids (--only), even with --runaway.
 	d = parsePlan(t, e.run("plan", "--json", "--policy", pol, "--state-dir", sd, "--only", pidList(hogf), "--runaway", pidList(hogf)).stdout)
 	if got := d.memberPIDs(); len(got) != 1 || got[0] != hogf.PID {
-		t.Fatalf("plan must contain only the fixture: %v", got)
+		t.Fatalf("plan must contain only the fixture: %v; excluded %+v; runaway %+v", got, d.Excluded, d.Runaway)
 	}
 	if d.Plan == nil || len(d.Plan.Trees) != 1 || !d.Plan.Trees[0].Runaway || d.Plan.Trees[0].Root != hogf.PID {
 		t.Fatalf("selected runaway not planned: %+v / excluded %+v", d.Plan, d.Excluded)

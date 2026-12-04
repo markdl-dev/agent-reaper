@@ -42,4 +42,8 @@ Preconditions:
 ## Gotchas
 
 - In the isolated HOME, `privacy-protected-folders` is `partial`. That is expected.
+- On macOS the `privacy-protected-folders` check opens one directory in a child process with a
+  5 s limit. When it does not finish, the row is `unavailable` with `Full Disk Access unknown:
+  the read-only check timed out`; the child ends itself at the limit and is reaped, and
+  nothing signals it.
 - `apply` capability rows differ by platform: on Linux, apply is reported unavailable, by design.
