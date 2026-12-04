@@ -36,12 +36,15 @@ and any file outside that directory. Its signalling is restricted exactly as for
 commands named above.
 
 **Dashboard-authentication exception.** Explicit foreground `serve` may open, and when
-absent create, the private state directory under the existing state-directory rules. It may
-create or replace only the fixed `dashboard-token` authentication file there, with an
-owner-only directory (0700) and owner-readable/writable file (0600). Token updates MUST be
-serialized and bounded. A private temporary file used for that same atomic write may be
-removed or renamed only as part of that write; this is not permission to sweep stale files.
-These are host filesystem mutations, not workload actions or plan executions.
+absent create, the private state directory and its state lock under the existing
+state-directory rules. This exception does not widen those rules. Its only other filesystem
+mutation is creating or replacing the fixed `dashboard-token` authentication file there, with
+an owner-only directory (0700) and owner-readable/writable file (0600). Each token write MUST
+be atomic, bounded and serialized by the state lock, taken without waiting and released when
+the write ends; page requests never take or probe the lock. For that write, `serve` may create
+one private temporary file in the state directory and must then either rename it over
+`dashboard-token` or remove it; this is not permission to sweep stale files. These are host
+filesystem mutations, not workload actions or plan executions.
 
 Symbolic links, path escapes, unexpected owners, unexpected file types and multiply linked
 token files MUST be refused before writing; unsafe existing state MUST fail closed, not be

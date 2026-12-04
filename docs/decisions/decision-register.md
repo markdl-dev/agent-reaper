@@ -568,10 +568,12 @@ resolution arguments live with each review.
   unconditional compliance pass was incorrect.
 - **Decision:** add a narrowly bounded dashboard-authentication exception in v1.4.0 (MINOR,
   following the bounded state-write precedent in DR-005). Explicit foreground `serve` may
-  create its private state directory under existing rules and create or replace only the
-  fixed token file. Directory mode is 0700; token-file mode is 0600. Updates are serialized
-  and bounded. Only a temporary file belonging to the same atomic write may be renamed or
-  removed; no stale-file sweep or token-file deletion is authorized.
+  create its private state directory and state lock under existing rules and create or
+  replace only the fixed token file. Directory mode is 0700; token-file mode is 0600. Each
+  write is atomic, bounded and serialized by the existing non-blocking state lock, held only
+  for that write (Principle VII); page requests never take or probe the lock. The write may
+  create one private temporary file, which it renames over the token file or removes; no
+  stale-file sweep or token-file deletion is authorized.
 - **Safety:** refuse hostile links, path escapes, unexpected owners/types and multiply linked
   token files; fail closed on unsafe existing state. Never print, log, render or commit the
   token, or put it in URLs, plans or history. Consumption and expiry invalidate it without
