@@ -215,6 +215,9 @@ uses. A live tailnet check is optional and recorded as unverified when no tailne
   token file only ever holds the latest one. No token works for a server that did not create
   it (see Assumptions).
 - The port is in use: `serve` exits with a clear error.
+- The state lock is held by another command at start (for example `watch` recording or
+  `apply` running): `serve` retries briefly, then exits with "state lock busy" (exit 1)
+  without writing a token.
 - A request with an absolute-form target, an over-long header or body, or a slow client: it is
   refused or times out within the limits.
 - Many page loads at once: collections are shared and bounded; the dashboard does not start one
@@ -402,12 +405,12 @@ uses. A live tailnet check is optional and recorded as unverified when no tailne
 
 ## Assumptions
 
-- Token lifecycle (assumption, reversible): a new token at each start replaces the previous
-  one; it expires after a short unused period (minutes); logging in from a second browser needs
-  a new token. Whether that is a restart or an explicit re-issue is a planning decision.
-- The token file is not deleted when `serve` stops (Principle I forbids deletion by the
-  read-only dashboard); a stale token is useless because it was consumed, expired or replaced.
-  Whether stopping should also overwrite it is a planning decision.
+- Token lifecycle (settled in research R3): a new token at each start replaces the previous
+  one; it expires after 10 unused minutes; logging in from a second browser needs a new token,
+  which means restarting `serve` (there is no re-issue command).
+- The token file is written once, at start, and is neither deleted nor rewritten when `serve`
+  stops (constitution v1.4.0 allows only the start-up write); a stale token is useless because
+  it was consumed, expired or replaced, and consumption and expiry live in memory (research R3).
 - Sessions are in memory only; restarting `serve` logs everyone out.
 - Running two dashboards on one state directory is not a supported use. Each start writes its
   own new token; the earlier server keeps its sessions but its unused token is lost from the

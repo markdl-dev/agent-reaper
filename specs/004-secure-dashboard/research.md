@@ -45,7 +45,9 @@ Each entry records a decision, why, and the alternatives considered. Requirement
      `dashboard-token.tmp` from an interrupted write is removed;
   4. create `dashboard-token.tmp` with `O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW`, mode 0600, write,
      `fsync`, rename over `dashboard-token`, `fsync` the directory; on any error remove the
-     temporary;
+     temporary. The existing `state.ReplaceFileAtomic` is not used: its random temporary
+     names could leave several unrecognisable remnants after interruptions, which the
+     constitution's fixed-name rule excludes;
   5. release the lock.
   The server keeps only a SHA-256 of its own token and compares with `crypto/subtle`; it never
   accepts a value it did not generate. Valid for one successful login and for 10 minutes;

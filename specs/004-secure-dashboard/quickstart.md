@@ -19,7 +19,7 @@ Go per `go.mod`, `GOTOOLCHAIN=local`. macOS for the full set; Linux for the loop
 | Login rate limit (429) | unit + e2e | A | FR-013 |
 | Security headers on every response, no other-origin reference in any page | e2e over every route | A (all routes present then), B (new routes) | FR-050, FR-051, SC-009 |
 | Request limits (header, body, absolute-form, timeouts) | e2e | A | FR-052 |
-| Read-only: state directory and HOME unchanged except token file (and directory/lock when new), no temporary left; fixtures unsignalled; no outbound connection; page and auth requests never take or probe the lock | e2e tree snapshots + fixture signal logs + lint | A, B | FR-020…FR-023, SC-004 |
+| Read-only: state directory and HOME unchanged except token file (and directory/lock when new), no temporary left; fixtures unsignalled; no outbound connection; page and auth requests never take or probe the lock | e2e tree snapshots + fixture signal logs; e2e session with the state lock held by a test helper after start (T021, T044); ledger-read lock seam (T035); no-outbound-client lint (T003) | A, B | FR-020…FR-023, FR-046, SC-004 |
 | Redaction: planted secrets in argv, executable path and URL absent from pages, headers and output; token absent everywhere | e2e grep | A, B | FR-030…FR-033, SC-005 |
 | Inventory and explanation match `scan --json` / `explain --json` for fixtures; gone and changed identity | e2e | A | FR-040, FR-041, FR-045, SC-006 |
 | Shared collection: 50 concurrent loads, at most one collection per kind | unit with a counting collector + e2e timing on the live host | A | FR-053, FR-054, SC-007 |

@@ -133,7 +133,8 @@ B only adds read-only pages and documentation behind the same envelope.
   grep, scan/explain equivalence.
 - **Independent acceptance:** a user can start `serve`, log in once with the token, see the
   inventory and explanations, log out; every AP-5 probe and bind refusal gives the required
-  result; nothing else changes on disk; no fixture is signalled.
+  result; nothing else changes on disk apart from the token file (and the state directory and
+  lock file when they did not exist); no fixture is signalled.
 - **Safe alone:** yes. If B never lands, the dashboard has the complete envelope and two
   read-only pages; nothing is exposed beyond `scan`/`explain` data.
 - **Rollback:** revert the PR. The only artifact left on hosts is a stale `dashboard-token`
@@ -152,8 +153,8 @@ B only adds read-only pages and documentation behind the same envelope.
   lock probe (lint or test seam); doctor row; e2e AP-5 and headers over the new routes;
   browser visual check with screenshots.
 - **Independent acceptance:** all four page kinds match the CLI for the same fixtures; the
-  state directory is unchanged except the token file (and lock, when new); documentation describes the tailnet
-  route and refused exposures.
+  state directory is unchanged except the token file (and the state directory and lock file
+  when they did not exist); documentation describes the tailnet route and refused exposures.
 - **Rollback:** revert the PR; increment A keeps working.
 
 ### Aggregate whole-feature acceptance
