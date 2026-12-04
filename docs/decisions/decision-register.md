@@ -571,9 +571,14 @@ resolution arguments live with each review.
   create its private state directory and state lock under existing rules and create or
   replace only the fixed token file. Directory mode is 0700; token-file mode is 0600. Each
   write is atomic, bounded and serialized by the existing non-blocking state lock, held only
-  for that write (Principle VII); page requests never take or probe the lock. The write may
-  create one private temporary file, which it renames over the token file or removes; no
-  stale-file sweep or token-file deletion is authorized.
+  for that write (Principle VII); read-only page and authentication requests never take or
+  probe the lock. The write may create one private temporary file with the fixed name
+  `dashboard-token.tmp`, which it renames over the token file or removes; a leftover file
+  with that exact name from an interrupted write may be removed by the next locked write
+  after the same checks. No other stale-file sweep or token-file deletion is authorized.
+  Each `serve` accepts only the token it generated (digest in its own memory), each token
+  serves at most one login, and a token replaced by another `serve` fails closed for the
+  earlier process.
 - **Safety:** refuse hostile links, path escapes, unexpected owners/types and multiply linked
   token files; fail closed on unsafe existing state. Never print, log, render or commit the
   token, or put it in URLs, plans or history. Consumption and expiry invalidate it without

@@ -41,10 +41,19 @@ state-directory rules. This exception does not widen those rules. Its only other
 mutation is creating or replacing the fixed `dashboard-token` authentication file there, with
 an owner-only directory (0700) and owner-readable/writable file (0600). Each token write MUST
 be atomic, bounded and serialized by the state lock, taken without waiting and released when
-the write ends; page requests never take or probe the lock. For that write, `serve` may create
-one private temporary file in the state directory and must then either rename it over
-`dashboard-token` or remove it; this is not permission to sweep stale files. These are host
-filesystem mutations, not workload actions or plan executions.
+the write ends; read-only page requests and authentication requests never take or probe the
+lock. For that write, `serve` may create one private temporary file with the fixed name
+`dashboard-token.tmp` in the state directory and must then either rename it over
+`dashboard-token` or remove it. If an interrupted earlier write left a file with that exact
+name, the next token write may remove it, under the lock and only after the checks below; no
+other stale file may be swept. These are host filesystem mutations, not workload actions or
+plan executions.
+
+Each `serve` process MUST generate its own token and accept only that token, compared against
+a digest held in its own memory; it MUST NOT accept a value it did not generate, and a token
+is consumed by at most one login. When another `serve` replaces the file, the earlier
+process's token becomes unavailable to the operator; that MUST fail closed, never fall back to
+accepting the newer value or skipping authentication.
 
 Symbolic links, path escapes, unexpected owners, unexpected file types and multiply linked
 token files MUST be refused before writing; unsafe existing state MUST fail closed, not be
