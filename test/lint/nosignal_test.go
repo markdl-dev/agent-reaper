@@ -26,10 +26,12 @@ var signalAllowed = map[string]bool{"internal/execute/signal_unix.go": true}
 var execAllowed = map[string]map[string]bool{
 	"internal/proc/helper_darwin.go": {"*": true},
 	"internal/doctor/doctor.go":      {"LookPath": true},
-	// doctor's bounded privacy check re-executes this program (killed and
-	// reaped at its time limit), never another binary.
-	"internal/proc/self_unix.go": {"CommandContext": true},
 }
+
+// startAllowed lists the one file that may start a process directly (not
+// through os/exec): doctor's bounded privacy check re-executes this program,
+// never another binary, and never signals it.
+var startAllowed = map[string]bool{"internal/proc/self_unix.go": true}
 
 // lockAllowedDir may call file-locking functions; nothing else may lock or
 // probe any file.
@@ -228,6 +230,31 @@ func TestExecOnlyThroughTrustedHelpers(t *testing.T) {
 			}
 			if id, ok := sel.X.(*ast.Ident); ok && id.Name == local && !allowed["*"] && !allowed[sel.Sel.Name] {
 				t.Errorf("%s:%d: exec.%s is not allowed here", f.rel, f.fset.Position(sel.Pos()).Line, sel.Sel.Name)
+			}
+			return true
+		})
+	}
+}
+
+// Starting a process without os/exec (os.StartProcess, syscall.ForkExec,
+// syscall.Exec, syscall.StartProcess) would bypass the trusted helper runner.
+func TestDirectProcessStartOnlyInAllowedFile(t *testing.T) {
+	for _, f := range productFiles(t) {
+		names := importNames(f.ast)
+		ast.Inspect(f.ast, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			id, ok := sel.X.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			pkg, name := names[id.Name], sel.Sel.Name
+			direct := (pkg == "os" && name == "StartProcess") ||
+				((pkg == "syscall" || pkg == "golang.org/x/sys/unix") && (name == "ForkExec" || name == "Exec" || name == "StartProcess"))
+			if direct && !startAllowed[f.rel] {
+				t.Errorf("%s:%d: %s.%s is not allowed outside %v", f.rel, f.fset.Position(sel.Pos()).Line, id.Name, name, keys(startAllowed))
 			}
 			return true
 		})

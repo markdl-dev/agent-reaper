@@ -516,31 +516,43 @@ resolution arguments live with each review.
   was not proven; a pending privacy prompt for a new binary is the likely one.
 - **Decision and rationale:** the check stays, with the same path and meaning, but the open runs
   in a child process of the same binary (`internal/proc/self_unix.go`, `RunSelf`). The child
-  gets only one environment variable naming the path, opens and closes it, and exits with a
-  status for opened, denied, missing or another error. After 5 s the child alone is killed and
-  reaped before `doctor` continues. `privacy-protected-folders` is then `unavailable` with
-  "Full Disk Access unknown: the read-only check timed out". If the killed child has still not
-  exited 2 s later, `doctor` reports the same and stops waiting; only the wait for that child
-  remains, until it exits.
+  gets only two environment variables, the path and a 5 s limit. It opens and closes the path
+  and exits with a status for opened, denied, missing or another error; if the open has not
+  returned by the limit, the child exits by itself, which also ends the blocked open. Nothing
+  signals it. `doctor` waits for it by polling `wait4` with `WNOHANG`, with no goroutine and no
+  blocked thread, and reads its error output from a pipe only after reaping it. On timeout
+  `privacy-protected-folders` is `unavailable` with "Full Disk Access unknown: the read-only
+  check timed out".
+- **Bound on blocked work:** `doctor` waits at most the limit plus 1 s in every case. If the
+  child has not exited by then (it could not complete its own exit), `doctor` closes its end of
+  the pipe and stops waiting. Nothing of the child remains in `doctor`'s process except its
+  process-table entry: no goroutine, thread or descriptor. The child is re-parented to the
+  system and collected when it ends. No user-space call can end a process whose exit the kernel
+  is holding, so this is the strongest bound available; the earlier `exec.CommandContext`
+  version would instead have left two goroutines and a thread blocked in `wait4`.
 - **Alternatives:**
   - an in-process open with a timeout: rejected. A goroutine blocked in `open(2)` cannot be
     stopped, so it would be abandoned with its thread and descriptor.
+  - `exec.CommandContext` with a kill at the limit: rejected after review. If the child does
+    not exit, its `Wait` and context goroutines stay blocked for good.
   - running a fixed system program (for example `head -c 0`): rejected. Denied and missing
     would have to be told apart by parsing its error text.
   - skipping the check or reporting it unknown without trying: rejected. It would hide a real
     limit of scheduled jobs, and the owner asked to keep it.
-- **Safety and resources:** no permission is requested or added. The child is the running
-  binary, not a program found on `PATH`. The lint allowlist names `self_unix.go` for
-  `exec.CommandContext` only. Stopping the command's own timed-out child is the existing
-  helper practice that DR-010 proposes to state in Principle I. One extra short-lived process
-  per `doctor` on macOS; none on Linux, which has no such check.
-- **Tests:** `internal/doctor/privacy_test.go`. Opened, denied (mode 000), missing, nested
-  refusal, and a FIFO with no writer as an open that never returns: the probe returns at its
-  limit, the child is reaped (`kill(pid, 0)` is `ESRCH`) and no goroutine remains. A timeout
-  reports `unavailable` and "unknown". No test opens anything under the real home directory;
+- **Safety and resources:** no permission is requested or added, and no signal is sent. The
+  child is the running binary, not a program found on `PATH`. A new lint check allows a direct
+  process start (`os.StartProcess`, `syscall.ForkExec`, `syscall.Exec`) only in `self_unix.go`;
+  it previously covered only `os/exec`. One extra short-lived process per `doctor` on macOS;
+  none on Linux, which has no such check.
+- **Tests:** `internal/doctor/privacy_test.go`. Opened, denied (mode 000), missing and nested
+  refusal. A FIFO with no writer as an open that never returns: the child ends itself at the
+  limit and is reaped (`kill(pid, 0)` is `ESRCH`), and no goroutine or descriptor remains. A
+  child that ignores its limit, standing in for one that cannot exit: the probe returns at the
+  hard bound with no goroutine or descriptor added, the child is still alive at that point, and
+  it later exits normally (never signalled). A timeout reports `unavailable` and "unknown". No test opens anything under the real home directory;
   the `internal/cli` tests run with a private `HOME`.
 - **Authority:** Mark approved the recommendation on 2026-12-04 (bounded check, timeout
   reported as unknown, no permission change and no skipped check).
 - **Status:** implementing.
-- **Revisit if:** the child is seen not to exit after being killed, or macOS offers a
+- **Revisit if:** a child is seen not to exit after its limit, or macOS offers a
   non-blocking way to check Full Disk Access.

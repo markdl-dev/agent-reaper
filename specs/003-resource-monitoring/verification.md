@@ -353,8 +353,9 @@ The live verifier pass and the SC walk were not run.
 
 Diagnosis and fixes (follow-up PR):
 
-- Privacy check: DR-018. The open now runs in a child process with a 5 s limit; on timeout the
-  child is killed and reaped, and the row reports access unknown. The `internal/cli` tests run
+- Privacy check: DR-018. The open now runs in a child process with a 5 s limit that ends
+  itself at the limit; `doctor` waits at most 1 s longer, with no goroutine or blocked thread,
+  and the row reports access unknown on timeout. The `internal/cli` tests run
   with a private `HOME`.
 - Runaway-plan failure: a test-fixture defect, not product behaviour. The `hog` and `alloc`
   fixtures wrote one byte per page once and never touched their memory again. During a full

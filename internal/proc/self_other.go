@@ -13,11 +13,10 @@ type SelfResult struct {
 	PID      int
 	ExitCode int
 	Stderr   string
-	TimedOut bool
 }
 
 // ErrSelfNotReaped is never returned on this platform.
-var ErrSelfNotReaped = errors.New("helper did not exit after being killed")
+var ErrSelfNotReaped = errors.New("helper had not exited")
 
 // RunSelf is unavailable on this platform.
 func RunSelf(context.Context, time.Duration, []string) (SelfResult, error) {
