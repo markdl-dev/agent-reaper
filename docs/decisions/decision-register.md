@@ -37,7 +37,7 @@ resolution arguments live with each review.
 | DR-005 | 2026-11-29 | F03 / governance | `watch` may prune its own expired monitoring history (constitution v1.2.0, Principles I and II) | Recommendation approved | verified | cleared (PR #21 merged) |
 | DR-006 | 2026-11-29 | F03 | `status` and `doctor` write nothing; only `watch` records | Delegated project choice | verified | n/a |
 | DR-007 | 2026-11-29 | F03 | Generic, relative default alert thresholds | Delegated project choice | verified (host metrics); implementing (later increments) | n/a |
-| DR-008 | 2026-11-29 | F03 | Deliver F03 in three increments (A host + history, B agents + kernel zone, C growth + probe) | Delegated project choice | increments merged (PRs #22, #28, #30); aggregate acceptance (T056) open | n/a |
+| DR-008 | 2026-11-29 | F03 | Deliver F03 in three increments (A host + history, B agents + kernel zone, C growth + probe) | Delegated project choice | verified (PRs #22, #28, #30; T056 on `b6a5119`) | n/a |
 | DR-009 | 2026-11-29 | F03 | Growth measurements in a separate, retention-only series | Delegated project choice | verified (PR #30) | n/a |
 | DR-011 | 2026-11-29 | state (F02 code, reused by F03) | Harden default state-path ancestor creation against symlinked ancestors | Delegated project choice | proposed | open (non-blocking) |
 | DR-012 | 2026-12-01 | F03 increment A | Bounded history recovery: look back at most one more day for still-fresh alert state | Recommendation approved | verified | n/a |
@@ -47,7 +47,7 @@ resolution arguments live with each review.
 | DR-015 | 2026-12-01 | verification | Project verification skill `verify-agent-reaper`, checked after every merge | Mark explicit | verified (PR #26) | n/a |
 | DR-016 | 2026-12-02 | F03 increment B | Agent-process view: membership, threshold comparison, alerting and what is recorded | Delegated project choice | verified (PR #28) | n/a |
 | DR-017 | 2026-12-02 | F03 increment C | Growth targets and the loopback probe: what is recorded, when, and how addresses are checked | Delegated project choice (exact loopback spellings: Recommendation approved) | verified (PR #30) | n/a |
-| DR-018 | 2026-12-04 | doctor (F01 code; found in F03 T056) | Bounded macOS privacy-permission check: a child process with a time limit; a timeout reports access unknown | Recommendation approved | implementing | n/a |
+| DR-018 | 2026-12-04 | doctor (F01 code; found in F03 T056) | Bounded macOS privacy-permission check: a child process with a time limit; a timeout reports access unknown | Recommendation approved | verified (PR #32) | n/a |
 
 ## Entries
 
@@ -185,9 +185,10 @@ resolution arguments live with each review.
   Each increment is safe alone, and increment A has no network code.
 - **Alternatives:** a single PR; rejected on DR-001 grounds.
 - **Authority:** delegated project choice.
-- **Status:** increments merged: A in PR #22 (`9bdd125`), B in PR #28 (`c990c14`) and C in
-  PR #30 (`44fe966`). Aggregate acceptance (T056) is open: a clean rerun on `4c80ef8` failed
-  (`specs/003-resource-monitoring/verification.md`, DR-018). `specs/003-resource-monitoring/plan.md` lists
+- **Status:** verified. Increments merged: A in PR #22 (`9bdd125`), B in PR #28 (`c990c14`) and
+  C in PR #30 (`44fe966`). A clean rerun on `4c80ef8` failed (DR-018); after PR #32, aggregate
+  acceptance (T056) passed on a clean checkout of `b6a5119`
+  (`specs/003-resource-monitoring/verification.md`). `specs/003-resource-monitoring/plan.md` lists
   the delivery breakdown.
 - **Revisit if:** review shows an increment is too large or depends on a later one.
 
@@ -549,10 +550,12 @@ resolution arguments live with each review.
   limit and is reaped (`kill(pid, 0)` is `ESRCH`), and no goroutine or descriptor remains. A
   child that ignores its limit, standing in for one that cannot exit: the probe returns at the
   hard bound with no goroutine or descriptor added, the child is still alive at that point, and
-  it later exits normally (never signalled). A timeout reports `unavailable` and "unknown". No test opens anything under the real home directory;
-  the `internal/cli` tests run with a private `HOME`.
+  it later exits normally (never signalled). A timeout reports `unavailable` and "unknown". No
+  test opens anything under the real home directory; the `internal/cli` tests run with a
+  private `HOME`.
 - **Authority:** Mark approved the recommendation on 2026-12-04 (bounded check, timeout
   reported as unknown, no permission change and no skipped check).
-- **Status:** implementing.
+- **Status:** verified. PR #32 (`b6a5119`); CI runs 47283052584 (head) and 47285333090
+  (merge); the clean T056 run passed `TestDoctorStateDirFlag` and the privacy tests.
 - **Revisit if:** a child is seen not to exit after its limit, or macOS offers a
   non-blocking way to check Full Disk Access.

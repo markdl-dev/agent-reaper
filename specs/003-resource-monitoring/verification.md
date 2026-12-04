@@ -284,9 +284,9 @@ and its largest growers; JSON lists all).
 
 ## Aggregate whole-feature acceptance (T056)
 
-**Superseded; T056 is open.** The walk below was run from a working checkout without a
-recorded clean-build provenance, so it does not count as acceptance. A clean rerun failed (see
-"Clean rerun on `4c80ef8`" after this section).
+**Superseded.** The walk below was run from a working checkout without a recorded clean-build
+provenance, so it does not count as acceptance. A clean rerun on `4c80ef8` failed; after the
+fixes in PR #32, T056 passed on a clean checkout of `b6a5119` (both after this section).
 
 Date: 2026-12-03. Base: `main` @ `44fe966` (increments A, B and C merged as PRs #22, #28, #30).
 Host: macOS, darwin/arm64.
@@ -368,5 +368,43 @@ Diagnosis and fixes (follow-up PR):
   163 MiB and `alloc` at or above 99 MiB, with `alloc` at most 0.2% CPU (still idle). The
   runaway-plan failure message now includes the exclusion reasons.
 
-Issue #3 stays open until T056 passes on a clean checkout of `main` that includes these fixes.
+### Clean aggregate acceptance on `b6a5119` (2026-12-04)
+
+Source: a new detached worktree of `main` @ `b6a5119` (PR #32 merged; tree identical to its
+reviewed head `3f193f5`). `git status --porcelain --ignored` was empty before the build and
+after the tests. Go 1.25.7, `GOTOOLCHAIN=local`. Host: macOS 26.5, darwin/arm64.
+
+| Check | Result |
+| --- | --- |
+| CI on the PR #32 head `3f193f5` (run 47283052584) and on the merge commit `b6a5119` (run 47285333090, push) | lint (staticcheck), test (macos-latest), test (ubuntu-latest): all success |
+| `gofmt -l .`; `go vet ./...` (darwin and `GOOS=linux`); cross builds darwin/arm64, darwin/amd64, linux/amd64 | no output; ok; ok |
+| `go test -race -count=1 ./...` | exit 0 in 352 s: 633 passed, 0 failed; skipped `TestGrowthOtherDeviceReal` (no `AGENT_REAPER_TEST_MOUNT`) and the lock-holder helper process; no test process left |
+| Live verifier run (`verify-agent-reaper` from the same checkout, isolated HOME, run-owned state and fixtures) | `launch` reports the checkout clean and merged; every step exited as expected; cleanup stopped all five fixtures, evidence kept |
+| `watch --interval 10s --count 2`, default policy, a new empty temporary state directory (separate verifier run) | exit 0; 2 sample lines; exactly 2 records in one owner-only segment (`-rw-------`); no plan or audit file |
+
+`staticcheck` is not installed locally; CI runs it.
+
+Success-criteria walk:
+
+| Criterion | Evidence | Result |
+| --- | --- | --- |
+| SC-001 | 730 processes (205 run-owned `sleep` processes added to reach the threshold, then stopped by recorded pid; none left), policy with only `version = 1`, empty state directory: `status` 1.21 s, `status --json` 1.21 s, `doctor` 1.50 s, all exit 0; the state directory listing is unchanged; 32 values `ok`, 4 `insufficient_history` (rates that need recorded history). e2e `TestStatusLiveRender` | met |
+| SC-002 | e2e `TestStatusReadOnly`, `TestWatchRecordsAndInterrupt`. Live: state listings identical around `status` (empty, default and configured runs) and `doctor`; every fixture alive with `signals: none` | met |
+| SC-003 | e2e `TestNoNetworkByDefault`, `TestProbeFixture`, `TestProbeInvalidAddressRefused`; lint `TestNoNetworkImports`. Live: `doctor` shows the probe as not contacted (0 requests); `127.0.0.2` and a credentialed address exit 4 with no request and no echoed password; requests carry no `Authorization` or `Cookie` header | met |
+| SC-004 | `TestCollectFaultsAreUnavailableNeverZero`, `TestKernelZoneUnavailableCountsForAvailability`, `TestLoadHistoryRefusedIsUnavailable` | met |
+| SC-005 | `TestLowerIsWorseHysteresis`, `TestCooldownSuppressionAndRise`, `TestCooldownExpiresAllowsReport` | met |
+| SC-006 | e2e `TestGrowthFixture`, `TestWatchGrowthConcurrent`. Live: a 5 MiB tree with a symlink to 16 MiB outside measures 5 MiB, subdirectories `a` and `b` only, delta `insufficient_history` | met |
+| SC-007 | `TestFillRateAndTimeToFull`, `TestFillRateRequiresSameDevice` | met |
+| SC-008 | e2e `TestMonitorRedaction`, `TestAgentViewFlags`, `TestGrowthRedaction`, `TestProbeFixture`. Live: no run path or probe address in the state directory; the planted password in no output or history | met |
+| SC-009 | e2e `TestAgentViewFlags`, `TestPlanRunawayRequiresSelection`. Live: `hog` flagged `rss` and `high_cpu`, `runaway_candidate`, suggestion `agent-reaper plan --runaway <pid>`, `mode_permits` false, with the report-mode note in text | met |
+| SC-010 | e2e `TestWatchRecordsAndInterrupt`. Live: `watch --count 3` exit 0, 3 sample lines, 3 sample records and the growth records in owner-only segments | met |
+
+All of SC-001…SC-010 are met together on `b6a5119`. Evidence is kept locally (raw test
+JSON, provenance, command outputs); it is not committed.
+
+| Fix | PR | Merge commit | Review | CI on exact head |
+| --- | --- | --- | --- | --- |
+| Bounded privacy check, resident test fixtures | #32 | `b6a5119` | independent final review loop, full completion (two cycles, no findings) | run 47283052584 |
+
+Issue #3 closes after the PR that records this acceptance merges.
 
