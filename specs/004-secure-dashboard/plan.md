@@ -50,8 +50,8 @@ time limits; no JavaScript; bounded request sizes and times (research R8).
 
 | Principle | How the design complies | Status |
 | --- | --- | --- |
-| I Observe first | No action exists; `serve` writes only its token file (and may create the private state directory under existing rules); proven by e2e tree snapshots and fixture signal logs (FR-020…FR-023). The token file is never deleted. | pass |
-| II Preview equals execution | No plan execution in this feature. | n/a |
+| I Observe first | Requires the v1.4.0 dashboard-authentication exception (DR-019): only private state-directory creation and bounded serialized `dashboard-token` writes, plus same-write temporary cleanup; hostile links/types/owners refused. No other file or workload mutation. Fixture tests and e2e tree snapshots must prove this (FR-020…FR-023). | pending amendment merge and implementation tests |
+| II Preview equals execution | Dashboard authentication is explicitly exempted from plan execution only under Principle I's bounded exception in v1.4.0; it does not authorize workload actions. | pending amendment merge |
 | III Revalidate, fail closed | Unknown tailnet interfaces → refuse non-loopback; unknown process reference → 404; unavailable data shown as such. | pass |
 | IV Protect live services | Read-only; no signals. | pass |
 | V Explicit, bounded side effects | Listening only when `serve` is run; no outbound client (lint); request size/time limits; single-flight collections. | pass |
@@ -61,7 +61,12 @@ time limits; no JavaScript; bounded request sizes and times (research R8).
 | IX Test-first safety | Each control gets failing tests before implementation (tasks phase), including AP-5 against the built binary. | pass (planned) |
 | X Simplicity | Standard library; server-rendered; no JavaScript; one new package. | pass |
 
-Post-design re-check (after Phase 1): unchanged — pass. One recorded limitation: the
+Post-design re-check: the earlier unconditional pass was incorrect under constitution
+v1.3.0. DR-019 approves a narrow v1.4.0 amendment to Principles I and II. Merge the
+independently reviewed amendment with required exact-head CI before F04 implementation;
+then re-check all principles and prove the token-file safety requirements in tests. This
+plan is not evidence that the amendment has merged or that the implementation is verified.
+One recorded limitation: the
 `100.64.0.0/10` range is shared with other CGNAT/VPN uses (research R2); the address must still
 be assigned locally, and every authentication check applies.
 
@@ -159,4 +164,6 @@ quickstart table on macOS, SC-001…SC-010 together (including a live-host run w
 
 ## Complexity Tracking
 
-No constitution violations to justify.
+The token-file design conflicted with v1.3.0 Principles I and II. Resolve through the
+reviewed v1.4.0 amendment (DR-019), not an implicit waiver. All other controls and the
+whole-feature acceptance remain required.
