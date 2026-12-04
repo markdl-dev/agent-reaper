@@ -596,7 +596,7 @@ increment, phases are grouped by user story:
 
 # Aggregate whole-feature acceptance (after A, B and C are merged)
 
-- [x] T056 On merged `main`, run:
+- [ ] T056 On merged `main`, run:
   - full CI on the merge commit;
   - the quickstart table on macOS;
   - the SC-001…SC-010 walk, with evidence;
@@ -606,6 +606,10 @@ increment, phases are grouped by user story:
 
   Record the results in `specs/003-resource-monitoring/verification.md`. Only then close issue
   #3.
+
+  Reopened 2026-12-04: the first walk was not run from a checkout with recorded clean-build
+  provenance, and a clean rerun on `4c80ef8` failed `go test -race` (verification.md, "Clean
+  rerun"). Run T056 again, from a clean checkout of `main`, after the fix merges.
 
 ---
 

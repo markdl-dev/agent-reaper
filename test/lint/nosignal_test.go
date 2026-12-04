@@ -26,6 +26,9 @@ var signalAllowed = map[string]bool{"internal/execute/signal_unix.go": true}
 var execAllowed = map[string]map[string]bool{
 	"internal/proc/helper_darwin.go": {"*": true},
 	"internal/doctor/doctor.go":      {"LookPath": true},
+	// doctor's bounded privacy check re-executes this program (killed and
+	// reaped at its time limit), never another binary.
+	"internal/proc/self_unix.go": {"CommandContext": true},
 }
 
 // lockAllowedDir may call file-locking functions; nothing else may lock or

@@ -19,6 +19,12 @@
 //	files            hold --n open descriptors on unlinked temporary files, then sleep
 //	alloc            touch --n MiB of resident memory, then sleep
 //
+// hog and alloc keep their memory resident: it is filled with random bytes
+// and every page is touched again every 200 ms. Memory written once and left
+// alone is compressed or reclaimed under memory pressure (observed: a
+// 160 MiB hog fell to 3 MiB resident within seconds during a full race test
+// run), which made runaway-threshold tests fail intermittently.
+//
 // With --ready <path>, files and alloc create that file once their resources
 // are held.
 //
@@ -30,6 +36,7 @@
 package main
 
 import (
+	crand "crypto/rand"
 	"flag"
 	"fmt"
 	"os"
@@ -124,10 +131,7 @@ func main() {
 			time.Sleep(minDur(*period, time.Until(deadline)))
 		}
 	case "hog":
-		hold := make([]byte, *rssMiB<<20)
-		for i := 0; i < len(hold); i += 4096 {
-			hold[i] = 1
-		}
+		hold := holdResident(*rssMiB, deadline)
 		if *spinHog {
 			spin(deadline)
 		} else {
@@ -151,10 +155,7 @@ func main() {
 			_ = f.Close()
 		}
 	case "alloc":
-		hold := make([]byte, *n<<20)
-		for i := 0; i < len(hold); i += 4096 {
-			hold[i] = 1
-		}
+		hold := holdResident(*n, deadline)
 		markReady(*ready)
 		time.Sleep(time.Until(deadline))
 		_ = hold[len(hold)-1]
@@ -198,6 +199,27 @@ func markReady(path string) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// holdResident allocates mib MiB of random (incompressible) bytes and keeps
+// every page resident until the deadline by touching each one again every
+// 200 ms. The touch writes one byte per 4 KiB, a negligible CPU cost, so an
+// idle fixture stays idle.
+func holdResident(mib int, until time.Time) []byte {
+	hold := make([]byte, mib<<20)
+	if _, err := crand.Read(hold); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	go func() {
+		for time.Now().Before(until) {
+			time.Sleep(200 * time.Millisecond)
+			for i := 0; i < len(hold); i += 4096 {
+				hold[i]++
+			}
+		}
+	}()
+	return hold
 }
 
 func spin(until time.Time) {

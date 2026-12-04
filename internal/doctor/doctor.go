@@ -47,8 +47,9 @@ type Probes struct {
 	Collect       func(ctx context.Context, opt proc.Options) (*proc.Snapshot, error)
 	Stat          func(string) (fs.FileInfo, error)
 	LookPath      func(string) (string, error)
-	// OpenReadOnly opens and immediately closes a path without reading it.
-	OpenReadOnly func(string) error
+	// OpenReadOnly opens and immediately closes a path without reading it,
+	// within a time limit (ErrProbeTimeout when it does not finish).
+	OpenReadOnly func(ctx context.Context, path string) error
 	// StateDir, when set (--state-dir), replaces the default state location.
 	StateDir string
 	// NewWatcher opens the apply watcher (probed on doctor's own pid).
@@ -81,12 +82,9 @@ func System(goos, policyPath string, explicit bool) Probes {
 			c := &monitor.HostCollector{Src: monitor.DefaultSources(), Budget: 10 * time.Second, Filesystems: []monitor.FSTarget{{Key: "~", Path: home}}}
 			return c.Collect(ctx)
 		},
-		OpenReadOnly: func(p string) error {
-			f, err := os.Open(p)
-			if err != nil {
-				return err
-			}
-			return f.Close()
+		OpenReadOnly: func(ctx context.Context, p string) error {
+			_, err := openBounded(ctx, p, privacyProbeTimeout)
+			return err
 		},
 	}
 }
@@ -143,9 +141,12 @@ func Run(ctx context.Context, pr Probes) []Capability {
 	if pr.GOOS == "darwin" && home == "" {
 		add("privacy-protected-folders", Unavailable, "cannot determine the home directory; privacy permission not probed")
 	} else if pr.GOOS == "darwin" {
-		// Opening (not listing) this directory requires Full Disk Access and never prompts.
+		// Opening (not listing) this directory requires Full Disk Access. The
+		// open can block, so it runs bounded; a timeout leaves access unknown.
 		db := filepath.Join(home, "Library", "Application Support", "com.apple.TCC")
-		switch err := pr.OpenReadOnly(db); {
+		switch err := pr.OpenReadOnly(ctx, db); {
+		case errors.Is(err, ErrProbeTimeout):
+			add("privacy-protected-folders", Unavailable, "Full Disk Access unknown: the read-only check "+err.Error())
 		case err == nil:
 			add("privacy-protected-folders", Available, "Full Disk Access granted to this process")
 		case errors.Is(err, fs.ErrPermission):
