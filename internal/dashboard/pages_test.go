@@ -18,6 +18,7 @@ import (
 
 	"github.com/markdl-dev/agent-reaper/internal/audit"
 	"github.com/markdl-dev/agent-reaper/internal/classify"
+	"github.com/markdl-dev/agent-reaper/internal/monitor"
 	"github.com/markdl-dev/agent-reaper/internal/policy"
 	"github.com/markdl-dev/agent-reaper/internal/proc"
 	"github.com/markdl-dev/agent-reaper/internal/report"
@@ -386,4 +387,40 @@ func TestAuditReadBoundedByLimit(t *testing.T) {
 	if r := h.do(req{method: "GET", path: at(sc, "/audit"), cookies: []*http.Cookie{sc}}); r.StatusCode != 200 {
 		t.Fatalf("after the read finished: %d", r.StatusCode)
 	}
+}
+
+// Review B pass 4: a status collection that blocks (for example on hung
+// history storage) is bounded by the collection limit; no second call starts
+// while it is stuck.
+func TestStatusBoundedByLimit(t *testing.T) {
+	old := collectionLimit
+	collectionLimit = 200 * time.Millisecond
+	defer func() { collectionLimit = old }()
+	release := make(chan struct{})
+	var calls atomic.Int32
+	h := &harness{t: t, clock: newClock(), token: mustToken(t)}
+	h.auth = NewAuth(h.token, h.clock.now)
+	srv, err := newServer(context.Background(), Config{
+		Listen:  ListenAddress{IP: netip.MustParseAddr("127.0.0.1"), Port: 7341, Kind: KindLoopback},
+		Collect: func(context.Context) (*classify.Result, error) { return fakeResult(h.clock.now()), nil },
+		Status: func(context.Context) monitor.View {
+			calls.Add(1)
+			<-release
+			return monitor.View{}
+		},
+		Now: h.clock.now,
+	}, h.auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv = srv
+	sc := h.login()
+	start := time.Now()
+	if r := h.do(req{method: "GET", path: at(sc, "/status"), cookies: []*http.Cookie{sc}}); r.StatusCode != http.StatusServiceUnavailable || time.Since(start) > 2*time.Second {
+		t.Fatalf("blocked status: %d after %v", r.StatusCode, time.Since(start))
+	}
+	if r := h.do(req{method: "GET", path: at(sc, "/status"), cookies: []*http.Cookie{sc}}); r.StatusCode != http.StatusServiceUnavailable || calls.Load() != 1 {
+		t.Fatalf("second request: %d, %d calls", r.StatusCode, calls.Load())
+	}
+	close(release)
 }

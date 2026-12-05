@@ -288,11 +288,16 @@ func dashboardCapability(add func(string, string, string), d string, explicit bo
 			add("dashboard", Unavailable, err.Error())
 		} else if err := checkExistingLock(d); err != nil {
 			add("dashboard", Unavailable, "state lock: "+err.Error())
+		} else if err := writable(d); err != nil {
+			add("dashboard", Unavailable, err.Error())
 		} else {
 			add("dashboard", Available, "the token file can be written privately in "+d+"; "+listen)
 		}
 	}
 }
+
+// accessCheck is access(2); a seam for read-only file systems in tests.
+var accessCheck = unix.Access
 
 // creatableFrom finds the nearest existing ancestor of d and checks,
 // read-only (access(2)), that this user can create entries in it; a
@@ -305,7 +310,7 @@ func creatableFrom(d string) (string, error) {
 			if !fi.IsDir() {
 				return p, errors.New("not a directory")
 			}
-			return p, unix.Access(p, unix.W_OK|unix.X_OK)
+			return p, accessCheck(p, unix.W_OK|unix.X_OK)
 		}
 		if !errors.Is(err, fs.ErrNotExist) {
 			return p, err
@@ -316,6 +321,22 @@ func creatableFrom(d string) (string, error) {
 		}
 		p = parent
 	}
+}
+
+// writable checks, read-only (access(2)), that the existing state directory
+// can take new entries and an existing lock can be opened read-write
+// (read-only file system, ACL).
+func writable(d string) error {
+	if err := accessCheck(d, unix.W_OK|unix.X_OK); err != nil {
+		return fmt.Errorf("cannot write in %s: %v", d, err)
+	}
+	p := filepath.Join(d, "lock")
+	if _, err := os.Lstat(p); err == nil {
+		if err := accessCheck(p, unix.R_OK|unix.W_OK); err != nil {
+			return fmt.Errorf("cannot open %s for writing: %v", p, err)
+		}
+	}
+	return nil
 }
 
 // checkExistingLock applies the state lock's own rules (private regular file,

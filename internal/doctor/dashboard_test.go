@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -138,5 +139,22 @@ func TestDoctorDashboardRow(t *testing.T) {
 	if c := row(pr); c.Status != Unavailable || !strings.Contains(c.Reason, "cannot be created") {
 		t.Errorf("unwritable parent: %+v", c)
 	}
-}
 
+	// Existing storage that cannot be written (read-only file system, ACL):
+	// unavailable. Simulated through the access seam.
+	d = private()
+	oldAccess := accessCheck
+	accessCheck = func(p string, mode uint32) error {
+		if p == d {
+			return errors.New("read-only file system")
+		}
+		return nil
+	}
+	pr = probes(t, "darwin")
+	pr.StateDir = d
+	c := row(pr)
+	accessCheck = oldAccess
+	if c.Status != Unavailable || !strings.Contains(c.Reason, "read-only") {
+		t.Errorf("unwritable existing dir: %+v", c)
+	}
+}

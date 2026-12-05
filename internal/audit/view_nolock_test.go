@@ -72,6 +72,27 @@ func TestViewWithoutLockPersistentAnchorDamage(t *testing.T) {
 	}
 }
 
+// Review B pass 4: transient anchor problems while the ledger keeps growing
+// (a writer appending several records) are an append in progress; the same
+// problems on an unchanged ledger are damage.
+func TestViewWithoutLockActiveWriter(t *testing.T) {
+	transient := []Problem{{Line: 5, Msg: "ledger anchor is stale", Transient: true}}
+	var size int64
+	growing := func() (*Log, error) {
+		size += 100
+		return &Log{Problems: transient, size: size}, nil
+	}
+	_, problems, inProgress, err := ViewWithoutLock(growing, time.Millisecond)
+	if err != nil || len(problems) != 0 || !inProgress {
+		t.Fatalf("growing ledger: problems %v, in progress %v, %v", problems, inProgress, err)
+	}
+	stable := func() (*Log, error) { return &Log{Problems: transient, size: 500}, nil }
+	_, problems, inProgress, err = ViewWithoutLock(stable, time.Millisecond)
+	if err != nil || len(problems) == 0 || inProgress {
+		t.Fatalf("unchanged ledger: problems %v, in progress %v, %v", problems, inProgress, err)
+	}
+}
+
 // The view takes no lock probe at all: its signature has none, and its body
 // calls nothing named LockHeld or Lock.
 func TestViewWithoutLockHasNoLockSeam(t *testing.T) {

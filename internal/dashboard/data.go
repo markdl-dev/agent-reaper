@@ -2,7 +2,10 @@ package dashboard
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -82,4 +85,31 @@ func (c *cache[T]) run(f *flight[T]) {
 	c.flight = nil
 	c.mu.Unlock()
 	close(f.done)
+}
+
+// runBounded runs f raced against ctx (the collection limit). Some reads
+// (history and ledger files) cannot be cancelled once blocked, so busy keeps
+// at most one call of a kind outstanding: while a timed-out call is still
+// running, the next request fails at once instead of starting another.
+func runBounded[T any](ctx context.Context, busy *atomic.Bool, what string, f func() (T, error)) (T, error) {
+	var zero T
+	if !busy.CompareAndSwap(false, true) {
+		return zero, errors.New("an earlier " + what + " has not finished yet")
+	}
+	type result struct {
+		v   T
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		v, err := f()
+		busy.Store(false)
+		ch <- result{v, err}
+	}()
+	select {
+	case r := <-ch:
+		return r.v, r.err
+	case <-ctx.Done():
+		return zero, fmt.Errorf("the %s did not finish in time (%v)", what, ctx.Err())
+	}
 }
