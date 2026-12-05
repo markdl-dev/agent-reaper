@@ -28,7 +28,10 @@ func hostileResult(now time.Time) *classify.Result {
 		Identity: proc.Identity{PID: 11, StartTime: start, UID: os.Getuid(), Executable: "/opt/" + evilName},
 		PPID:     10, Comm: evilName, Argv: []string{evilName, evilArg, "https://example.com/not-a-reference"},
 	}
-	snap := &proc.Snapshot{Taken: now, Platform: "test", Processes: map[int]*proc.Process{10: parent, 11: p}, Changed: map[int]bool{}}
+	parent.ReadError = "permission denied " + evilName // details unreadable
+	p.DetailsReadable = true
+	hidden := &proc.Process{Identity: proc.Identity{PID: 12, StartTime: start, UID: os.Getuid() + 1, Executable: "/usr/sbin/hidden-daemon"}, PPID: 1, Comm: "hidden-daemon"}
+	snap := &proc.Snapshot{Taken: now, Platform: "test", Processes: map[int]*proc.Process{10: parent, 11: p, 12: hidden}, Changed: map[int]bool{}}
 	pol := policy.Default()
 	pol.Source = "(test policy " + evilArg + ")"
 	mk := func(p *proc.Process) *classify.Item {
@@ -36,7 +39,8 @@ func hostileResult(now time.Time) *classify.Result {
 			Verdict: "unknown", Reason: "reason " + evilName,
 			Evidence: []classify.Evidence{{Code: "x-" + evilArg, Fact: evilName, Source: evilArg, Effect: classify.Supports}}}
 	}
-	return &classify.Result{Snapshot: snap, Policy: pol, Items: map[int]*classify.Item{10: mk(parent), 11: mk(p)}}
+	other := &classify.Item{Process: hidden, Lineage: classify.LineageDetached, Activity: classify.ActivityIdle, Verdict: "not-agent", Reason: "not an agent process"}
+	return &classify.Result{Snapshot: snap, Policy: pol, Items: map[int]*classify.Item{10: mk(parent), 11: mk(p), 12: other}}
 }
 
 func hostileHarness(t *testing.T) *harness {
@@ -169,8 +173,41 @@ func TestInventoryCollectionError(t *testing.T) {
 	if r.StatusCode != http.StatusServiceUnavailable || !strings.Contains(body, "unavailable") {
 		t.Fatalf("collection error: %d", r.StatusCode)
 	}
+	if !strings.Contains(body, `<time class="collected" datetime="`) {
+		t.Fatal("unavailable page does not state when the collection was attempted")
+	}
 	if strings.Contains(body, "abcdefghijklmnop1234") {
 		t.Fatal("collection error shown unredacted")
+	}
+}
+
+// Review pass 1: only processes shown in the inventory document can be
+// opened; a process hidden by the default view gives 404 like an unknown one.
+func TestProcessPageOnlyForVisibleRows(t *testing.T) {
+	h := hostileHarness(t)
+	sc := h.login()
+	res := hostileResult(h.clock.now())
+	if r := h.do(req{method: "GET", path: processPath(res, 12), cookies: []*http.Cookie{sc}}); r.StatusCode != http.StatusNotFound {
+		t.Fatalf("hidden process: %d", r.StatusCode)
+	}
+	if body := bodyOf(t, h.do(req{method: "GET", path: "/", cookies: []*http.Cookie{sc}})); strings.Contains(body, "hidden-daemon") {
+		t.Fatal("hidden process listed")
+	}
+}
+
+// Review pass 1: unreadable process details are shown as unavailable with
+// the (redacted, escaped) reason, never as an empty environment.
+func TestProcessPageUnreadableDetails(t *testing.T) {
+	h := hostileHarness(t)
+	sc := h.login()
+	body := bodyOf(t, h.do(req{method: "GET", path: processPath(hostileResult(h.clock.now()), 10), cookies: []*http.Cookie{sc}}))
+	if strings.Contains(body, "0 variable names") || !strings.Contains(body, `<td class="envkeys">unavailable</td>`) ||
+		!strings.Contains(body, "permission denied &lt;script&gt;") {
+		t.Fatal("unreadable details not shown as unavailable with the reason")
+	}
+	body = bodyOf(t, h.do(req{method: "GET", path: processPath(hostileResult(h.clock.now()), 11), cookies: []*http.Cookie{sc}}))
+	if !strings.Contains(body, `<td class="envkeys">0</td>`) {
+		t.Fatal("readable process: environment-name count missing")
 	}
 }
 

@@ -96,7 +96,9 @@ Handler chain, outermost first:
 ### R5a — Allowed hosts
 
 - Listener `127.0.0.1:P`: `127.0.0.1:P` and `localhost:P`. Listener `[::1]:P`: `[::1]:P` and
-  `localhost:P`. A tailnet listener `ip:P`: that exact `ip:P`.
+  `localhost:P`. A tailnet listener `ip:P`: that exact `ip:P`. On port 80 the same names
+  without the port are accepted too (browsers omit the default port from `Host` and
+  `Origin`).
 - `--allow-host <name>` (repeatable) adds a DNS name for the `tailscale serve` route, accepted
   with no port (HTTPS default) or with the listen port. Validated as a lower-case DNS name with
   at least one dot, no wildcard, no IP literal.
@@ -127,8 +129,12 @@ img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
 ## R8 — Bounded resources (FR-052…FR-054)
 
 - **Server:** `ReadHeaderTimeout` 5 s, `ReadTimeout` 10 s, `WriteTimeout` 30 s,
-  `IdleTimeout` 60 s, `MaxHeaderBytes` 16 KiB, request bodies capped at 4 KiB
-  (`http.MaxBytesReader`), absolute-form request targets refused.
+  `IdleTimeout` 60 s; the request line and headers are limited to 16 KiB and bodies to
+  4 KiB (read in full, bounded, before routing, whatever the method), absolute-form request
+  targets refused. These refusals come from the dashboard's own handler, so they carry the
+  security headers. `MaxHeaderBytes` (64 KiB) is only net/http's backstop: a request it
+  cannot parse or hand over at all gets net/http's fixed plain-text 400 or 431, which has no
+  content and runs no handler.
 - **Collections:** one shared cache per data kind (inventory, status, audit). A request
   reuses a result younger than 5 seconds; otherwise it joins an in-flight collection or
   starts one (single flight). At most one collection per kind runs. Each uses the existing

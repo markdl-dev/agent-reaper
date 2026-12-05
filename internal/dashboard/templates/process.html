@@ -13,7 +13,7 @@
 <th>Protection</th><td class="protection">{{if .Row.Protection}}{{.Row.Protection}}{{else}}none{{end}}</td>
 <th>Reason</th><td class="reason">{{.Row.P.Reason}}</td>
 <th>Evidence</th><td class="evidence">{{.Row.Evidence}}</td>
-<th>Environment variables</th><td class="envkeys">{{.Explain.EnvKeyCount}}</td>
+<th>Environment variables</th><td class="envkeys">{{if .Details}}unavailable{{else}}{{.Explain.EnvKeyCount}}{{end}}</td>
 </tr>
 </tbody>
 </table>
@@ -31,7 +31,9 @@
 {{if .Row.P.Rule}}<dt>Recognition rule</dt><dd>{{.Row.P.Rule}}</dd>{{end}}
 {{if .Row.P.ServiceLabel}}<dt>Service label</dt><dd>{{.Row.P.ServiceLabel}}</dd>{{end}}
 {{if .Row.P.TreeRoot}}<dt>Tree root</dt><dd>{{.Row.P.TreeRoot}}</dd>{{end}}
-<dt>Environment</dt><dd>{{.Explain.EnvKeyCount}} variable names; values are never shown</dd>
+{{if .Details}}<dt>Details</dt><dd>{{.Details}}</dd>
+<dt>Environment</dt><dd>unavailable (details could not be read)</dd>
+{{else}}<dt>Environment</dt><dd>{{.Explain.EnvKeyCount}} variable names; values are never shown</dd>{{end}}
 <dt>Policy</dt><dd>{{.Explain.PolicySource}}</dd>
 </dl>
 <h2>Evidence</h2>

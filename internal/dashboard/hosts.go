@@ -23,6 +23,14 @@ func AllowedHosts(a ListenAddress, allow []string) Hosts {
 	if a.Kind == KindLoopback {
 		h.origin["localhost:"+port] = "http://localhost:" + port
 	}
+	if a.Port == 80 {
+		// Browsers omit the default port from Host and Origin.
+		ip := strings.ToLower(strings.TrimSuffix(addr, ":80"))
+		h.origin[ip] = "http://" + ip
+		if a.Kind == KindLoopback {
+			h.origin["localhost"] = "http://localhost"
+		}
+	}
 	for _, name := range allow {
 		h.origin[name] = "https://" + name
 		h.origin[name+":"+port] = "https://" + name + ":" + port

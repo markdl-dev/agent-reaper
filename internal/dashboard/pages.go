@@ -124,8 +124,9 @@ func (s *Server) stylesheet(w http.ResponseWriter, r *http.Request, sid string, 
 // inventory is one shared collection: the classification result and the
 // scan document built from it (data-model PageData).
 type inventory struct {
-	res *classify.Result
-	doc report.Document
+	res     *classify.Result
+	doc     report.Document
+	visible map[int]bool // pids shown in doc (the default scan view)
 }
 
 func collectInventory(ctx context.Context, collect func(context.Context) (*classify.Result, error)) (*inventory, error) {
@@ -133,7 +134,11 @@ func collectInventory(ctx context.Context, collect func(context.Context) (*class
 	if err != nil {
 		return nil, err
 	}
-	return &inventory{res: res, doc: report.BuildDocument(res, report.Filter{})}, nil
+	inv := &inventory{res: res, doc: report.BuildDocument(res, report.Filter{}), visible: map[int]bool{}}
+	for _, p := range inv.doc.Processes {
+		inv.visible[p.PID] = true
+	}
+	return inv, nil
 }
 
 // rowView is one process as the inventory and explanation pages show it;
@@ -183,6 +188,9 @@ type dataView struct {
 	Explain     report.ExplainDocument
 	Row         rowView
 	Unavailable string
+	// Details is empty when the process's details were read, else the
+	// (redacted) reason they are unavailable.
+	Details string
 }
 
 type summaryItem struct {
@@ -204,16 +212,19 @@ func baseData(inv *inventory) dataView {
 
 // unavailable renders a data page whose collection failed: shown as
 // unavailable with the (redacted) reason, never as an empty healthy page.
-func (s *Server) unavailable(w http.ResponseWriter, sess Session, nav, title string, err error) {
+func (s *Server) unavailable(w http.ResponseWriter, sess Session, nav, title string, at time.Time, err error) {
+	if at.IsZero() {
+		at = s.now()
+	}
 	s.render(w, http.StatusServiceUnavailable, "unavailable", view{Title: title, Authed: true, CSRF: sess.CSRF, Nav: nav,
-		Data: dataView{Unavailable: display.Path(err.Error())}})
+		Data: dataView{CollectedAt: at, Unavailable: display.Path(err.Error())}})
 }
 
 // inventoryPage shows the process inventory as `scan` does (FR-040, FR-044).
 func (s *Server) inventoryPage(w http.ResponseWriter, r *http.Request, sid string, sess Session) {
-	inv, _, err := s.inv.get(r.Context())
+	inv, at, err := s.inv.get(r.Context())
 	if err != nil {
-		s.unavailable(w, sess, "inventory", "Processes", err)
+		s.unavailable(w, sess, "inventory", "Processes", at, err)
 		return
 	}
 	d := baseData(inv)
@@ -260,9 +271,9 @@ func (s *Server) processPage(w http.ResponseWriter, r *http.Request, sid string,
 		s.notFound(w, sess.CSRF)
 		return
 	}
-	inv, _, err := s.inv.get(r.Context())
+	inv, at, err := s.inv.get(r.Context())
 	if err != nil {
-		s.unavailable(w, sess, "inventory", "Process", err)
+		s.unavailable(w, sess, "inventory", "Process", at, err)
 		return
 	}
 	missing := func(msg string) {
@@ -273,6 +284,9 @@ func (s *Server) processPage(w http.ResponseWriter, r *http.Request, sid string,
 		return
 	}
 	it := inv.res.Items[pid]
+	if it != nil && !inv.visible[pid] {
+		it = nil // hidden by the default view: only inventory rows can be opened
+	}
 	switch {
 	case it == nil:
 		missing("This process is not in the current inventory: it is gone (exited), or the link is out of date.")
@@ -284,5 +298,11 @@ func (s *Server) processPage(w http.ResponseWriter, r *http.Request, sid string,
 	d := baseData(inv)
 	d.Explain = report.BuildExplainDocument(inv.res, it)
 	d.Row = newRow(d.Explain.Process)
+	if !it.Process.DetailsReadable {
+		d.Details = "unavailable"
+		if it.Process.ReadError != "" {
+			d.Details += ": " + display.Path(it.Process.ReadError)
+		}
+	}
 	s.render(w, http.StatusOK, "process", view{Title: "Process " + strconv.Itoa(pid), Authed: true, CSRF: sess.CSRF, Nav: "inventory", Data: d})
 }

@@ -48,6 +48,12 @@ func startLoopback(t *testing.T, h *harness) string {
 
 func rawRequest(t *testing.T, addr, raw string) int {
 	t.Helper()
+	code, _ := rawResponse(t, addr, raw)
+	return code
+}
+
+func rawResponse(t *testing.T, addr, raw string) (int, http.Header) {
+	t.Helper()
 	c, err := net.Dial("tcp", addr)
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +68,7 @@ func rawRequest(t *testing.T, addr, raw string) int {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	return resp.StatusCode
+	return resp.StatusCode, resp.Header
 }
 
 func TestRequestLimitsOverTheWire(t *testing.T) {
@@ -71,8 +77,17 @@ func TestRequestLimitsOverTheWire(t *testing.T) {
 
 	// Header over 16 KiB → 431; a normal-size header is fine.
 	big := strings.Repeat("a", 17<<10)
-	if got := rawRequest(t, addr, fmt.Sprintf("GET /login HTTP/1.1\r\nHost: %s\r\nX-Big: %s\r\n\r\n", addr, big)); got != http.StatusRequestHeaderFieldsTooLarge {
-		t.Errorf("17 KiB header: %d", got)
+	got, hdr := rawResponse(t, addr, fmt.Sprintf("GET /login HTTP/1.1\r\nHost: %s\r\nX-Big: %s\r\n\r\n", addr, big))
+	if got != http.StatusRequestHeaderFieldsTooLarge || hdr.Get("Content-Security-Policy") == "" || hdr.Get("X-Frame-Options") != "DENY" {
+		t.Errorf("17 KiB header: %d, security headers %q", got, hdr.Get("Content-Security-Policy"))
+	}
+	// Many small headers add up the same way.
+	var many strings.Builder
+	for i := 0; i < 400; i++ {
+		fmt.Fprintf(&many, "X-H%d: %s\r\n", i, strings.Repeat("b", 40))
+	}
+	if got := rawRequest(t, addr, fmt.Sprintf("GET /login HTTP/1.1\r\nHost: %s\r\n%s\r\n", addr, many.String())); got != http.StatusRequestHeaderFieldsTooLarge {
+		t.Errorf("many headers: %d", got)
 	}
 	ok := strings.Repeat("a", 8<<10)
 	if got := rawRequest(t, addr, fmt.Sprintf("GET /login HTTP/1.1\r\nHost: %s\r\nX-Ok: %s\r\n\r\n", addr, ok)); got != http.StatusOK {
@@ -96,6 +111,15 @@ func TestRequestLimitsOverTheWire(t *testing.T) {
 	chunk := fmt.Sprintf("%x\r\n%s\r\n0\r\n\r\n", len(form), form)
 	if got := rawRequest(t, addr, fmt.Sprintf("POST /login HTTP/1.1\r\nHost: %s\r\nOrigin: %s\r\nContent-Type: application/x-www-form-urlencoded\r\nTransfer-Encoding: chunked\r\n\r\n%s", addr, origin, chunk)); got != http.StatusRequestEntityTooLarge {
 		t.Errorf("5 KiB chunked body: %d", got)
+	}
+	// Bodies the handler never reads are still limited (review pass 1).
+	plainBody := strings.Repeat("x", 5<<10)
+	plainChunk := fmt.Sprintf("%x\r\n%s\r\n0\r\n\r\n", len(plainBody), plainBody)
+	if got := rawRequest(t, addr, fmt.Sprintf("POST /login HTTP/1.1\r\nHost: %s\r\nOrigin: %s\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n%s", addr, origin, plainChunk)); got != http.StatusRequestEntityTooLarge {
+		t.Errorf("5 KiB chunked text/plain body: %d", got)
+	}
+	if got := rawRequest(t, addr, fmt.Sprintf("GET /login HTTP/1.1\r\nHost: %s\r\nTransfer-Encoding: chunked\r\n\r\n%s", addr, plainChunk)); got != http.StatusRequestEntityTooLarge {
+		t.Errorf("5 KiB chunked GET body: %d", got)
 	}
 	// The allowed hosts follow the bound port, not the requested port 0.
 	if got := rawRequest(t, addr, "GET /login HTTP/1.1\r\nHost: 127.0.0.1:0\r\n\r\n"); got != http.StatusMisdirectedRequest {

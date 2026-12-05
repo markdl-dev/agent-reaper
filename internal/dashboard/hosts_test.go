@@ -44,6 +44,7 @@ func TestAllowedHosts(t *testing.T) {
 	v4 := ListenAddress{IP: netip.MustParseAddr("127.0.0.1"), Port: 7341, Kind: KindLoopback}
 	v6 := ListenAddress{IP: netip.MustParseAddr("::1"), Port: 9000, Kind: KindLoopback}
 	tn := ListenAddress{IP: netip.MustParseAddr("100.101.102.103"), Port: 7341, Kind: KindTailnet}
+	p80 := ListenAddress{IP: netip.MustParseAddr("127.0.0.1"), Port: 80, Kind: KindLoopback}
 	cases := []struct {
 		addr   ListenAddress
 		allow  []string
@@ -56,6 +57,10 @@ func TestAllowedHosts(t *testing.T) {
 			reject: []string{"127.0.0.1:9000", "::1:9000", "[::1]"}},
 		{addr: tn, accept: map[string]string{"100.101.102.103:7341": "http://100.101.102.103:7341"},
 			reject: []string{"localhost:7341", "127.0.0.1:7341"}},
+		// Browsers drop the default port from Host and Origin (review pass 1).
+		{addr: p80, accept: map[string]string{"127.0.0.1": "http://127.0.0.1", "localhost": "http://localhost",
+			"127.0.0.1:80": "http://127.0.0.1:80", "localhost:80": "http://localhost:80"},
+			reject: []string{"127.0.0.1:8080", "evil.example"}},
 		{addr: v4, allow: []string{"box.example.ts.net"},
 			accept: map[string]string{"box.example.ts.net": "https://box.example.ts.net", "box.example.ts.net:7341": "https://box.example.ts.net:7341", "localhost:7341": "http://localhost:7341"},
 			reject: []string{"other.example.ts.net", "box.example.ts.net:8443", "evil.box.example.ts.net"}},

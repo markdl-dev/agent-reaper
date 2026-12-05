@@ -64,9 +64,11 @@ implementation, and seen failing:
 - **Request checks and headers** (FR-015…FR-019, FR-051, FR-052): `guard_test.go` covers
   the order Host → method → Origin/CSRF → session, 405 and no state change on GET, the
   security headers on every response including refusals, and the login and session cookie
-  attributes. `TestRequestLimitsOverTheWire` sends raw requests: a 17 KiB header gets 431,
-  an absolute-form or `OPTIONS *` target 400, a 5 KiB body 413 whether declared or chunked,
-  and `Host: 127.0.0.1:0` 421 (allowed hosts follow the bound port).
+  attributes. `TestRequestLimitsOverTheWire` sends raw requests: a 17 KiB header, or many small
+  ones adding up past 16 KiB, gets 431 with the security headers; an absolute-form or
+  `OPTIONS *` target 400; a 5 KiB body 413 whether declared, chunked, `text/plain` or on a
+  GET; and `Host: 127.0.0.1:0` 421 (allowed hosts follow the bound port). On port 80 the
+  port-less `Host` and `Origin` browsers send are accepted (`TestAllowedHosts`).
 - **Read-only** (FR-020…FR-023, SC-004): e2e `TestServeReadOnly`: after start, the test holds
   the state lock for the whole session; login, the inventory, an explanation and logout all
   succeed while it is held. The state directory gains only `dashboard-token` and `lock`; HOME
@@ -87,8 +89,11 @@ implementation, and seen failing:
   protection, environment-name count and ancestry equal `explain --json`; unknown, malformed,
   changed-identity and `..` references give 404; a gone process gives 404 saying it is gone).
   `TestPagesShowUnavailableStates` shows unknown RSS/CPU and unavailable sampling as such;
-  `TestInventoryCollectionError` shows a failed collection as unavailable (503, redacted
-  reason).
+  `TestProcessPageUnreadableDetails` shows unreadable details as unavailable with the
+  reason, never as an empty environment; `TestInventoryCollectionError` shows a failed
+  collection as unavailable (503, redacted reason, attempt time). Only rows of the inventory
+  document can be opened: a process hidden by the default view gives 404
+  (`TestProcessPageOnlyForVisibleRows`).
 - **Shared, bounded collections** (FR-053, FR-054, SC-007): `TestCacheSingleFlight` (50
   concurrent requests, one collection, at most one running; reuse within 5 s), errors not
   cached, and a cancelled request does not cancel the shared collection, which its own

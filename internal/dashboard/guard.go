@@ -1,7 +1,9 @@
 package dashboard
 
 import (
+	"bytes"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 )
@@ -12,8 +14,24 @@ const (
 	sessionCookie = "agent_reaper_session"
 )
 
-// maxBody bounds request bodies (FR-052; research R8).
-const maxBody = 4 << 10
+// maxBody bounds request bodies and maxHeader the request line plus headers
+// (FR-052; research R8). Both are enforced here, so the refusals carry the
+// security headers.
+const (
+	maxBody   = 4 << 10
+	maxHeader = 16 << 10
+)
+
+// headerSize approximates the request line and header bytes as sent.
+func headerSize(r *http.Request) int {
+	n := len(r.Method) + len(r.RequestURI) + len(r.Proto) + 4 + len(r.Host) + 8
+	for k, vs := range r.Header {
+		for _, v := range vs {
+			n += len(k) + len(v) + 4
+		}
+	}
+	return n
+}
 
 // securityHeaders go on every response, refusals included (FR-051;
 // research R6).
@@ -54,11 +72,27 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		plain(w, http.StatusBadRequest, "bad request")
 		return
 	}
+	if headerSize(r) > maxHeader {
+		plain(w, http.StatusRequestHeaderFieldsTooLarge, "request headers too large")
+		return
+	}
 	if r.ContentLength > maxBody {
 		plain(w, http.StatusRequestEntityTooLarge, "request body too large")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	// Read the whole (bounded) body now, whatever the method or content type,
+	// so an oversized body is refused even when no handler would read it.
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err != nil {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			plain(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return
+		}
+		plain(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
 
 	// Host first: a DNS-rebinding page gets nothing, not even a route.
 	origin, ok := s.hosts.Origin(r.Host)
@@ -84,11 +118,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := r.ParseForm(); err != nil {
-			var mbe *http.MaxBytesError
-			if errors.As(err, &mbe) {
-				plain(w, http.StatusRequestEntityTooLarge, "request body too large")
-				return
-			}
 			plain(w, http.StatusBadRequest, "bad request")
 			return
 		}
