@@ -1,0 +1,288 @@
+package dashboard
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"html/template"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/classify"
+	"github.com/markdl-dev/agent-reaper/internal/display"
+	"github.com/markdl-dev/agent-reaper/internal/report"
+	"github.com/markdl-dev/agent-reaper/internal/taxonomy"
+)
+
+// pageNames are the templates rendered inside templates/layout.html.
+var pageNames = []string{"login", "notfound", "inventory", "process", "unavailable"}
+
+func parsePages() (map[string]*template.Template, error) {
+	out := map[string]*template.Template{}
+	for _, name := range pageNames {
+		t, err := template.New("layout.html").Funcs(templateFuncs).ParseFS(assets, "templates/layout.html", "templates/"+name+".html")
+		if err != nil {
+			return nil, err
+		}
+		out[name] = t
+	}
+	return out, nil
+}
+
+var templateFuncs = template.FuncMap{
+	"timefmt":   func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
+	"timeexact": func(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) },
+}
+
+// view is what every page template receives. CSRF is the session's token
+// for the logout form; LoginCSRF the login form's nonce.
+type view struct {
+	Title     string
+	Authed    bool
+	CSRF      string
+	Nav       string
+	Message   string
+	LoginCSRF string
+	Data      any
+}
+
+// render executes a page fully before writing, so a template error never
+// sends a partial page; the error itself is not shown (FR-032).
+func (s *Server) render(w http.ResponseWriter, code int, name string, v view) {
+	var buf bytes.Buffer
+	if err := s.pages[name].ExecuteTemplate(&buf, "layout.html", v); err != nil {
+		plain(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(code)
+	_, _ = w.Write(buf.Bytes())
+}
+
+// loginPage renders the login form with a fresh nonce in a short-lived,
+// script-inaccessible cookie and in a hidden field (research R5b). It shows
+// nothing about the host.
+func (s *Server) loginPage(w http.ResponseWriter, code int, msg string) {
+	n, err := s.auth.NewLoginNonce()
+	if err != nil {
+		plain(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: loginCookie, Value: n, Path: "/login", MaxAge: int(nonceTTL / time.Second),
+		HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	s.render(w, code, "login", view{Title: "Log in", Message: msg, LoginCSRF: n})
+}
+
+func (s *Server) notFound(w http.ResponseWriter, csrf string) {
+	s.render(w, http.StatusNotFound, "notfound", view{Title: "Not found", Authed: csrf != "", CSRF: csrf,
+		Message: "There is no such page."})
+}
+
+// login serves the form (GET) and the token exchange (POST, after the Origin
+// and CSRF checks). The token is read from the form body only.
+func (s *Server) login(w http.ResponseWriter, r *http.Request, sid string, sess Session) {
+	if r.Method != http.MethodPost {
+		s.loginPage(w, http.StatusOK, "")
+		return
+	}
+	id, err := s.auth.Login(r.PostForm.Get("token"))
+	switch {
+	case errors.Is(err, ErrRateLimited):
+		s.loginPage(w, http.StatusTooManyRequests, "Too many failed logins. Wait a minute, then try again.")
+		return
+	case err != nil:
+		s.loginPage(w, http.StatusUnauthorized, "That token is not valid. A token works for one login within 10 minutes of start; restart serve for a new one.")
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: loginCookie, Value: "", Path: "/login", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	w.Header().Set("Location", "/")
+	w.WriteHeader(http.StatusSeeOther)
+}
+
+// logout ends the session (after the Origin and session-CSRF checks).
+func (s *Server) logout(w http.ResponseWriter, r *http.Request, sid string, sess Session) {
+	s.auth.Logout(sid)
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	w.Header().Set("Location", "/login")
+	w.WriteHeader(http.StatusSeeOther)
+}
+
+func (s *Server) stylesheet(w http.ResponseWriter, r *http.Request, sid string, sess Session) {
+	b, err := assets.ReadFile("static/style.css")
+	if err != nil {
+		plain(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(b)
+}
+
+// inventory is one shared collection: the classification result and the
+// scan document built from it (data-model PageData).
+type inventory struct {
+	res *classify.Result
+	doc report.Document
+}
+
+func collectInventory(ctx context.Context, collect func(context.Context) (*classify.Result, error)) (*inventory, error) {
+	res, err := collect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &inventory{res: res, doc: report.BuildDocument(res, report.Filter{})}, nil
+}
+
+// rowView is one process as the inventory and explanation pages show it;
+// every value comes from the CLI's redacted documents.
+type rowView struct {
+	P          report.ProcessJSON
+	Ref        string
+	Protection string
+	Evidence   string
+	Command    string
+	RSS        string
+	CPU        string
+	Age        string
+}
+
+func newRow(p report.ProcessJSON) rowView {
+	r := rowView{P: p, Ref: strconv.Itoa(p.PID) + "-" + strconv.FormatInt(p.StartTime.UnixNano(), 10),
+		Command: strings.Join(p.Argv, " "), RSS: "unknown", CPU: "unknown", Age: (time.Duration(p.AgeSeconds) * time.Second).String()}
+	if p.Protection != nil {
+		r.Protection = p.Protection.Class
+	}
+	codes := make([]string, 0, len(p.Evidence))
+	for _, e := range p.Evidence {
+		codes = append(codes, e.Code)
+	}
+	r.Evidence = strings.Join(codes, " ")
+	if r.Command == "" {
+		r.Command = "(arguments unavailable)"
+	}
+	if p.RSSKiB != nil {
+		r.RSS = strconv.FormatInt(*p.RSSKiB/1024, 10) + " MiB"
+	}
+	if p.CPUPercent != nil {
+		r.CPU = strconv.FormatFloat(*p.CPUPercent, 'f', 1, 64) + "%"
+	}
+	return r
+}
+
+// dataView is shared by the inventory and explanation pages.
+type dataView struct {
+	CollectedAt time.Time
+	Sampling    string // empty when CPU sampling worked
+	Banner      string
+	Summary     []summaryItem
+	Rows        []rowView
+	Shown, All  int
+	Explain     report.ExplainDocument
+	Row         rowView
+	Unavailable string
+}
+
+type summaryItem struct {
+	Verdict string
+	Count   int
+}
+
+func baseData(inv *inventory) dataView {
+	d := dataView{CollectedAt: inv.doc.GeneratedAt, Banner: display.Path(report.OverrideBanner(inv.res.Policy))}
+	if !inv.doc.Sampling.Available {
+		d.Sampling = "CPU sampling unavailable"
+		if inv.doc.Sampling.Error != "" {
+			d.Sampling += ": " + display.Path(inv.doc.Sampling.Error)
+		}
+		d.Sampling += "; CPU values are unknown, not zero."
+	}
+	return d
+}
+
+// unavailable renders a data page whose collection failed: shown as
+// unavailable with the (redacted) reason, never as an empty healthy page.
+func (s *Server) unavailable(w http.ResponseWriter, sess Session, nav, title string, err error) {
+	s.render(w, http.StatusServiceUnavailable, "unavailable", view{Title: title, Authed: true, CSRF: sess.CSRF, Nav: nav,
+		Data: dataView{Unavailable: display.Path(err.Error())}})
+}
+
+// inventoryPage shows the process inventory as `scan` does (FR-040, FR-044).
+func (s *Server) inventoryPage(w http.ResponseWriter, r *http.Request, sid string, sess Session) {
+	inv, _, err := s.inv.get(r.Context())
+	if err != nil {
+		s.unavailable(w, sess, "inventory", "Processes", err)
+		return
+	}
+	d := baseData(inv)
+	for _, v := range taxonomy.AllVerdicts {
+		d.Summary = append(d.Summary, summaryItem{Verdict: v, Count: inv.doc.Summary[v]})
+	}
+	for _, p := range inv.doc.Processes {
+		d.Rows = append(d.Rows, newRow(p))
+	}
+	d.Shown, d.All = len(inv.doc.Processes), len(inv.res.Items)
+	s.render(w, http.StatusOK, "inventory", view{Title: "Processes", Authed: true, CSRF: sess.CSRF, Nav: "inventory", Data: d})
+}
+
+// parseRef parses "<pid>-<start ns>" (data-model ProcessRef).
+func parseRef(ref string) (int, int64, bool) {
+	a, b, ok := strings.Cut(ref, "-")
+	if !ok || !digits(a) || !digits(b) || len(a) > 10 || len(b) > 19 {
+		return 0, 0, false
+	}
+	pid, err1 := strconv.Atoi(a)
+	ns, err2 := strconv.ParseInt(b, 10, 64)
+	return pid, ns, err1 == nil && err2 == nil && pid > 0
+}
+
+func digits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// processPage shows one process as `explain` does (FR-041, FR-045). Only a
+// reference to a process in the current inventory is shown; a gone process
+// or a pid now held by another process gives 404 saying so. The reference
+// itself is never echoed.
+func (s *Server) processPage(w http.ResponseWriter, r *http.Request, sid string, sess Session) {
+	pid, ns, ok := parseRef(strings.TrimPrefix(r.URL.Path, "/process/"))
+	if !ok {
+		s.notFound(w, sess.CSRF)
+		return
+	}
+	inv, _, err := s.inv.get(r.Context())
+	if err != nil {
+		s.unavailable(w, sess, "inventory", "Process", err)
+		return
+	}
+	missing := func(msg string) {
+		s.render(w, http.StatusNotFound, "notfound", view{Title: "Process not found", Authed: true, CSRF: sess.CSRF, Nav: "inventory", Message: msg})
+	}
+	if inv.res.Snapshot.Changed[pid] {
+		missing("This process changed identity during inspection; reload the process list.")
+		return
+	}
+	it := inv.res.Items[pid]
+	switch {
+	case it == nil:
+		missing("This process is not in the current inventory: it is gone (exited), or the link is out of date.")
+		return
+	case it.Process.StartTime.UnixNano() != ns:
+		missing("This process id now belongs to a different process (changed identity); the original process is gone.")
+		return
+	}
+	d := baseData(inv)
+	d.Explain = report.BuildExplainDocument(inv.res, it)
+	d.Row = newRow(d.Explain.Process)
+	s.render(w, http.StatusOK, "process", view{Title: "Process " + strconv.Itoa(pid), Authed: true, CSRF: sess.CSRF, Nav: "inventory", Data: d})
+}

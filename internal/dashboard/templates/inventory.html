@@ -1,0 +1,39 @@
+{{define "content"}}
+{{with .Data}}
+<h1>Processes</h1>
+<p class="meta">Collected <time class="collected" datetime="{{timeexact .CollectedAt}}">{{timefmt .CollectedAt}}</time>. The same view as <code>agent-reaper scan</code>: agent-related processes, unknown processes and agent-reaper itself ({{.Shown}} of {{.All}} classified). Reload for a newer collection (results are reused for 5 seconds).</p>
+{{if .Banner}}<p class="warning">{{.Banner}}</p>{{end}}
+{{if .Sampling}}<p class="notice">{{.Sampling}}</p>{{end}}
+<ul class="summary">
+{{range .Summary}}<li><span class="verdict v-{{.Verdict}}">{{.Verdict}}</span> {{.Count}}</li>
+{{end}}</ul>
+{{if .Rows}}
+<div class="scroll">
+<table>
+<thead><tr><th>PID</th><th>User</th><th>Harness / role</th><th>Verdict</th><th>Protection</th><th>Lineage / activity</th><th>Reason</th><th>Evidence</th><th>RSS</th><th>CPU</th><th>Age</th><th>Command</th></tr></thead>
+<tbody>
+{{range .Rows}}{{template "row" .}}{{end}}
+</tbody>
+</table>
+</div>
+{{else}}
+<p>No agent-related processes were found in this collection.</p>
+{{end}}
+{{end}}
+{{end}}
+
+{{define "row"}}<tr id="p-{{.P.PID}}" data-verdict="{{.P.Verdict}}" data-harness="{{.P.Harness}}" data-role="{{.P.Role}}" data-protection="{{.Protection}}" data-user="{{.P.User}}" data-lineage="{{.P.Lineage}}">
+<td class="pid"><a href="/process/{{.Ref}}">{{.P.PID}}</a></td>
+<td class="user">{{.P.User}}</td>
+<td class="harness">{{.P.Harness}} / {{.P.Role}}</td>
+<td class="verdict"><span class="verdict v-{{.P.Verdict}}">{{.P.Verdict}}</span></td>
+<td class="protection">{{if .Protection}}{{.Protection}}{{else}}none{{end}}</td>
+<td class="lineage">{{.P.Lineage}} / {{.P.Activity}}</td>
+<td class="reason">{{.P.Reason}}</td>
+<td class="evidence">{{.Evidence}}</td>
+<td class="rss">{{.RSS}}</td>
+<td class="cpu">{{.CPU}}</td>
+<td class="age">{{.Age}}</td>
+<td class="command"><code>{{.P.Executable}}</code><br><code>{{.Command}}</code></td>
+</tr>
+{{end}}

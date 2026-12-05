@@ -1,0 +1,100 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/classify"
+	"github.com/markdl-dev/agent-reaper/internal/dashboard"
+	"github.com/markdl-dev/agent-reaper/internal/policy"
+	"github.com/markdl-dev/agent-reaper/internal/proc"
+	"github.com/markdl-dev/agent-reaper/internal/redact"
+	"github.com/markdl-dev/agent-reaper/internal/state"
+)
+
+// runServe starts the read-only dashboard in the foreground (spec 004;
+// contracts/serve.md). Order: validate --listen and --allow-host (exit 2 or
+// 5, before anything else), load the policy (4), validate the state
+// directory (5), then bind and write this start's token file under the state
+// lock (1 port in use, 6 lock busy, 5 unsafe token entries). It runs until
+// SIGINT or SIGTERM and exits 0. There is no option that enables actions or
+// disables a check (FR-005, FR-020).
+func runServe(o *options, stdout, stderr io.Writer) int {
+	listen := dashboard.DefaultListen
+	if o.set["listen"] {
+		listen = o.listen
+	}
+	la, err := dashboard.ParseListen(listen, dashboard.SystemInterfaceAddrs)
+	if err != nil {
+		return serveExit(stderr, err)
+	}
+	var allow []string
+	for _, h := range o.allowHosts {
+		name, err := dashboard.ValidateAllowHost(h)
+		if err != nil {
+			return serveExit(stderr, err)
+		}
+		allow = append(allow, name)
+	}
+	pol, err := policy.Load(o.policy, o.policySet)
+	if err != nil {
+		errOut(stderr, err)
+		return ExitPolicy
+	}
+	sd, err := openStateDir(o, true)
+	if err != nil {
+		return serveExit(stderr, err)
+	}
+	home, _ := os.UserHomeDir()
+	collect := func(ctx context.Context) (*classify.Result, error) {
+		snap, err := newCollector().Collect(ctx, proc.Options{SampleWindow: pol.SamplingWindow, Home: home})
+		if err != nil {
+			return nil, err
+		}
+		return classify.Classify(snap, pol), nil
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	run, err := dashboard.Start(ctx, dashboard.Config{Listen: la, AllowHosts: allow, State: sd, Collect: collect, LockRetry: dashboard.LockRetry})
+	if err != nil {
+		return serveExit(stderr, err)
+	}
+	// The token file path is the operator's own state path: only the home
+	// directory is shortened, so the printed path stays usable.
+	fmt.Fprintf(stdout, "agent-reaper dashboard listening on %s\n", run.URL)
+	fmt.Fprintf(stdout, "login token file: %s\n", redact.New(home).Path(run.TokenPath))
+	fmt.Fprintf(stdout, "the token works for one login until %s; restart serve for a new one\n", run.ExpiresAt.UTC().Format(time.RFC3339))
+	fmt.Fprintln(stdout, "read-only: no signals, no plans, no file changes; press Ctrl-C to stop")
+	if err := run.Serve(ctx); err != nil {
+		errOut(stderr, err)
+		return ExitRuntime
+	}
+	return ExitOK
+}
+
+// serveExit maps start errors to exit codes (contracts/serve.md).
+func serveExit(stderr io.Writer, err error) int {
+	var ue *dashboard.UsageError
+	if errors.As(err, &ue) {
+		return usageErr(stderr, err.Error())
+	}
+	errOut(stderr, err)
+	var re *dashboard.RefusedError
+	var se *state.Error
+	var le *dashboard.ListenError
+	switch {
+	case errors.Is(err, state.ErrBusy):
+		return ExitBusy
+	case errors.As(err, &le):
+		return ExitRuntime
+	case errors.As(err, &re), errors.As(err, &se):
+		return ExitRefused
+	}
+	return ExitRuntime
+}

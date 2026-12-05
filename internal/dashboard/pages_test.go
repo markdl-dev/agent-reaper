@@ -1,0 +1,179 @@
+package dashboard
+
+import (
+	"context"
+	"io/fs"
+	"net/http"
+	"net/netip"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/classify"
+	"github.com/markdl-dev/agent-reaper/internal/policy"
+	"github.com/markdl-dev/agent-reaper/internal/proc"
+)
+
+const evilName = `<script>alert("x")</script>`
+const evilArg = `"><img src=x onerror=alert(1)>`
+
+// hostileResult has process data that tries to inject markup.
+func hostileResult(now time.Time) *classify.Result {
+	start := now.Add(-time.Hour).Truncate(time.Microsecond)
+	parent := &proc.Process{Identity: proc.Identity{PID: 10, StartTime: start, UID: os.Getuid(), Executable: "/bin/" + evilName}, PPID: 1, Comm: evilName}
+	p := &proc.Process{
+		Identity: proc.Identity{PID: 11, StartTime: start, UID: os.Getuid(), Executable: "/opt/" + evilName},
+		PPID:     10, Comm: evilName, Argv: []string{evilName, evilArg, "https://example.com/not-a-reference"},
+	}
+	snap := &proc.Snapshot{Taken: now, Platform: "test", Processes: map[int]*proc.Process{10: parent, 11: p}, Changed: map[int]bool{}}
+	pol := policy.Default()
+	pol.Source = "(test policy " + evilArg + ")"
+	mk := func(p *proc.Process) *classify.Item {
+		return &classify.Item{Process: p, AgentRelated: true, Lineage: classify.LineageAttached, Activity: classify.ActivityIdle,
+			Verdict: "unknown", Reason: "reason " + evilName,
+			Evidence: []classify.Evidence{{Code: "x-" + evilArg, Fact: evilName, Source: evilArg, Effect: classify.Supports}}}
+	}
+	return &classify.Result{Snapshot: snap, Policy: pol, Items: map[int]*classify.Item{10: mk(parent), 11: mk(p)}}
+}
+
+func hostileHarness(t *testing.T) *harness {
+	t.Helper()
+	h := &harness{t: t, clock: newClock(), token: mustToken(t)}
+	h.auth = NewAuth(h.token, h.clock.now)
+	srv, err := newServer(context.Background(), Config{
+		Listen:  ListenAddress{IP: netip.MustParseAddr("127.0.0.1"), Port: 7341, Kind: KindLoopback},
+		Collect: func(context.Context) (*classify.Result, error) { return hostileResult(h.clock.now()), nil },
+		Now:     h.clock.now,
+	}, h.auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv = srv
+	return h
+}
+
+func processPath(r *classify.Result, pid int) string {
+	return "/process/" + strconv.Itoa(pid) + "-" + strconv.FormatInt(r.Items[pid].Process.StartTime.UnixNano(), 10)
+}
+
+// T027 / FR-033 — every page escapes process data.
+func TestPagesEscapeProcessData(t *testing.T) {
+	h := hostileHarness(t)
+	sc := h.login()
+	inv := h.do(req{method: "GET", path: "/", cookies: []*http.Cookie{sc}})
+	proc := h.do(req{method: "GET", path: processPath(hostileResult(h.clock.now()), 11), cookies: []*http.Cookie{sc}})
+	for name, r := range map[string]*http.Response{"inventory": inv, "process": proc} {
+		body := bodyOf(t, r)
+		if r.StatusCode != 200 {
+			t.Fatalf("%s: %d", name, r.StatusCode)
+		}
+		for _, raw := range []string{"<script", "<img", `onerror=alert(1)>`} {
+			if strings.Contains(body, raw) {
+				t.Errorf("%s: unescaped markup %q in page", name, raw)
+			}
+		}
+		if !strings.Contains(body, "&lt;script&gt;") || !strings.Contains(body, "&#34;&gt;&lt;img src=x onerror=alert(1)&gt;") {
+			t.Errorf("%s: process name or argument not shown escaped", name)
+		}
+	}
+}
+
+var refAttr = regexp.MustCompile(`(?i)\b(src|href|action|formaction|srcset|poster|data)\s*=\s*"([^"]*)"`)
+
+// T027 / SC-009, FR-050 — no page refers to another origin and no page has
+// script; the stylesheet imports nothing.
+func TestPagesReferenceOnlyTheirOwnOrigin(t *testing.T) {
+	h := hostileHarness(t)
+	sc := h.login()
+	csrf, lc := h.loginForm()
+	_ = csrf
+	pages := map[string]*http.Response{
+		"login":     h.do(req{method: "GET", path: "/login", cookies: []*http.Cookie{lc}}),
+		"401":       h.do(req{method: "GET", path: "/"}),
+		"inventory": h.do(req{method: "GET", path: "/", cookies: []*http.Cookie{sc}}),
+		"process":   h.do(req{method: "GET", path: processPath(hostileResult(h.clock.now()), 11), cookies: []*http.Cookie{sc}}),
+		"404":       h.do(req{method: "GET", path: "/nope", cookies: []*http.Cookie{sc}}),
+		"gone":      h.do(req{method: "GET", path: "/process/99-1", cookies: []*http.Cookie{sc}}),
+	}
+	for name, r := range pages {
+		body := bodyOf(t, r)
+		if strings.Contains(strings.ToLower(body), "<script") || strings.Contains(strings.ToLower(body), "<iframe") {
+			t.Errorf("%s: page has script or frames", name)
+		}
+		for _, m := range refAttr.FindAllStringSubmatch(body, -1) {
+			if !strings.HasPrefix(m[2], "/") || strings.HasPrefix(m[2], "//") {
+				t.Errorf("%s: %s=%q is not a same-origin path", name, m[1], m[2])
+			}
+		}
+		if strings.Contains(body, " style=") || strings.Contains(body, "<style") {
+			t.Errorf("%s: inline style (blocked by the content security policy)", name)
+		}
+	}
+	err := fs.WalkDir(assets, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, _ := assets.ReadFile(p)
+		src := strings.ToLower(string(b))
+		for _, bad := range []string{"http://", "https://", "@import", "url(", "<script", "//cdn"} {
+			if strings.Contains(src, bad) {
+				t.Errorf("embedded %s contains %q", p, bad)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// FR-044 — unavailable values are shown as such, never as healthy; the
+// collection time is on every data page.
+func TestPagesShowUnavailableStates(t *testing.T) {
+	h := hostileHarness(t)
+	sc := h.login()
+	for _, path := range []string{"/", processPath(hostileResult(h.clock.now()), 11)} {
+		body := bodyOf(t, h.do(req{method: "GET", path: path, cookies: []*http.Cookie{sc}}))
+		if !strings.Contains(body, `<time class="collected" datetime="`) {
+			t.Errorf("%s: no collection time", path)
+		}
+		// The fixture has no RSS/CPU and sampling was unavailable.
+		if !strings.Contains(body, "unknown") || !strings.Contains(body, "CPU sampling unavailable") {
+			t.Errorf("%s: unavailable values not shown as such", path)
+		}
+	}
+}
+
+// A collection failure is shown as unavailable with its reason (redacted),
+// not as an empty healthy page.
+func TestInventoryCollectionError(t *testing.T) {
+	h := &harness{t: t, clock: newClock(), token: mustToken(t)}
+	h.auth = NewAuth(h.token, h.clock.now)
+	srv, err := newServer(context.Background(), Config{
+		Listen: ListenAddress{IP: netip.MustParseAddr("127.0.0.1"), Port: 7341, Kind: KindLoopback},
+		Collect: func(context.Context) (*classify.Result, error) {
+			return nil, errorString("collector failed --token=" + "abcdefghijklmnop1234")
+		},
+		Now: h.clock.now,
+	}, h.auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv = srv
+	sc := h.login()
+	r := h.do(req{method: "GET", path: "/", cookies: []*http.Cookie{sc}})
+	body := bodyOf(t, r)
+	if r.StatusCode != http.StatusServiceUnavailable || !strings.Contains(body, "unavailable") {
+		t.Fatalf("collection error: %d", r.StatusCode)
+	}
+	if strings.Contains(body, "abcdefghijklmnop1234") {
+		t.Fatal("collection error shown unredacted")
+	}
+}
+
+type errorString string
+
+func (e errorString) Error() string { return string(e) }

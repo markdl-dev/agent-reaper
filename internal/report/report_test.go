@@ -185,3 +185,27 @@ func TestRendererWriteErrors(t *testing.T) {
 		t.Error("table must report write errors")
 	}
 }
+
+// Spec 004 T028: the exported explain document builder is exactly what
+// `explain --json` writes, so the dashboard shows the same data (CLI output
+// unchanged).
+func TestBuildExplainDocumentMatchesExplainJSON(t *testing.T) {
+	r := result(t)
+	for _, pid := range []int{100, 101} {
+		var b bytes.Buffer
+		if err := WriteExplainJSON(&b, r, r.Items[pid]); err != nil {
+			t.Fatal(err)
+		}
+		want, err := json.MarshalIndent(BuildExplainDocument(r, r.Items[pid]), "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b.String() != string(want)+"\n" {
+			t.Fatalf("pid %d: builder differs from explain --json:\n%s\nvs\n%s", pid, want, b.String())
+		}
+		var m map[string]any
+		if err := json.Unmarshal(b.Bytes(), &m); err != nil || m["process"].(map[string]any)["pid"].(float64) != float64(pid) {
+			t.Fatalf("pid %d: explain document wrong: %v", pid, err)
+		}
+	}
+}

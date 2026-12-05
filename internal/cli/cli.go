@@ -82,6 +82,7 @@ Usage:
   agent-reaper plan show <plan-id> [--json]
   agent-reaper apply <plan-id> --digest <digest> [--json]
   agent-reaper audit [--plan <plan-id>] [--since <RFC3339>] [--until <RFC3339>] [--outcome <o>[,<o>...]] [--json]
+  agent-reaper serve [--listen <ip:port>] [--allow-host <name>]...
   agent-reaper version
 
 Global flags:
@@ -98,6 +99,9 @@ escalation plan (plan --escalate) for survivors. scan,
 explain, doctor, status, plan list, plan show and audit change nothing; plan writes only its own
 plan file and audit records; watch (foreground) only appends its own monitoring history and
 prunes its own expired history segments in the state directory. Cleanup categories default to report mode (see the [cleanup] policy).
+serve (foreground) starts a read-only dashboard on loopback (default 127.0.0.1:7341) or this
+host's own Tailscale address; it writes only its one-time login token file in the state
+directory, prints that file's path (never the token) and offers no actions.
 `
 
 // Collector is replaceable in tests.
@@ -121,6 +125,8 @@ type options struct {
 	outcomes   []string
 	digest     string
 	escalate   string
+	listen     string
+	allowHosts []string
 	interval   *time.Duration
 	count      int
 	help       bool
@@ -139,13 +145,14 @@ var commandFlags = map[string]map[string]bool{
 	"apply":   {"policy": true, "json": true, "no-color": true, "digest": true, "state-dir": true},
 	"status":  {"policy": true, "json": true, "no-color": true, "state-dir": true},
 	"watch":   {"policy": true, "json": true, "no-color": true, "state-dir": true, "interval": true, "count": true},
+	"serve":   {"policy": true, "no-color": true, "state-dir": true, "listen": true, "allow-host": true},
 	"version": {},
 	"help":    {},
 }
 
 var valueFlags = map[string]bool{"policy": true, "sample": true, "verdict": true, "only": true, "runaway": true,
 	"state-dir": true, "plan": true, "since": true, "until": true, "outcome": true, "digest": true, "escalate": true,
-	"interval": true, "count": true}
+	"interval": true, "count": true, "listen": true, "allow-host": true}
 var boolFlags = map[string]bool{"json": true, "no-color": true, "all": true, "help": true, "h": true, "version": true}
 
 func parse(args []string) (*options, error) {
@@ -210,6 +217,10 @@ func parse(args []string) (*options, error) {
 					return nil, errors.New("--state-dir needs an absolute path")
 				}
 				o.stateDir = val
+			case "listen":
+				o.listen = val
+			case "allow-host":
+				o.allowHosts = append(o.allowHosts, val)
 			case "plan":
 				o.planFilter = val
 			case "escalate":
@@ -323,7 +334,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	// when the default policy path cannot be resolved.
 	pid := 0
 	switch o.cmd {
-	case "scan", "doctor", "status", "watch":
+	case "scan", "doctor", "status", "watch", "serve":
 		if len(o.positional) > 0 {
 			return usageErr(stderr, o.cmd+" takes no arguments")
 		}
@@ -394,6 +405,8 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		return runStatus(o, stdout, stderr)
 	case "watch":
 		return runWatch(o, stdout, stderr)
+	case "serve":
+		return runServe(o, stdout, stderr)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()

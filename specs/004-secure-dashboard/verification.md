@@ -1,0 +1,102 @@
+# Verification: Secure Read-Only Dashboard (F04)
+
+## Increment A — `serve`, the security envelope, inventory and explanation pages (T001–T031)
+
+Date: 2026-12-05. Base: `main` @ `e35ec93` (constitution v1.4.0 merged as PR #34; DR-019
+post-merge record as PR #35).
+
+### Commands and results
+
+| Check | Result |
+| --- | --- |
+| `gofmt -l .` | no output |
+| `go vet ./...` (native and `GOOS=linux`) | ok |
+| `staticcheck ./...` (v0.7.0, the version CI runs) | ok |
+| `go test -race -count=1 ./...` | every package ok; `test/e2e` 374.7 s |
+| Cross builds darwin/arm64, darwin/amd64, linux/amd64 | ok |
+
+### Test-first evidence (Principle IX)
+
+Each control's tests were written and run against compiling stubs before the
+implementation, and seen failing:
+
+- T004–T011 (listen validation, allowed hosts, token file, nonces, sessions, limiter,
+  middleware, request limits, shared cache): every group failed against stubs. Two checks
+  passed against the stubs by construction ("a loopback address never consults the interface
+  list"; "collection errors are not cached"). They guard against mistakes in a real
+  implementation.
+- T003: a planted `http.Client` in a dashboard file made `TestDashboardHasNoOutboundClient`
+  (and `TestNoNetworkImports`) fail; the self-test covers a planted client inside an
+  allowed file and a renamed `net` import.
+- T018–T021, T024–T026: every e2e test failed before `serve` existed (unknown flag, exit 2);
+  T019–T021 then failed only on the missing inventory page until T029.
+- T027: escaping and unavailable-state tests failed before the pages existed.
+- T028: `TestBuildExplainDocumentMatchesExplainJSON` failed against a stub builder.
+- T030: with the shared cache bypassed, `TestDashboardConcurrentLoads` failed (50 loads saw
+  50 different collections); with the cache, one collection.
+
+### Safety evidence
+
+- **Listen rules** (FR-002…FR-004, SC-002): `TestParseListen` (32 cases with an injected
+  interface list) and e2e `TestServeRefusesListenAddresses`: wildcard v4/v6, LAN, link-local,
+  public, documentation and multicast addresses, host names and an unassigned tailnet-range
+  address exit 5; malformed values exit 2; nothing is written and nothing listens. A tailnet
+  address is accepted only when assigned locally; an interface-lookup failure refuses every
+  non-loopback address.
+- **Token file** (FR-007, FR-055; constitution v1.4.0 §I): unit tests cover 32 random bytes,
+  mode 0600, atomic replacement through `dashboard-token.tmp` under the state lock, refusal
+  of a symlink, hard link, directory, FIFO, wrong mode or foreign owner at either name (target
+  and linked files untouched), refusal of a non-private or symlinked state directory, removal
+  of a valid leftover temporary, no temporary left after a flush failure (previous token
+  intact), and `state.ErrBusy` after the bounded retry with nothing written. The e2e test
+  shows a held lock exits 6 after at least 2 s with no token or temporary written and the
+  holder's lock untouched.
+- **Token use and sessions** (FR-008…FR-014, SC-003): digest only in memory; own value only;
+  single use; 10-minute expiry; failed attempts do not consume; 64 nonces; 16 sessions;
+  30-minute idle and 12-hour total expiry; logout; `subtle.ConstantTimeCompare` through
+  `equalSecret` (AST check). E2e `TestServeTokenOnce`: the token is never printed, the file
+  is 0600, the session cookie is `HttpOnly; SameSite=Strict` without `Domain` or `Max-Age`,
+  reuse fails, a restart replaces the token and the old one fails, logout ends the session.
+- **AP-5** (SC-001): e2e `TestServeAP5` against the built binary: no or forged session 401;
+  foreign or rebinding Host 421 (with or without a session); cross-origin login and logout
+  403; missing or wrong CSRF 403. No refused body carries host data, the token or a session
+  cookie, and the refused logouts leave the session intact.
+- **Request checks and headers** (FR-015…FR-019, FR-051, FR-052): `guard_test.go` covers
+  the order Host → method → Origin/CSRF → session, 405 and no state change on GET, the
+  security headers on every response including refusals, and the login and session cookie
+  attributes. `TestRequestLimitsOverTheWire` sends raw requests: a 17 KiB header gets 431,
+  an absolute-form or `OPTIONS *` target 400, a 5 KiB body 413 whether declared or chunked,
+  and `Host: 127.0.0.1:0` 421 (allowed hosts follow the bound port).
+- **Read-only** (FR-020…FR-023, SC-004): e2e `TestServeReadOnly`: after start, the test holds
+  the state lock for the whole session; login, the inventory, an explanation and logout all
+  succeed while it is held. The state directory gains only `dashboard-token` and `lock`; HOME
+  and an outside sentinel are unchanged; a `log-signals` fixture is alive with an empty log;
+  interrupt exits 0 and the token file remains. With the default location, only the state
+  directory (and missing parents), its lock and the token file appear under HOME. No outbound
+  client exists in the dashboard (lint, T003).
+- **Redaction** (FR-030…FR-033, SC-005): e2e `TestDashboardRedaction`: planted secrets in
+  argv, a credential URL, the executable path and an environment value, and the login token,
+  are absent from every page body, response header and the server's output. 4xx bodies and
+  stderr do not echo a request marker sent in the path, query, header, Host, Origin and form.
+  `TestPagesEscapeProcessData` shows markup in process names, arguments, evidence and policy
+  text is escaped.
+- **Same data as the CLI** (FR-040, FR-041, FR-044, FR-045, SC-006, SC-008): e2e
+  `TestDashboardInventoryMatchesScan` (orphan, multiplexer and secret-argv fixtures: verdict,
+  harness, role, protection, user, reason, evidence codes and lineage equal `scan --json`;
+  the collection time is shown). `TestDashboardExplain` (verdict, harness, reason, evidence,
+  protection, environment-name count and ancestry equal `explain --json`; unknown, malformed,
+  changed-identity and `..` references give 404; a gone process gives 404 saying it is gone).
+  `TestPagesShowUnavailableStates` shows unknown RSS/CPU and unavailable sampling as such;
+  `TestInventoryCollectionError` shows a failed collection as unavailable (503, redacted
+  reason).
+- **Shared, bounded collections** (FR-053, FR-054, SC-007): `TestCacheSingleFlight` (50
+  concurrent requests, one collection, at most one running; reuse within 5 s), errors not
+  cached, and a cancelled request does not cancel the shared collection, which its own
+  20-second limit ends. E2e `TestDashboardConcurrentLoads`: 50 concurrent loads, all 200
+  within 10 s, one collection. The live-host run with at least 700 processes is part of the
+  aggregate acceptance (T047).
+
+### Not covered by increment A
+
+Status and audit pages, the doctor row, `docs/dashboard.md` (Tailscale route), the browser
+visual check (increment B), and the aggregate acceptance (T047).

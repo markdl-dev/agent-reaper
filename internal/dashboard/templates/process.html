@@ -1,0 +1,52 @@
+{{define "content"}}
+{{with .Data}}
+<p><a href="/">← Processes</a></p>
+<h1>Process {{.Explain.Process.PID}}</h1>
+<p class="meta">Collected <time class="collected" datetime="{{timeexact .CollectedAt}}">{{timefmt .CollectedAt}}</time>. The same explanation as <code>agent-reaper explain {{.Explain.Process.PID}}</code>.</p>
+{{if .Banner}}<p class="warning">{{.Banner}}</p>{{end}}
+{{if .Sampling}}<p class="notice">{{.Sampling}}</p>{{end}}
+<table class="summary-row">
+<tbody>
+<tr id="p-{{.Row.P.PID}}" data-verdict="{{.Row.P.Verdict}}" data-harness="{{.Row.P.Harness}}" data-role="{{.Row.P.Role}}" data-protection="{{.Row.Protection}}" data-user="{{.Row.P.User}}" data-lineage="{{.Row.P.Lineage}}">
+<th>Verdict</th><td class="verdict"><span class="verdict v-{{.Row.P.Verdict}}">{{.Row.P.Verdict}}</span></td>
+<th>Harness / role</th><td class="harness">{{.Row.P.Harness}} / {{.Row.P.Role}}</td>
+<th>Protection</th><td class="protection">{{if .Row.Protection}}{{.Row.Protection}}{{else}}none{{end}}</td>
+<th>Reason</th><td class="reason">{{.Row.P.Reason}}</td>
+<th>Evidence</th><td class="evidence">{{.Row.Evidence}}</td>
+<th>Environment variables</th><td class="envkeys">{{.Explain.EnvKeyCount}}</td>
+</tr>
+</tbody>
+</table>
+<h2>Process</h2>
+<dl class="facts">
+<dt>User</dt><dd>{{.Row.P.User}} (uid {{.Row.P.UID}})</dd>
+<dt>Parent / group</dt><dd>{{.Row.P.PPID}} / {{.Row.P.PGID}}</dd>
+<dt>Started</dt><dd>{{timefmt .Row.P.StartTime}} (age {{.Row.Age}})</dd>
+<dt>State</dt><dd>{{.Row.P.State}}{{if .Row.P.TTY}}, has a terminal{{end}}</dd>
+<dt>Lineage / activity</dt><dd>{{.Row.P.Lineage}} / {{.Row.P.Activity}}</dd>
+<dt>Memory (RSS)</dt><dd>{{.Row.RSS}}</dd>
+<dt>CPU</dt><dd>{{.Row.CPU}}</dd>
+<dt>Executable</dt><dd><code>{{.Row.P.Executable}}</code></dd>
+<dt>Arguments</dt><dd><code>{{.Row.Command}}</code></dd>
+{{if .Row.P.Rule}}<dt>Recognition rule</dt><dd>{{.Row.P.Rule}}</dd>{{end}}
+{{if .Row.P.ServiceLabel}}<dt>Service label</dt><dd>{{.Row.P.ServiceLabel}}</dd>{{end}}
+{{if .Row.P.TreeRoot}}<dt>Tree root</dt><dd>{{.Row.P.TreeRoot}}</dd>{{end}}
+<dt>Environment</dt><dd>{{.Explain.EnvKeyCount}} variable names; values are never shown</dd>
+<dt>Policy</dt><dd>{{.Explain.PolicySource}}</dd>
+</dl>
+<h2>Evidence</h2>
+{{if .Row.P.Evidence}}<ul class="evidence-list">
+{{range .Row.P.Evidence}}<li><code>{{.Code}}</code> ({{.Effect}}): {{.Fact}} <span class="source">{{.Source}}</span></li>
+{{end}}</ul>{{else}}<p>none</p>{{end}}
+<h2>Missing evidence</h2>
+{{if .Row.P.Missing}}<ul class="evidence-list">
+{{range .Row.P.Missing}}<li><code>{{.Code}}</code> ({{.Effect}}): {{.Fact}} <span class="source">{{.Source}}</span></li>
+{{end}}</ul>{{else}}<p>none</p>{{end}}
+<h2>Ancestry</h2>
+{{if .Explain.Ancestry}}<ol class="ancestry">
+{{range .Explain.Ancestry}}<li data-pid="{{.PID}}">{{.PID}} <code>{{.Name}}</code>{{if .Harness}} ({{.Harness}} / {{.Role}}){{end}}</li>
+{{end}}</ol>{{else}}<p>no live ancestors</p>{{end}}
+{{if .Explain.Overrides}}<h2>Policy overrides</h2>
+<ul>{{range .Explain.Overrides}}<li>{{.Name}}: unprotects {{.UnprotectClass}} ({{.Reason}})</li>{{end}}</ul>{{end}}
+{{end}}
+{{end}}

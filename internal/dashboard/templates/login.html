@@ -1,0 +1,13 @@
+{{define "content"}}
+<section class="login">
+<h1>Log in</h1>
+{{if .Message}}<p class="notice">{{.Message}}</p>{{end}}
+<p>Paste the one-time token from the token file that <code>agent-reaper serve</code> printed. It works for one login within 10 minutes of start.</p>
+<form method="post" action="/login">
+<input type="hidden" name="csrf" value="{{.LoginCSRF}}">
+<label for="token">Login token</label>
+<input id="token" name="token" type="password" autocomplete="off" required>
+<button type="submit">Log in</button>
+</form>
+</section>
+{{end}}
