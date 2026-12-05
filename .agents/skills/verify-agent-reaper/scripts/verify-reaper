@@ -711,6 +711,27 @@ serve_alive() {
   [ "$(serve_ident "$pid")" = "$(cat "$RUN_DIR/serve.ident")" ]
 }
 
+# run_servers: pids of processes running this run's own binary as `serve`
+# (the run directory makes the path unique to this run).
+run_servers() {
+  ps -axo pid=,command= | awk -v want="$BIN serve " 'index($0, want) { c = $0; sub(/^ *[0-9]+ /, "", c); if (index(c, want) == 1) print $1 }'
+}
+
+# stop_run_servers: INT, TERM, then KILL to each run server, re-checking its
+# command line before every signal.
+stop_run_servers() {
+  local pid sig
+  for pid in $(run_servers); do
+    for sig in INT TERM KILL; do
+      ps -o command= -p "$pid" 2>/dev/null | grep -q "^$BIN serve " || break
+      kill -$sig "$pid" 2>/dev/null || true
+      for _ in $(seq 1 50); do ps -o command= -p "$pid" 2>/dev/null | grep -q "^$BIN serve " || break; sleep 0.1; done
+    done
+    ps -o command= -p "$pid" 2>/dev/null | grep -q "^$BIN serve " && echo "server pid $pid still running" || echo "server pid $pid stopped"
+  done
+  rmdir "$RUN_DIR/serve.claim" 2>/dev/null || true
+}
+
 # stop_serve: INT, then TERM, then KILL, each only while the identity still
 # matches; tracking is dropped only once the server is gone. Prints how.
 stop_serve() {
@@ -894,7 +915,13 @@ cmd_dash() {
             dash_req "$b" "$h" "$url/login" >/dev/null
             lc=$(tr -d '\r' <"$h" | sed -n 's/^[Ss]et-[Cc]ookie: agent_reaper_login=\([^;]*\).*/\1/p')
             got=$(dash_req "$b" "$h" -H "Origin: $url" -H "Cookie: agent_reaper_login=$lc" --data-urlencode "csrf=x$lc" --data-urlencode "token=x" "$url/login") ;;
-          cross-origin-login) got=$(dash_req "$b" "$h" -H "Origin: http://evil.example" --data-urlencode "token=x" "$url/login") ;;
+          cross-origin-login)
+            # A valid nonce pair, so only the Origin check can refuse it.
+            local lc2 cs2
+            dash_req "$b" "$h" "$url/login" >/dev/null
+            lc2=$(tr -d '\r' <"$h" | sed -n 's/^[Ss]et-[Cc]ookie: agent_reaper_login=\([^;]*\).*/\1/p')
+            cs2=$(sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' "$b" | head -1)
+            got=$(dash_req "$b" "$h" -H "Origin: http://evil.example" -H "Cookie: agent_reaper_login=$lc2" --data-urlencode "csrf=$cs2" --data-urlencode "token=x" "$url/login") ;;
         esac
         if [ "$got" = "$want" ] && ! grep -q '<tr id="p-' "$b"; then echo "probe $name: $got (want $want) ok"
         else echo "probe $name: $got (want $want) FAIL"; ok=0; fi
@@ -999,7 +1026,14 @@ cmd_cleanup() {
       done <"$RUN_DIR/fixtures.tsv"
     done
     if serve_alive; then stop_serve || true; fi
+    # Any other server started from this run's binary (a start in progress,
+    # or one whose tracking failed): the binary path is unique to the run.
+    stop_run_servers
   } | tee "$EVIDENCE/cleanup.txt"
+  if [ -n "$(run_servers)" ]; then
+    echo "verify-reaper: a server of run $RUN is still running; run scratch kept, run cleanup again" >&2
+    exit 1
+  fi
   rm -rf "$RUN_DIR"
   # `current` is left alone: deleting it could race with a parallel launch, and
   # a pointer to a cleaned-up run only makes later commands say so.
