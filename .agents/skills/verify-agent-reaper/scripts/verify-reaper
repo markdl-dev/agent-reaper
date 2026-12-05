@@ -324,16 +324,23 @@ cmd_doctor() {
 # Tokens @STATE@, @REPORT_POLICY@, @APPLY_POLICY@, @ESCALATE_POLICY@ and
 # @RUN_DIR@ are replaced. `scan` output is
 # reduced to this run's fixture pids before it is stored (host privacy).
+# start_keys: reads "<pid><TAB><RFC 3339 start>" lines and prints
+# "<pid>:<start in microseconds>" for each (any fraction length, Z or a
+# +hh:mm/-hh:mm offset).
+start_keys() {
+  jq -Rr 'split("\t") as [$pid, $t]
+    | ($t | capture("^(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\\.(?<f>[0-9]+))?(?<z>Z|[+-][0-9]{2}:[0-9]{2})$")) as $c
+    | (if $c.z == "Z" then 0 else ($c.z[1:3] | tonumber) * 3600 + ($c.z[4:6] | tonumber) * 60 | if $c.z[0:1] == "-" then -. else . end end) as $off
+    | "\($pid):\((((($c.d + "Z") | fromdateiso8601) - $off) * 1000000 + ((($c.f // "") + "000000")[0:6] | tonumber)) | floor)"'
+}
+
 # fixture_keys "<pids>": the agent-view identity key <pid>:<start in
 # microseconds> of each listed fixture, from its recorded RFC 3339 start time
 # (any fraction length, Z or a +hh:mm/-hh:mm offset).
 fixture_keys() {
   local pids=" $1 "
   awk -F'\t' -v pids="$pids" 'index(pids, " " $2 " ") {split($3, a, "|"); printf "%s\t%s\n", $2, a[1]}' "$RUN_DIR/fixtures.tsv" |
-    jq -Rr 'split("\t") as [$pid, $t]
-      | ($t | capture("^(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\\.(?<f>[0-9]+))?(?<z>Z|[+-][0-9]{2}:[0-9]{2})$")) as $c
-      | (if $c.z == "Z" then 0 else ($c.z[1:3] | tonumber) * 3600 + ($c.z[4:6] | tonumber) * 60 | if $c.z[0:1] == "-" then -. else . end end) as $off
-      | "\($pid):\((((($c.d + "Z") | fromdateiso8601) - $off) * 1000000 + ((($c.f // "") + "000000")[0:6] | tonumber)) | floor)"' |
+    start_keys |
     tr '\n' ' '
 }
 
@@ -640,7 +647,7 @@ cmd_serve_start() {
     if [ -s "$RUN_DIR/serve.pid" ] && ! serve_alive; then
       echo "serve pid $(cat "$RUN_DIR/serve.pid") had exited (exit $(cat "$RUN_DIR/logs/serve.exit" 2>/dev/null || echo unknown)); claim released" | tee -a "$EVIDENCE/dash.txt" >&2
       finalize_serve
-      rm -f "$RUN_DIR/serve.pid"; rmdir "$RUN_DIR/serve.claim"
+      rm -f "$RUN_DIR/serve.pid" "$RUN_DIR/serve.started"; rmdir "$RUN_DIR/serve.claim"
       mkdir "$RUN_DIR/serve.claim" 2>/dev/null || die "serve already starting in run $RUN"
     else
       die "serve already started (or starting) in run $RUN; stop it with serve-stop first"
@@ -651,6 +658,7 @@ cmd_serve_start() {
   if [ -e "$RUN_DIR/cleaning" ]; then rmdir "$RUN_DIR/serve.claim" 2>/dev/null || true; die "cleanup of run $RUN is in progress"; fi
   local seq out=$RUN_DIR/logs/serve.out
   # A previous start's files must never be read as this start's.
+  rm -f "$RUN_DIR/serve.started"
   rm -f "$RUN_DIR/logs/serve.out" "$RUN_DIR/logs/serve.err" "$RUN_DIR/logs/serve.pid" "$RUN_DIR/logs/serve.exit"
   seq=$(next_seq)
   { printf 'agent-reaper'; printf ' %q' "${args[@]}"; echo; } >"$EVIDENCE/$seq-serve.cmd"
@@ -777,7 +785,7 @@ cmd_serve_stop() {
       # Exited by itself: report how, release tracking and the claim.
       echo "serve pid $(cat "$RUN_DIR/serve.pid") had already exited (exit $(cat "$RUN_DIR/logs/serve.exit" 2>/dev/null || echo unknown))" | tee -a "$EVIDENCE/dash.txt"
       finalize_serve
-      rm -f "$RUN_DIR/serve.pid"; rmdir "$RUN_DIR/serve.claim" 2>/dev/null || true
+      rm -f "$RUN_DIR/serve.pid" "$RUN_DIR/serve.started"; rmdir "$RUN_DIR/serve.claim" 2>/dev/null || true
       return 1
     fi
     die "no running serve in run $RUN"
@@ -840,10 +848,7 @@ live_keys() {
     [ -n "$cur" ] && [ "$cur" = "$ident" ] || continue
     printf '%s\t%s\n' "$pid" "${ident%%|*}"
   done <"$RUN_DIR/fixtures.tsv" |
-    jq -Rr 'split("\t") as [$pid, $t]
-      | ($t | capture("^(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\\.(?<f>[0-9]+))?(?<z>Z|[+-][0-9]{2}:[0-9]{2})$")) as $c
-      | (if $c.z == "Z" then 0 else ($c.z[1:3] | tonumber) * 3600 + ($c.z[4:6] | tonumber) * 60 | if $c.z[0:1] == "-" then -. else . end end) as $off
-      | "\($pid):\((((($c.d + "Z") | fromdateiso8601) - $off) * 1000000 + ((($c.f // "") + "000000")[0:6] | tonumber)) | floor)"' |
+    start_keys |
     tr '\n' ' '
 }
 
@@ -907,12 +912,17 @@ cmd_dash() {
           o=$EVIDENCE/$seq-dash-inventory.out
           { echo "GET /s/<prefix>/ $code"; fixture_rows "$b" | hidden /dev/stdin; } >"$o" ;;
         process)
-          local label=${3:?process needs a fixture label} pid ref
-          pid=$(cmd_pid "$label"); [ -n "$pid" ] && live_fixture "$pid" || die "refused: $label is not a live fixture of run $RUN"
+          local label=${3:?process needs a fixture label} pid ref rec
+          # The label's own record (the last one with that label): its pid and
+          # identity must match the live process, before and after the request.
+          rec=$(awk -F'\t' -v l="$label" '$1==l {r=$0} END {print r}' "$RUN_DIR/fixtures.tsv")
+          pid=$(printf '%s' "$rec" | cut -f2)
+          label_live() { [ -n "$pid" ] && [ "$(identity "$pid")" = "$(printf '%s' "$rec" | cut -f3)" ]; }
+          label_live || die "refused: $label is not a live fixture of run $RUN"
           dash_req "$b" "$h" -H "Cookie: agent_reaper_session=$sid" "$url/s/$prefix/" >/dev/null
           # The row must carry the fixture's own start time, not only its pid.
           local key
-          key=$(live_keys | tr ' ' '\n' | grep "^$pid:" | head -1)
+          key=$(printf '%s\t%s\n' "$pid" "$(printf '%s' "$rec" | cut -f3 | cut -d'|' -f1)" | start_keys)
           ref=$(sed -n "s|.*href=\"/s/$prefix/process/\\($pid-[0-9]*\\)\".*|\\1|p" "$b" | while read -r r; do
               n=${r#*-}; [ "$pid:${n%???}" = "$key" ] && { echo "$r"; break; }; done || true)
           [ -n "$ref" ] || die "fixture $label (pid $pid, start $key) is not on the inventory page"
@@ -921,7 +931,7 @@ cmd_dash() {
           # The fixture must still be the same process after the page was
           # collected; otherwise the page may describe a process that reused
           # the pid, and it is never kept.
-          if ! live_fixture "$pid"; then
+          if ! label_live; then
             echo "(fixture $label changed identity during the request; page discarded)" >"$o"
             echo "dash get process $label" >"${o%.out}.cmd"; echo "$code" >"${o%.out}.exit"
             cat "$o"; return 1
