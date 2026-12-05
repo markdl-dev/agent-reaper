@@ -46,16 +46,20 @@ Exit codes (existing table):
 | `POST` with missing or foreign `Origin` | 403 | plain text |
 | `POST` with missing or wrong CSRF field | 403 | plain text |
 | method not allowed for route | 405 | plain text |
-| request line and headers over 16 KiB / body over 4 KiB (any method) / absolute-form target | 431 / 413 / 400 | plain text |
+| request line and headers over 16 KiB as parsed / body over 4 KiB (any method) / absolute-form target | 431 / 413 / 400 | plain text |
 
-The security headers below are on every response the dashboard writes. A request net/http
-cannot parse or hand over at all (malformed, or over 64 KiB of headers) is answered by
-net/http itself with a fixed plain-text 400 or 431 before any dashboard code runs; that
-response has no content.
+Header limits (DR-020): 16 KiB applies to the request line and headers as parsed
+(whitespace trimmed from values is not counted); the raw request head is bounded by the Go
+standard library at 68 KiB (`MaxHeaderBytes` 64 KiB plus its 4 KiB allowance).
+
+The security headers below are on every response the dashboard writes. Exception: a request
+the Go standard library rejects itself before any dashboard code runs (a raw head over
+68 KiB, or a malformed request) gets its fixed plain-text 431 or 400, which has no content
+and none of these headers.
 
 Checks run in the order Host → method → Origin/CSRF (POST) → session → handler.
 
-## Response headers (every response)
+## Response headers (every response the dashboard writes)
 
 `Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self';
 form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, `X-Content-Type-Options:

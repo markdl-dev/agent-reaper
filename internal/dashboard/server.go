@@ -15,10 +15,11 @@ import (
 	"github.com/markdl-dev/agent-reaper/internal/state"
 )
 
-// Server limits (FR-052; research R8). The 16 KiB header limit is enforced
-// by the guard (with the security headers); MaxHeaderBytes is only net/http's
-// backstop for requests it cannot hand to the guard at all (over 64 KiB plus
-// Go's 4 KiB allowance), which it answers itself with a fixed text 431.
+// Server limits (FR-052; research R8; DR-020). The guard limits the request
+// line and headers, as parsed, to 16 KiB and answers 431 with the security
+// headers. MaxHeaderBytes is net/http's raw backstop: a request head over
+// 64 KiB plus its 4 KiB allowance (68 KiB raw) never reaches the guard and is
+// answered by net/http's own fixed 431, without the dashboard's headers.
 const (
 	readHeaderTimeout = 5 * time.Second
 	readTimeout       = 10 * time.Second

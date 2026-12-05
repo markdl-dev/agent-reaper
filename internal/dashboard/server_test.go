@@ -89,6 +89,21 @@ func TestRequestLimitsOverTheWire(t *testing.T) {
 	if got := rawRequest(t, addr, fmt.Sprintf("GET /login HTTP/1.1\r\nHost: %s\r\n%s\r\n", addr, many.String())); got != http.StatusRequestHeaderFieldsTooLarge {
 		t.Errorf("many headers: %d", got)
 	}
+	// The 16 KiB limit applies to the request line and headers as parsed:
+	// whitespace net/http trims from a value is not counted, so a padded head
+	// over 16 KiB raw but small parsed is served (decision DR-020).
+	pad := strings.Repeat(" ", 20<<10)
+	if got := rawRequest(t, addr, fmt.Sprintf("GET /login HTTP/1.1\r\nHost: %s\r\nX-Pad:%sv\r\n\r\n", addr, pad)); got != http.StatusOK {
+		t.Errorf("whitespace-padded 20 KiB head: %d", got)
+	}
+	// Raw heads past net/http's backstop (64 KiB + 4 KiB) are refused by
+	// net/http itself before any dashboard code runs: its fixed 431 carries
+	// none of the dashboard's security headers (the documented exception).
+	huge := strings.Repeat("a", 70<<10)
+	got, hdr = rawResponse(t, addr, fmt.Sprintf("GET /login HTTP/1.1\r\nHost: %s\r\nX-Huge: %s\r\n\r\n", addr, huge))
+	if got != http.StatusRequestHeaderFieldsTooLarge || hdr.Get("Content-Security-Policy") != "" {
+		t.Errorf("70 KiB head: %d (CSP %q); want net/http's own 431", got, hdr.Get("Content-Security-Policy"))
+	}
 	ok := strings.Repeat("a", 8<<10)
 	if got := rawRequest(t, addr, fmt.Sprintf("GET /login HTTP/1.1\r\nHost: %s\r\nX-Ok: %s\r\n\r\n", addr, ok)); got != http.StatusOK {
 		t.Errorf("8 KiB header: %d", got)

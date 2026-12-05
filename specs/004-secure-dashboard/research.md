@@ -129,12 +129,15 @@ img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
 ## R8 — Bounded resources (FR-052…FR-054)
 
 - **Server:** `ReadHeaderTimeout` 5 s, `ReadTimeout` 10 s, `WriteTimeout` 30 s,
-  `IdleTimeout` 60 s; the request line and headers are limited to 16 KiB and bodies to
-  4 KiB (read in full, bounded, before routing, whatever the method), absolute-form request
-  targets refused. These refusals come from the dashboard's own handler, so they carry the
-  security headers. `MaxHeaderBytes` (64 KiB) is only net/http's backstop: a request it
-  cannot parse or hand over at all gets net/http's fixed plain-text 400 or 431, which has no
-  content and runs no handler.
+  `IdleTimeout` 60 s. Two header limits (DR-020): the dashboard's handler limits the request
+  line and headers *as parsed* to 16 KiB (whitespace net/http trims from values is not
+  counted) and answers 431 with the security headers; net/http's `MaxHeaderBytes` (64 KiB,
+  plus its fixed 4 KiB allowance, so 68 KiB of raw request head) is the raw backstop. Bodies
+  are limited to 4 KiB (read in full, bounded, before routing, whatever the method);
+  absolute-form request targets are refused. Requests net/http rejects itself before any
+  dashboard code runs (a raw head over 68 KiB, or a malformed request) get its fixed
+  plain-text 431 or 400, with no content and without the dashboard's security headers. A
+  custom HTTP parser to close that gap was rejected (more risk than it removes).
 - **Collections:** one shared cache per data kind (inventory, status, audit). A request
   reuses a result younger than 5 seconds; otherwise it joins an in-flight collection or
   starts one (single flight). At most one collection per kind runs. Each uses the existing

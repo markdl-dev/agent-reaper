@@ -65,7 +65,9 @@ implementation, and seen failing:
   the order Host → method → Origin/CSRF → session, 405 and no state change on GET, the
   security headers on every response including refusals, and the login and session cookie
   attributes. `TestRequestLimitsOverTheWire` sends raw requests: a 17 KiB header, or many small
-  ones adding up past 16 KiB, gets 431 with the security headers; an absolute-form or
+  ones adding up past 16 KiB, gets 431 with the security headers; a head padded with 20 KiB
+  of whitespace (small when parsed) is served; a 70 KiB head gets the Go standard library's
+  own 431 without the dashboard's headers (the documented exception, DR-020); an absolute-form or
   `OPTIONS *` target 400; a 5 KiB body 413 whether declared, chunked, `text/plain` or on a
   GET; and `Host: 127.0.0.1:0` 421 (allowed hosts follow the bound port). On port 80 the
   port-less `Host` and `Origin` browsers send are accepted (`TestAllowedHosts`).

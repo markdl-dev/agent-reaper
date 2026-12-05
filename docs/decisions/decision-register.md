@@ -49,6 +49,7 @@ resolution arguments live with each review.
 | DR-017 | 2026-12-02 | F03 increment C | Growth targets and the loopback probe: what is recorded, when, and how addresses are checked | Delegated project choice (exact loopback spellings: Recommendation approved) | verified (PR #30) | n/a |
 | DR-018 | 2026-12-04 | doctor (F01 code; found in F03 T056) | Bounded macOS privacy-permission check: a child process with a time limit; a timeout reports access unknown | Recommendation approved | verified (PR #32) | n/a |
 | DR-019 | 2026-12-05 | F04 / governance | Narrow private dashboard-authentication write exception (constitution v1.4.0) | Recommendation approved | approved; amendment merged (PR #34); implemented and tested in F04 increment A (review pending) | cleared |
+| DR-020 | 2026-12-05 | F04 increment A | Dashboard request-head limits: 16 KiB parsed in the handler, 68 KiB raw backstop in the Go standard library | Owner choice (review convergence stop) | implemented; review pending | n/a |
 
 ## Entries
 
@@ -618,3 +619,31 @@ resolution arguments live with each review.
   token secrecy, bounded serialized writes and unchanged neighbouring files using fixtures.
 - **Revisit if:** implementation needs more filesystem authority, a material vulnerability is
   found, authentication can be bypassed, exposure broadens, or before v1 readiness.
+
+### DR-020 — Dashboard request-head limits
+
+- **Trigger:** the F04 increment A review loop stopped (pass 2, convergence). Pass 1 found
+  that the Go standard library's own 431 for an oversized request head carries none of the
+  dashboard's security headers, so the 16 KiB limit moved into the dashboard's handler.
+  Pass 2 found that the handler sees headers only as parsed (whitespace trimmed), so raw
+  heads up to the library's backstop were accepted while the contract said 16 KiB.
+- **Decision (option A):** keep the behaviour and state it precisely. The handler limits the
+  request line and headers, as parsed, to 16 KiB and answers 431 with the security headers.
+  The library's `MaxHeaderBytes` (64 KiB plus its fixed 4 KiB allowance, 68 KiB raw) is the
+  raw backstop. Responses the library generates itself before any dashboard code runs (raw
+  head over 68 KiB, malformed request) are a documented exception to the security-header
+  guarantee; they carry no content.
+- **Alternatives:** a 16 KiB raw limit in the library (exact bound, but that refusal loses the
+  security headers again); a per-connection wrapper with custom request-head parsing (exact
+  on both, rejected: more code and risk than it removes); leaving the loop stopped.
+- **Implications:** header size stays bounded (FR-052), at 68 KiB raw rather than 16 KiB; the
+  exception responses have no body content, so nothing can be framed or sniffed from them.
+  No exposure, permission or dependency change.
+- **Authority:** owner choice after the convergence stop; comparable bounded pre-v1 review
+  dispositions are delegated and recorded here.
+- **Verification:** `TestRequestLimitsOverTheWire` (17 KiB and many-header heads get 431 with
+  security headers; a whitespace-padded 20 KiB head is served; a 70 KiB head gets the
+  library's own 431 without them); `contracts/serve.md`, research R8; fresh independent full
+  review and exact-head CI before merge.
+- **Revisit if:** the standard library offers a hook for its own error responses, or the raw
+  backstop is shown to allow a material resource problem.

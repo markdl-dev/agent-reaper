@@ -22,7 +22,9 @@ const (
 	maxHeader = 16 << 10
 )
 
-// headerSize approximates the request line and header bytes as sent.
+// headerSize is the size of the request line and headers as parsed (values
+// without the whitespace net/http trims); raw request heads are bounded by
+// net/http's MaxHeaderBytes backstop (server.go; DR-020).
 func headerSize(r *http.Request) int {
 	n := len(r.Method) + len(r.RequestURI) + len(r.Proto) + 4 + len(r.Host) + 8
 	for k, vs := range r.Header {

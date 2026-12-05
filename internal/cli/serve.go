@@ -70,7 +70,7 @@ func runServe(o *options, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "agent-reaper dashboard listening on %s\n", run.URL)
 	fmt.Fprintf(stdout, "login token file: %s\n", redact.New(home).Path(run.TokenPath))
 	fmt.Fprintf(stdout, "the token works for one login until %s; restart serve for a new one\n", run.ExpiresAt.UTC().Format(time.RFC3339))
-	fmt.Fprintln(stdout, "read-only: no signals, no plans, no file changes; press Ctrl-C to stop")
+	fmt.Fprintln(stdout, "read-only: no signals and no plans; the token file above is the only file it writes; press Ctrl-C to stop")
 	if err := run.Serve(ctx); err != nil {
 		errOut(stderr, err)
 		return ExitRuntime
