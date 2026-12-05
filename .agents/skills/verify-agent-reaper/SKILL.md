@@ -1,12 +1,15 @@
 ---
 name: verify-agent-reaper
-description: Verify Agent Reaper (the agent-reaper Go CLI) by building it from a chosen checkout and driving its real commands (scan, explain, doctor, status, watch, plan, apply, audit) against disposable, run-owned fixture processes with an isolated HOME, policy and state directory. Use it to prove a CLI behavior end to end, collect evidence for a PR or acceptance check, or confirm which checkout and head a result came from.
+description: Verify Agent Reaper (the agent-reaper Go CLI) by building it from a chosen checkout and driving its real commands (scan, explain, doctor, status, watch, plan, apply, audit, and the serve dashboard) against disposable, run-owned fixture processes with an isolated HOME, policy and state directory. Use it to prove a CLI behavior end to end, collect evidence for a PR or acceptance check, or confirm which checkout and head a result came from.
 ---
 
 # Verify Agent Reaper
 
-Agent Reaper is a command-line tool. There is no server: each run builds the
-binary once, then runs each command as its own short process. The helper
+Agent Reaper is a command-line tool. Each run builds the binary once, then runs
+each command as its own short process. Two commands can run until interrupted: `watch`
+without `--count` (this skill always bounds it with `--count`) and `serve`, the F04
+dashboard, which the helper starts in the background (`serve-start`), drives over
+loopback HTTP (`dash`) and interrupts (`serve-stop`). The helper
 `scripts/verify-reaper` does all of this, and records evidence as it goes.
 
 The feature map in `features/README.md` lists what to verify and how. Read it
@@ -34,6 +37,9 @@ before driving a feature.
   default behavior.
 - Stop only processes this run started. `cleanup` signals a fixture only when
   its pid, start time and executable still match. Never kill by name or pattern.
+- `serve` is driven only through `serve-start`, `dash` and `serve-stop`: loopback only
+  (`127.0.0.1:0`), the run's state directory, one server per run, stopped by `serve-stop`
+  or `cleanup`. `cli` refuses `serve`.
 - Evidence must not contain secrets. `scan` output, and the agent view in
   `status` and `watch` output (entries, top lists, `agent:<pid>` alert
   subjects and events), are reduced to the run's fixture pids before they are
@@ -54,6 +60,9 @@ $V cli -- <agent-reaper args> # run the built binary in the run's isolation, rec
 $V guard-plan <plan-id>       # refuse unless the plan targets only this run's fixtures (cli runs it before apply)
 $V signals                    # liveness and received signals of every fixture
 $V state <tag>                # listing of the state directory (diff two tags)
+$V serve-start                # start `serve` on 127.0.0.1:0 with @STATE@ (one per run)
+$V dash login|get inventory|get process <label>|probe|logout  # real HTTP to that server
+$V serve-stop                 # SIGINT the server, record its exit code
 $V evidence                   # path of this run's evidence directory
 $V cleanup                    # stop this run's fixtures, delete run scratch, keep evidence
 ```
@@ -94,7 +103,8 @@ Ready when it prints `evidence: <dir>` and the `agent-reaper <version> commit
 used and `go.mod`/`go.sum` are never rewritten) and builds the
 fixture program from the same checkout, plus the skill's own `healthz` fixture
 (`scripts/healthz/main.go`, standard library only). Requirements: Go 1.25 and `jq`
-(`/usr/bin/jq` on macOS 15 and later). Nothing is installed.
+(`/usr/bin/jq` on macOS 15 and later), and `curl` for the dashboard commands. Nothing is
+installed.
 
 Several sessions can run at once: each `launch` creates its own run, and
 nothing uses ports. `launch` makes its run the current one. A parallel session
@@ -183,6 +193,10 @@ Everything goes to `.verify/evidence/<run>/` (owner-only) and survives
   fixture.
 - `doctor-NNN.txt`, `guard.txt`, `signals-NNN.txt`, `state-<tag>.txt`,
   `cleanup.txt`, and the run policies.
+- `NNN-serve.*`, `NNN-dash-*.out` and `dash.txt`: the dashboard's start-up lines, pages
+  reduced to this run's fixtures, statuses, with the session prefix shown as `<prefix>` and form tokens as `<redacted>`.
+  The login token is read only by curl from the token file and never stored; session
+  cookies stay in run scratch.
 
 Proof standards:
 
@@ -211,7 +225,7 @@ matches. It never signals a fixture within 5 s of its TTL (it exits by itself)
 or an `attached` holder that exits with its child. Signals still go by pid
 after an identity check, so the residual window described in
 `docs/safety/process-identity.md` remains: a fixture ended by something else,
-with its pid reused within that gap. It deletes the run directory (binary, isolated HOME, state, logs) and
+with its pid reused within that gap. It also interrupts a `serve` the run started, if still running. It deletes the run directory (binary, isolated HOME, state, logs) and
 keeps `.verify/evidence/<run>/`. Run it after every attempt, including failed
 ones. To clean up a pinned run from another session, set `VERIFY_RUN=<run>`
 first. Delete old evidence directories by hand when they are no longer needed.

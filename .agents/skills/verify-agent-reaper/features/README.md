@@ -48,3 +48,5 @@ Each feature file has an H1 title, one paragraph, then four H2 sections in order
 - [Host monitoring](./host-monitoring.md): `status` and `watch`, with the agent-process view,
   the macOS kernel-zone counter, growth targets and the loopback gateway probe (F03 increments
   A, B and C).
+- [Dashboard](./dashboard.md): `serve` with token login, the inventory and explanation pages,
+  AP-5 refusals, logout and interrupt stop (F04 increment A).

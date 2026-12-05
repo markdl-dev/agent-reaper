@@ -110,6 +110,32 @@ implementation, and seen failing:
   within 10 s, one collection. The live-host run with at least 700 processes is part of the
   aggregate acceptance (T047).
 
+### Post-merge check (PR #36)
+
+- Merged as `bcf8c48` (squash) from the reviewed head `9a25206`; the merged tree equals that
+  head. PR CI on `9a25206` passed (lint, test on macOS and Ubuntu).
+- Post-merge CI on `bcf8c48`: the first attempt failed one Ubuntu job in an F03 test,
+  `TestGrowthViewScalesWithSubdirectories` (`internal/monitor`), whose 3-second wall-clock
+  limit was exceeded (3.16 s under `-race`); PR #36 does not touch that code. A rerun of the
+  failed job passed. Known gap: that timing check can fail on a slow runner.
+- Documents checked: `README.md` (dashboard section added in the PR, accurate);
+  this feature's spec, plan, research, data model, contract, quickstart and tasks (accurate,
+  T001–T031 checked); `docs/spec-kit-feature-roadmap.md` (F04 status said "planned":
+  corrected); `docs/decisions/decision-register.md` (DR-019, DR-020, DR-021 said "review
+  pending": corrected); the verification skill (did not cover `serve`: maintained, below).
+- Verification skill (DR-015): `/maintain-verification-skill` ran on this branch. The four
+  existing features were driven live (scan/explain, doctor, status/watch, plan/guard/apply/
+  audit) with no drift. Added `features/dashboard.md` and helper commands `serve-start`,
+  `dash` and `serve-stop` (`cli` refuses `serve`; `cleanup` stops a running server). Live
+  pass: start on `127.0.0.1:0`, login 303 to `/s/<prefix>/` with the scoped cookie,
+  inventory rows equal `scan --json` for three fixtures, explanation 200, eight AP-5 probes
+  (missing and wrong CSRF included) as required, logout then 401, SIGINT exit 0, state diff only `dashboard-token` and `lock`,
+  token absent from evidence, fixtures unsignalled. Two helper bugs found during the pass
+  were fixed and re-driven (a start that read stale files, and errexit on a not-yet-written
+  log). Increment B extends the entry with the status and audit pages.
+- Remaining gaps: increment B (T032–T046), the aggregate acceptance (T047), and the F03
+  timing check above.
+
 ### Not covered by increment A
 
 Status and audit pages, the doctor row, `docs/dashboard.md` (Tailscale route), the browser
