@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -47,6 +48,7 @@ var (
 	// failure).
 	currentUID = os.Getuid
 	syncToken  = state.FullSync
+	randRead   = rand.Read // seam for random-source failures
 
 	// ErrBadToken means the submitted token is wrong, used, expired or not
 	// this server's own.
@@ -57,7 +59,7 @@ var (
 
 func random32() (string, error) {
 	var b [32]byte
-	if _, err := rand.Read(b[:]); err != nil {
+	if _, err := randRead(b[:]); err != nil {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(b[:]), nil
@@ -82,7 +84,10 @@ func NewToken() (string, error) { return random32() }
 //  5. the lock is released.
 //
 // Nothing else is created, changed or removed. It returns the token path.
-func WriteTokenFile(d *state.Dir, token string, retry time.Duration) (string, error) {
+func WriteTokenFile(ctx context.Context, d *state.Dir, token string, retry time.Duration) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if err := state.CheckPrivateDirPath(d.Path); err != nil {
 		var se *state.Error
 		if errors.As(err, &se) {
@@ -90,7 +95,7 @@ func WriteTokenFile(d *state.Dir, token string, retry time.Duration) (string, er
 		}
 		return "", &RefusedError{Msg: fmt.Sprintf("cannot use state directory %s: %v", d.Path, err)}
 	}
-	lock, err := lockWithRetry(d, retry)
+	lock, err := lockWithRetry(ctx, d, retry)
 	if err != nil {
 		return "", err
 	}
@@ -138,14 +143,23 @@ func WriteTokenFile(d *state.Dir, token string, retry time.Duration) (string, er
 	return dst, nil
 }
 
-func lockWithRetry(d *state.Dir, retry time.Duration) (*state.Lock, error) {
+// lockWithRetry takes the state lock without waiting, retrying for at most
+// retry; an interrupt (ctx) ends the wait at once with nothing taken.
+func lockWithRetry(ctx context.Context, d *state.Dir, retry time.Duration) (*state.Lock, error) {
 	deadline := time.Now().Add(retry)
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		l, err := d.Lock()
 		if !errors.Is(err, state.ErrBusy) || !time.Now().Before(deadline) {
 			return l, err
 		}
-		time.Sleep(lockPoll)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(lockPoll):
+		}
 	}
 }
 
@@ -288,6 +302,13 @@ func (a *Auth) ConsumeNonce(v string) bool {
 // expired or foreign token counts as a failure and never consumes the token.
 func (a *Auth) Login(token string) (string, error) {
 	submitted := strings.TrimSpace(token)
+	// Create the session's secrets first: a random-source failure must not
+	// consume the one-time token (the token check and the session insert
+	// then happen together under the lock).
+	ns, err := newSessionSecrets()
+	if err != nil {
+		return "", err
+	}
 	a.mu.Lock()
 	now := a.now()
 	if now.Before(a.blockedUntil) {
@@ -312,26 +333,41 @@ func (a *Auth) Login(token string) (string, error) {
 		return "", ErrBadToken
 	}
 	a.tokenUsed = true
+	a.insertLocked(ns)
 	a.mu.Unlock()
-	return a.newSession()
+	return ns.id, nil
 }
 
-// newSession creates a session; at most 16 exist, the oldest ended first.
+type sessionSecrets struct{ id, csrf, prefix string }
+
+func newSessionSecrets() (sessionSecrets, error) {
+	var ns sessionSecrets
+	var err error
+	if ns.id, err = random32(); err != nil {
+		return ns, err
+	}
+	if ns.csrf, err = random32(); err != nil {
+		return ns, err
+	}
+	ns.prefix, err = random32()
+	return ns, err
+}
+
+// newSession creates a session (used by Login and tests).
 func (a *Auth) newSession() (string, error) {
-	id, err := random32()
-	if err != nil {
-		return "", err
-	}
-	csrf, err := random32()
-	if err != nil {
-		return "", err
-	}
-	prefix, err := random32()
+	ns, err := newSessionSecrets()
 	if err != nil {
 		return "", err
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.insertLocked(ns)
+	return ns.id, nil
+}
+
+// insertLocked stores a session; at most 16 exist, the oldest ended first.
+// Caller holds a.mu.
+func (a *Auth) insertLocked(ns sessionSecrets) {
 	now := a.now()
 	for len(a.sessions) >= maxSessions {
 		var oldest [32]byte
@@ -343,8 +379,7 @@ func (a *Auth) newSession() (string, error) {
 		}
 		delete(a.sessions, oldest)
 	}
-	a.sessions[sha256.Sum256([]byte(id))] = &session{prefix: prefix, csrf: csrf, createdAt: now, lastSeen: now}
-	return id, nil
+	a.sessions[sha256.Sum256([]byte(ns.id))] = &session{prefix: ns.prefix, csrf: ns.csrf, createdAt: now, lastSeen: now}
 }
 
 // lookup returns the live session for id and refreshes its idle timer;

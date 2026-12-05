@@ -181,7 +181,7 @@ func Start(base context.Context, cfg Config) (*Running, error) {
 		_ = ln.Close()
 		return nil, fmt.Errorf("generate token: %w", err)
 	}
-	path, err := WriteTokenFile(cfg.State, token, cfg.LockRetry)
+	path, err := WriteTokenFile(base, cfg.State, token, cfg.LockRetry)
 	if err != nil {
 		_ = ln.Close()
 		return nil, err

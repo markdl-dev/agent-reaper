@@ -50,7 +50,9 @@ implementation, and seen failing:
   of a valid leftover temporary, no temporary left after a flush failure (previous token
   intact), and `state.ErrBusy` after the bounded retry with nothing written. The e2e test
   shows a held lock exits 6 after at least 2 s with no token or temporary written and the
-  holder's lock untouched.
+  holder's lock untouched; an interrupt during that wait exits 0 at once with nothing written
+  (`TestWriteTokenFileCancelledWhileWaiting`). A random-source failure during login leaves
+  the token usable (`TestLoginRandomFailureKeepsToken`).
 - **Token use and sessions** (FR-008…FR-014, SC-003): digest only in memory; own value only;
   single use; 10-minute expiry; failed attempts do not consume; 64 nonces; 16 sessions;
   30-minute idle and 12-hour total expiry; logout; `subtle.ConstantTimeCompare` through

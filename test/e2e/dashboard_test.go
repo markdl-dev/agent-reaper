@@ -328,6 +328,23 @@ func TestServeRefusesListenAddresses(t *testing.T) {
 	if _, err := d.Lock(); !errors.Is(err, state.ErrBusy) {
 		t.Errorf("the holder's lock was disturbed: %v", err)
 	}
+	// An interrupt while waiting for the lock stops serve at once: exit 0,
+	// nothing written (review pass 7).
+	cmd := exec.Command(binary, append([]string{"serve"}, loopbackArgs(sd, pol)...)...)
+	cmd.Env = e.vars()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	_ = cmd.Process.Signal(syscall.SIGINT) // this test's own child
+	start = time.Now()
+	err = cmd.Wait()
+	if err != nil || time.Since(start) > 1500*time.Millisecond {
+		t.Errorf("interrupt during the lock wait: %v after %v", err, time.Since(start))
+	}
+	if exists(filepath.Join(sd, "dashboard-token")) || exists(filepath.Join(sd, "dashboard-token.tmp")) {
+		t.Error("interrupted start wrote a token")
+	}
 	held.Release()
 
 	// No option disables a check or enables actions.

@@ -81,6 +81,9 @@ func runServe(o *options, stdout, stderr io.Writer) int {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	run, err := dashboard.Start(ctx, dashboard.Config{Listen: la, AllowHosts: allow, State: sd, Collect: collect, LockRetry: dashboard.LockRetry})
+	if errors.Is(err, context.Canceled) {
+		return ExitOK // interrupted while starting: nothing written, nothing served
+	}
 	if err != nil {
 		return serveExit(stderr, err)
 	}

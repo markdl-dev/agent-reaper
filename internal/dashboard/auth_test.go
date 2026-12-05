@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -101,7 +102,7 @@ func TestWriteTokenFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	tok := mustToken(t)
-	p, err := WriteTokenFile(d, tok, 0)
+	p, err := WriteTokenFile(context.Background(), d, tok, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +127,7 @@ func TestWriteTokenFile(t *testing.T) {
 	}
 	// A later start replaces the content; the old token is gone.
 	tok2 := mustToken(t)
-	if _, err := WriteTokenFile(d, tok2, 0); err != nil {
+	if _, err := WriteTokenFile(context.Background(), d, tok2, 0); err != nil {
 		t.Fatal(err)
 	}
 	if readFile(t, p) != tok2+"\n" {
@@ -148,7 +149,7 @@ func TestWriteTokenFileRefusesHostileEntries(t *testing.T) {
 			if err := os.Symlink(target, filepath.Join(d.Path, name)); err != nil {
 				t.Fatal(err)
 			}
-			_, err := WriteTokenFile(d, mustToken(t), 0)
+			_, err := WriteTokenFile(context.Background(), d, mustToken(t), 0)
 			wantRefused(t, err, "symlink")
 			if readFile(t, target) != "victim" {
 				t.Fatal("symlink target changed")
@@ -166,7 +167,7 @@ func TestWriteTokenFileRefusesHostileEntries(t *testing.T) {
 			if err := os.Link(other, filepath.Join(d.Path, name)); err != nil {
 				t.Fatal(err)
 			}
-			_, err := WriteTokenFile(d, mustToken(t), 0)
+			_, err := WriteTokenFile(context.Background(), d, mustToken(t), 0)
 			wantRefused(t, err, "hard link")
 			if readFile(t, other) != "x" {
 				t.Fatal("linked file changed")
@@ -177,7 +178,7 @@ func TestWriteTokenFileRefusesHostileEntries(t *testing.T) {
 			if err := os.Mkdir(filepath.Join(d.Path, name), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			_, err := WriteTokenFile(d, mustToken(t), 0)
+			_, err := WriteTokenFile(context.Background(), d, mustToken(t), 0)
 			wantRefused(t, err, "directory")
 		})
 		t.Run(name+"/fifo", func(t *testing.T) {
@@ -185,7 +186,7 @@ func TestWriteTokenFileRefusesHostileEntries(t *testing.T) {
 			if err := syscall.Mkfifo(filepath.Join(d.Path, name), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			_, err := WriteTokenFile(d, mustToken(t), 0)
+			_, err := WriteTokenFile(context.Background(), d, mustToken(t), 0)
 			wantRefused(t, err, "fifo")
 		})
 		t.Run(name+"/not-private", func(t *testing.T) {
@@ -196,7 +197,7 @@ func TestWriteTokenFileRefusesHostileEntries(t *testing.T) {
 			if err := os.Chmod(filepath.Join(d.Path, name), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			_, err := WriteTokenFile(d, mustToken(t), 0)
+			_, err := WriteTokenFile(context.Background(), d, mustToken(t), 0)
 			wantRefused(t, err, "mode 0644")
 		})
 		t.Run(name+"/foreign-owner", func(t *testing.T) {
@@ -207,7 +208,7 @@ func TestWriteTokenFileRefusesHostileEntries(t *testing.T) {
 			old := currentUID
 			currentUID = func() int { return os.Getuid() + 1 }
 			defer func() { currentUID = old }()
-			_, err := WriteTokenFile(d, mustToken(t), 0)
+			_, err := WriteTokenFile(context.Background(), d, mustToken(t), 0)
 			wantRefused(t, err, "foreign owner")
 			if readFile(t, filepath.Join(d.Path, name)) != "x" {
 				t.Fatal("foreign file changed")
@@ -222,7 +223,7 @@ func TestWriteTokenFileRefusesUnsafeStateDirectory(t *testing.T) {
 	if err := os.Chmod(d.Path, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	_, err := WriteTokenFile(d, mustToken(t), 0)
+	_, err := WriteTokenFile(context.Background(), d, mustToken(t), 0)
 	wantRefused(t, err, "mode 0755 state directory")
 	if _, err := os.Lstat(filepath.Join(d.Path, TokenFile)); !os.IsNotExist(err) {
 		t.Fatal("token written into a non-private directory")
@@ -243,7 +244,7 @@ func TestWriteTokenFileRefusesUnsafeStateDirectory(t *testing.T) {
 	if _, err := state.Open(link, true); err == nil {
 		t.Fatal("state.Open accepted a symlinked state directory")
 	}
-	_, err = WriteTokenFile(&state.Dir{Path: link}, mustToken(t), 0)
+	_, err = WriteTokenFile(context.Background(), &state.Dir{Path: link}, mustToken(t), 0)
 	wantRefused(t, err, "symlinked state directory")
 	if got := listing(t, target); got != "" {
 		t.Fatalf("written at the link target: %s", got)
@@ -257,7 +258,7 @@ func TestWriteTokenFileLeftoverTemporaryAndFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	tok := mustToken(t)
-	if _, err := WriteTokenFile(d, tok, 0); err != nil {
+	if _, err := WriteTokenFile(context.Background(), d, tok, 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(filepath.Join(d.Path, tokenTemp)); !os.IsNotExist(err) {
@@ -267,7 +268,7 @@ func TestWriteTokenFileLeftoverTemporaryAndFailure(t *testing.T) {
 	old := syncToken
 	syncToken = func(*os.File) error { return errors.New("injected flush failure") }
 	defer func() { syncToken = old }()
-	if _, err := WriteTokenFile(d, mustToken(t), 0); err == nil {
+	if _, err := WriteTokenFile(context.Background(), d, mustToken(t), 0); err == nil {
 		t.Fatal("write succeeded despite flush failure")
 	}
 	if readFile(t, filepath.Join(d.Path, TokenFile)) != tok+"\n" {
@@ -288,7 +289,7 @@ func TestWriteTokenFileBusyLock(t *testing.T) {
 	}
 	defer held.Release()
 	start := time.Now()
-	_, err = WriteTokenFile(d, mustToken(t), 300*time.Millisecond)
+	_, err = WriteTokenFile(context.Background(), d, mustToken(t), 300*time.Millisecond)
 	if !errors.Is(err, state.ErrBusy) {
 		t.Fatalf("want ErrBusy, got %v", err)
 	}
@@ -300,8 +301,48 @@ func TestWriteTokenFileBusyLock(t *testing.T) {
 	}
 	// After the holder releases, a write succeeds (the lock was not damaged).
 	held.Release()
-	if _, err := WriteTokenFile(d, mustToken(t), 0); err != nil {
+	if _, err := WriteTokenFile(context.Background(), d, mustToken(t), 0); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Review pass 7: an interrupt while waiting for a busy lock ends the wait at
+// once, writing nothing.
+func TestWriteTokenFileCancelledWhileWaiting(t *testing.T) {
+	d := privateDir(t)
+	held, err := d.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Release()
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { time.Sleep(100 * time.Millisecond); cancel() }()
+	start := time.Now()
+	_, err = WriteTokenFile(ctx, d, mustToken(t), 5*time.Second)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("want context.Canceled, got %v", err)
+	}
+	if el := time.Since(start); el > 2*time.Second {
+		t.Fatalf("cancellation took %v", el)
+	}
+	if got := listing(t, d.Path); got != "lock -rw-------" {
+		t.Fatalf("written after cancellation: %s", got)
+	}
+}
+
+// Review pass 7: a failed session creation does not consume the token.
+func TestLoginRandomFailureKeepsToken(t *testing.T) {
+	tok := mustToken(t)
+	a := NewAuth(tok, newClock().now)
+	old := randRead
+	randRead = func([]byte) (int, error) { return 0, errors.New("injected random failure") }
+	if _, err := a.Login(tok); err == nil || errors.Is(err, ErrBadToken) {
+		randRead = old
+		t.Fatalf("want a random-source error, got %v", err)
+	}
+	randRead = old
+	if id, err := a.Login(tok); err != nil || id == "" {
+		t.Fatalf("token consumed by the failed attempt: %v", err)
 	}
 }
 

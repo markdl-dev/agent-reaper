@@ -7,6 +7,7 @@ agent-reaper serve [--listen <ip:port>] [--allow-host <name>]... [--state-dir <d
 ```
 
 - Foreground; stops on interrupt (SIGINT/SIGTERM): stops listening, ends sessions, exits 0.
+  An interrupt while start-up waits for the state lock also exits 0, with nothing written.
 - Prints, to stdout, one line each: the URL it listens on (`http://127.0.0.1:7341/`), the
   token file path, the token expiry. Never the token. With port `0` the system picks a free
   port; the printed URL and the allowed hosts use the port actually bound.
