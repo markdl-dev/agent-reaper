@@ -1,0 +1,99 @@
+package doctor
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// listing returns the names under dir (to prove doctor writes nothing).
+func listing(t *testing.T, dir string) []string {
+	t.Helper()
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range ents {
+		out = append(out, e.Name())
+	}
+	return out
+}
+
+// Spec 004 T043 / FR-061: the dashboard row says whether `serve` could start
+// with the current settings, without starting anything or writing.
+func TestDoctorDashboardRow(t *testing.T) {
+	row := func(pr Probes) Capability {
+		t.Helper()
+		for _, c := range Run(context.Background(), pr) {
+			if c.Name == "dashboard" {
+				return c
+			}
+		}
+		t.Fatal("no dashboard row")
+		return Capability{}
+	}
+	private := func() string {
+		d := filepath.Join(t.TempDir(), "state")
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+
+	// A private state directory: available, default listen allowed.
+	d := private()
+	pr := probes(t, "darwin")
+	pr.StateDir = d
+	if c := row(pr); c.Status != Available || !strings.Contains(c.Reason, "127.0.0.1:7341") {
+		t.Errorf("private dir: %+v", c)
+	}
+	if got := listing(t, d); len(got) != 0 {
+		t.Errorf("doctor wrote %v", got)
+	}
+
+	// The default location not created yet: available (serve creates it).
+	pr = probes(t, "darwin")
+	if c := row(pr); c.Status != Available {
+		t.Errorf("default location absent: %+v", c)
+	}
+
+	// An explicit --state-dir that does not exist: unavailable.
+	pr = probes(t, "darwin")
+	pr.StateDir = filepath.Join(t.TempDir(), "missing")
+	if c := row(pr); c.Status != Unavailable {
+		t.Errorf("missing explicit dir: %+v", c)
+	}
+
+	// Not private, or a symbolic link: unavailable with the reason.
+	open := private()
+	if err := os.Chmod(open, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(private(), link); err != nil {
+		t.Fatal(err)
+	}
+	for name, dir := range map[string]string{"0755": open, "symlink": link} {
+		pr = probes(t, "darwin")
+		pr.StateDir = dir
+		if c := row(pr); c.Status != Unavailable || c.Reason == "" {
+			t.Errorf("%s: %+v", name, c)
+		}
+	}
+
+	// A planted symlink or hard link at the token file: unavailable.
+	for _, name := range []string{"dashboard-token", "dashboard-token.tmp"} {
+		d := private()
+		if err := os.Symlink(filepath.Join(t.TempDir(), "victim"), filepath.Join(d, name)); err != nil {
+			t.Fatal(err)
+		}
+		pr = probes(t, "darwin")
+		pr.StateDir = d
+		if c := row(pr); c.Status != Unavailable || !strings.Contains(c.Reason, "symbolic link") {
+			t.Errorf("%s symlink: %+v", name, c)
+		}
+	}
+}

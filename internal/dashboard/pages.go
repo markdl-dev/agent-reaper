@@ -6,18 +6,21 @@ import (
 	"errors"
 	"html/template"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/markdl-dev/agent-reaper/internal/audit"
 	"github.com/markdl-dev/agent-reaper/internal/classify"
 	"github.com/markdl-dev/agent-reaper/internal/display"
+	"github.com/markdl-dev/agent-reaper/internal/monitor"
 	"github.com/markdl-dev/agent-reaper/internal/report"
 	"github.com/markdl-dev/agent-reaper/internal/taxonomy"
 )
 
 // pageNames are the templates rendered inside templates/layout.html.
-var pageNames = []string{"login", "notfound", "inventory", "process", "unavailable"}
+var pageNames = []string{"login", "notfound", "inventory", "process", "unavailable", "status", "audit"}
 
 func parsePages() (map[string]*template.Template, error) {
 	out := map[string]*template.Template{}
@@ -321,4 +324,106 @@ func (s *Server) processPage(w http.ResponseWriter, r *http.Request, sid string,
 		}
 	}
 	s.render(w, http.StatusOK, "process", view{Title: "Process " + strconv.Itoa(pid), Authed: true, CSRF: sess.CSRF, Base: base(sess), Nav: "inventory", Data: d})
+}
+
+// statusData is one status collection: the same document and text as
+// `status --json` and `status` (FR-042).
+type statusData struct {
+	doc  report.StatusJSON
+	text string
+}
+
+func collectStatus(ctx context.Context, status func(context.Context) monitor.View, home string) (*statusData, error) {
+	if status == nil {
+		return nil, errors.New("status is not configured")
+	}
+	v := status(ctx)
+	var b bytes.Buffer
+	if err := report.WriteStatusText(&b, v, home); err != nil {
+		return nil, err
+	}
+	return &statusData{doc: report.Status(v, home, "status"), text: b.String()}, nil
+}
+
+// statusPage shows host resources, alert states, the agent view, growth, the
+// optional gateway check and the history summary as `status` does.
+func (s *Server) statusPage(w http.ResponseWriter, r *http.Request, sid string, sess Session) {
+	st, at, err := s.st.get(r.Context())
+	if err != nil {
+		s.unavailable(w, sess, "status", "Status", at, err)
+		return
+	}
+	s.render(w, http.StatusOK, "status", view{Title: "Status", Authed: true, CSRF: sess.CSRF, Base: base(sess), Nav: "status",
+		Data: statusView{CollectedAt: st.doc.Time, Doc: st.doc, Text: st.text}})
+}
+
+type statusView struct {
+	CollectedAt time.Time
+	Doc         report.StatusJSON
+	Text        string
+}
+
+// auditData is one ledger read without the state lock (FR-046).
+type auditData struct{ doc report.AuditDoc }
+
+const auditPageSize = 100
+
+func collectAudit(read func() (*audit.Log, error)) (*auditData, error) {
+	if read == nil {
+		return nil, errors.New("audit is not configured")
+	}
+	lg, problems, inProgress, err := audit.ViewWithoutLock(read, 100*time.Millisecond)
+	if err != nil {
+		return nil, err
+	}
+	return &auditData{doc: report.BuildAuditDoc(lg, report.AuditFilter{}, problems, inProgress)}, nil
+}
+
+type auditView struct {
+	CollectedAt time.Time
+	Records     []audit.Record
+	Problems    []audit.Problem
+	InProgress  bool
+	Page, Pages int
+	Total       int
+	Prev, Next  int
+}
+
+// auditPage shows the audit history as `audit` does, newest first, 100
+// records per page (data-model AuditPage). An invalid page number is 400.
+func (s *Server) auditPage(w http.ResponseWriter, r *http.Request, sid string, sess Session) {
+	page := 1
+	if q, ok := r.URL.Query()["page"]; ok {
+		if len(q) != 1 || !digits(q[0]) || len(q[0]) > 7 {
+			plain(w, http.StatusBadRequest, "bad request: page must be a whole number from 1")
+			return
+		}
+		page, _ = strconv.Atoi(q[0])
+		if page < 1 {
+			plain(w, http.StatusBadRequest, "bad request: page must be a whole number from 1")
+			return
+		}
+	}
+	ad, at, err := s.au.get(r.Context())
+	if err != nil {
+		s.unavailable(w, sess, "audit", "Audit", at, err)
+		return
+	}
+	recs := slices.Clone(ad.doc.Records)
+	slices.Reverse(recs)
+	v := auditView{CollectedAt: at, Problems: ad.doc.Problems, InProgress: ad.doc.InProgress, Page: page, Total: len(recs)}
+	v.Pages = (len(recs) + auditPageSize - 1) / auditPageSize
+	if v.Pages == 0 {
+		v.Pages = 1
+	}
+	if from := (page - 1) * auditPageSize; from < len(recs) {
+		v.Records = recs[from:min(from+auditPageSize, len(recs))]
+	}
+	if page > 1 {
+		v.Prev = page - 1
+	}
+	if page < v.Pages {
+		v.Next = page + 1
+	}
+	s.render(w, http.StatusOK, "audit", view{Title: "Audit", Authed: true, CSRF: sess.CSRF, Base: base(sess), Nav: "audit", Data: v})
 }

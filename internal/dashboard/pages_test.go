@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/markdl-dev/agent-reaper/internal/audit"
 	"github.com/markdl-dev/agent-reaper/internal/classify"
 	"github.com/markdl-dev/agent-reaper/internal/policy"
 	"github.com/markdl-dev/agent-reaper/internal/proc"
@@ -239,3 +240,53 @@ func TestProcessPageProtectionAndRSS(t *testing.T) {
 type errorString string
 
 func (e errorString) Error() string { return string(e) }
+
+// T036 (paging; data-model AuditPage): 100 records per page, newest first;
+// a page past the end is empty; an invalid page number is 400.
+func TestAuditPaging(t *testing.T) {
+	h := &harness{t: t, clock: newClock(), token: mustToken(t)}
+	h.auth = NewAuth(h.token, h.clock.now)
+	var recs []audit.Record
+	for i := 1; i <= 250; i++ {
+		recs = append(recs, audit.Record{Seq: int64(i), Time: h.clock.now(), Type: audit.TypePlanCreated, Plan: "p"})
+	}
+	srv, err := newServer(context.Background(), Config{
+		Listen:    ListenAddress{IP: netip.MustParseAddr("127.0.0.1"), Port: 7341, Kind: KindLoopback},
+		Collect:   func(context.Context) (*classify.Result, error) { return fakeResult(h.clock.now()), nil },
+		ReadAudit: func() (*audit.Log, error) { return &audit.Log{Records: recs}, nil },
+		Now:       h.clock.now,
+	}, h.auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv = srv
+	sc := h.login()
+	seqs := func(page string) (int, []string) {
+		r := h.do(req{method: "GET", path: at(sc, "/audit"+page), cookies: []*http.Cookie{sc}})
+		var out []string
+		for _, m := range regexp.MustCompile(`data-seq="(\d+)"`).FindAllStringSubmatch(bodyOf(t, r), -1) {
+			out = append(out, m[1])
+		}
+		return r.StatusCode, out
+	}
+	code, p1 := seqs("")
+	if code != 200 || len(p1) != 100 || p1[0] != "250" || p1[99] != "151" {
+		t.Fatalf("page 1: %d, %d rows, %v…", code, len(p1), p1[:min(3, len(p1))])
+	}
+	if _, p3 := seqs("?page=3"); len(p3) != 50 || p3[0] != "50" || p3[49] != "1" {
+		t.Fatalf("page 3: %d rows", len(p3))
+	}
+	if code, p4 := seqs("?page=4"); code != 200 || len(p4) != 0 {
+		t.Fatalf("page 4: %d, %d rows", code, len(p4))
+	}
+	for _, bad := range []string{"?page=0", "?page=-1", "?page=x", "?page=1&page=2", "?page=", "?page=12345678"} {
+		if code, _ := seqs(bad); code != 400 {
+			t.Errorf("%s: %d", bad, code)
+		}
+	}
+	// Status not configured: shown as unavailable, never as healthy.
+	r := h.do(req{method: "GET", path: at(sc, "/status"), cookies: []*http.Cookie{sc}})
+	if r.StatusCode != http.StatusServiceUnavailable || !strings.Contains(bodyOf(t, r), "unavailable") {
+		t.Fatalf("unconfigured status: %d", r.StatusCode)
+	}
+}

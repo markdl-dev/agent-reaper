@@ -109,38 +109,38 @@ refuses everything else.
 
 ### Tests first
 
-- [ ] T032 [P] [US3] Write e2e `TestDashboardStatusMatchesCLI` in `test/e2e/dashboard_test.go` with a recorded-history fixture state dir: `/status` shows the same metrics, states and reasons as `status --json`; the state dir is unchanged (SC-006, SC-008, FR-042)
-- [ ] T033 [P] [US3] Write e2e `TestDashboardStatusNoHistory` in `test/e2e/dashboard_test.go`: empty state dir → "no history recorded" and insufficient-history rates; with a configured loopback probe fixture the probe result matches `status` and no other request is made (FR-042, FR-006)
+- [x] T032 [P] [US3] Write e2e `TestDashboardStatusMatchesCLI` in `test/e2e/dashboard_test.go` with a recorded-history fixture state dir: `/status` shows the same metrics, states and reasons as `status --json`; the state dir is unchanged (SC-006, SC-008, FR-042)
+- [x] T033 [P] [US3] Write e2e `TestDashboardStatusNoHistory` in `test/e2e/dashboard_test.go`: empty state dir → "no history recorded" and insufficient-history rates; with a configured loopback probe fixture the probe result matches `status` and no other request is made (FR-042, FR-006)
 
 ### Implementation
 
-- [ ] T034 [US3] Implement the status data kind (`report.Status` over `monitor.Status`) in `internal/dashboard/data.go` and `templates/status.html` with its handler in `internal/dashboard/pages.go`, until T032–T033 pass
+- [x] T034 [US3] Implement the status data kind (`report.Status` over `monitor.Status`) in `internal/dashboard/data.go` and `templates/status.html` with its handler in `internal/dashboard/pages.go`, until T032–T033 pass
 
 ## Phase 6: User Story 4 — See the audit history (P2)
 
 ### Tests first
 
-- [ ] T035 [P] [US4] Write a unit test in `internal/audit/` that the dashboard's ledger read never opens or probes the state lock (a held lock does not change the result; no `flock` call through a test seam) (FR-021, FR-046; research R9)
-- [ ] T036 [P] [US4] Write e2e `TestDashboardAuditMatchesCLI` in `test/e2e/dashboard_test.go`: plans and records made by the CLI against fixtures; `/audit` matches `audit --json`; a damaged line is reported; an incomplete final line is shown as possibly in progress; pages of 100 newest first; invalid `page` → 400 (data-model.md `AuditPage.Page`, `AuditPage.Size`, `AuditPage.InProgress`; FR-043, FR-046)
-- [ ] T037 [P] [US4] Write a test in `internal/report/audit_test.go` that the exported audit document builder produces exactly the data `WriteAudit --json` writes (CLI output unchanged)
+- [x] T035 [P] [US4] Write a unit test in `internal/audit/` that the dashboard's ledger read never opens or probes the state lock (a held lock does not change the result; no `flock` call through a test seam) (FR-021, FR-046; research R9)
+- [x] T036 [P] [US4] Write e2e `TestDashboardAuditMatchesCLI` in `test/e2e/dashboard_test.go`: plans and records made by the CLI against fixtures; `/audit` matches `audit --json`; a damaged line is reported; an incomplete final line is shown as possibly in progress; pages of 100 newest first; invalid `page` → 400 (data-model.md `AuditPage.Page`, `AuditPage.Size`, `AuditPage.InProgress`; FR-043, FR-046)
+- [x] T037 [P] [US4] Write a test in `internal/report/audit_test.go` that the exported audit document builder produces exactly the data `WriteAudit --json` writes (CLI output unchanged)
 
 ### Implementation
 
-- [ ] T038 [US4] Export the audit document builder in `internal/report/audit.go` (no CLI output change) until T037 passes
-- [ ] T039 [US4] Add a lock-free ledger view in `internal/audit/view.go` (incomplete tail = in progress, no `LockHeld`) until T035 passes
-- [ ] T040 [US4] Implement the audit data kind, `templates/audit.html` and its handler in `internal/dashboard/` (data-model.md `AuditPage.Page`, `AuditPage.Size`, `AuditPage.InProgress`, `AuditPage.Problems`) until T036 passes
+- [x] T038 [US4] Export the audit document builder in `internal/report/audit.go` (no CLI output change) until T037 passes
+- [x] T039 [US4] Add a lock-free ledger view in `internal/audit/view.go` (incomplete tail = in progress, no `LockHeld`) until T035 passes
+- [x] T040 [US4] Implement the audit data kind, `templates/audit.html` and its handler in `internal/dashboard/` (data-model.md `AuditPage.Page`, `AuditPage.Size`, `AuditPage.InProgress`, `AuditPage.Problems`) until T036 passes
 
 ## Phase 7: User Story 5 — Use the dashboard remotely through Tailscale (P3)
 
-- [ ] T041 [P] [US5] Write e2e `TestServeAllowHost` in `test/e2e/dashboard_test.go`: with `--allow-host box.example.ts.net`, requests with that Host (and Origin `https://box.example.ts.net`) are accepted after login; other names still 421; invalid `--allow-host` values exit 2 (data-model.md `AllowedHosts.AllowHost`)
-- [ ] T042 [US5] Write `docs/dashboard.md`: `serve`, token file, loopback default, `tailscale serve` route with `--allow-host`, direct tailnet bind, refused exposures (Funnel, LAN, wildcard), the CGNAT-range limitation (research R2), why the cookie has no `Secure` flag (research R4); link it from `README.md` (FR-060)
+- [x] T041 [P] [US5] Write e2e `TestServeAllowHost` in `test/e2e/dashboard_test.go`: with `--allow-host box.example.ts.net`, requests with that Host (and Origin `https://box.example.ts.net`) are accepted after login; other names still 421; invalid `--allow-host` values exit 2 (data-model.md `AllowedHosts.AllowHost`)
+- [x] T042 [US5] Write `docs/dashboard.md`: `serve`, token file, loopback default, `tailscale serve` route with `--allow-host`, direct tailnet bind, refused exposures (Funnel, LAN, wildcard), the CGNAT-range limitation (research R2), why the cookie has no `Secure` flag (research R4); link it from `README.md` (FR-060)
 
 ## Phase 8: Polish and cross-cutting (increment B)
 
-- [ ] T043 [P] Write tests for the `doctor` `dashboard` row in `internal/doctor/doctor_test.go` (private state dir usable, default listen allowed; unavailable with reason otherwise; nothing started or written), run them and see them fail, and only then implement the row in `internal/doctor/doctor.go` with wiring in `internal/cli/cli.go` (FR-061; Principle IX)
-- [ ] T044 Re-run the AP-5, header, read-only (including the held-lock session of T021, now also loading `/status` and `/audit`) and redaction e2e tests over every route including `/status` and `/audit` in `test/e2e/dashboard_test.go` (SC-001, SC-004, SC-005, SC-009, FR-046)
-- [ ] T045 Browser visual check against the built binary: screenshots of login, inventory, explanation, status and audit pages, logged out and logged in, no script errors; record in `specs/004-secure-dashboard/verification.md` (SC-010; research R13)
-- [ ] T046 Increment B gate: full local checks as in T031; record in `specs/004-secure-dashboard/verification.md` (Increment B section)
+- [x] T043 [P] Write tests for the `doctor` `dashboard` row in `internal/doctor/doctor_test.go` (private state dir usable, default listen allowed; unavailable with reason otherwise; nothing started or written), run them and see them fail, and only then implement the row in `internal/doctor/doctor.go` with wiring in `internal/cli/cli.go` (FR-061; Principle IX)
+- [x] T044 Re-run the AP-5, header, read-only (including the held-lock session of T021, now also loading `/status` and `/audit`) and redaction e2e tests over every route including `/status` and `/audit` in `test/e2e/dashboard_test.go` (SC-001, SC-004, SC-005, SC-009, FR-046)
+- [x] T045 Browser visual check against the built binary: screenshots of login, inventory, explanation, status and audit pages, logged out and logged in, no script errors; record in `specs/004-secure-dashboard/verification.md` (SC-010; research R13)
+- [x] T046 Increment B gate: full local checks as in T031; record in `specs/004-secure-dashboard/verification.md` (Increment B section)
 
 ---
 

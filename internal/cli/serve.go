@@ -10,9 +10,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/markdl-dev/agent-reaper/internal/audit"
 	"github.com/markdl-dev/agent-reaper/internal/classify"
 	"github.com/markdl-dev/agent-reaper/internal/dashboard"
-	"github.com/markdl-dev/agent-reaper/internal/policy"
+	"github.com/markdl-dev/agent-reaper/internal/monitor"
 	"github.com/markdl-dev/agent-reaper/internal/proc"
 	"github.com/markdl-dev/agent-reaper/internal/state"
 )
@@ -61,16 +62,15 @@ func runServe(o *options, stdout, stderr io.Writer) int {
 		}
 	}
 	la, allow := o.serve.listen, o.serve.allow
-	pol, err := policy.Load(o.policy, o.policySet)
-	if err != nil {
-		errOut(stderr, err)
-		return ExitPolicy
+	// The same policy, collectors and optional loopback probe as status.
+	pol, mc, home, code := monitorSetup(o, stderr)
+	if code != ExitOK {
+		return code
 	}
 	sd, err := openStateDir(o, true)
 	if err != nil {
 		return serveExit(stderr, err)
 	}
-	home, _ := os.UserHomeDir()
 	collect := func(ctx context.Context) (*classify.Result, error) {
 		snap, err := newCollector().Collect(ctx, proc.Options{SampleWindow: pol.SamplingWindow, Home: home})
 		if err != nil {
@@ -80,7 +80,13 @@ func runServe(o *options, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	run, err := dashboard.Start(ctx, dashboard.Config{Listen: la, AllowHosts: allow, State: sd, Collect: collect, LockRetry: dashboard.LockRetry})
+	// Status and audit read the state directory without the lock (FR-021,
+	// FR-046): monitor.Status reads history read-only; the ledger read is
+	// lock-free and the dashboard's view never probes the lock.
+	status := func(ctx context.Context) monitor.View { return monitor.Status(ctx, pol, mc, sd.Path) }
+	readAudit := func() (*audit.Log, error) { return audit.New(sd).Read() }
+	run, err := dashboard.Start(ctx, dashboard.Config{Listen: la, AllowHosts: allow, State: sd, Collect: collect,
+		Status: status, ReadAudit: readAudit, Home: home, LockRetry: dashboard.LockRetry})
 	if errors.Is(err, context.Canceled) {
 		return ExitOK // interrupted while starting: nothing written, nothing served
 	}

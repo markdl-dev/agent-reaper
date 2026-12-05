@@ -11,7 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/markdl-dev/agent-reaper/internal/audit"
 	"github.com/markdl-dev/agent-reaper/internal/classify"
+	"github.com/markdl-dev/agent-reaper/internal/monitor"
 	"github.com/markdl-dev/agent-reaper/internal/state"
 )
 
@@ -36,7 +38,15 @@ type Config struct {
 	State      *state.Dir // validated private state directory
 	// Collect takes one process collection and classifies it (the scan
 	// path); it must honour ctx.
-	Collect   func(context.Context) (*classify.Result, error)
+	Collect func(context.Context) (*classify.Result, error)
+	// Status takes one read-only monitoring sample with the recorded history
+	// (the status path; it never takes the state lock). Nil: page unavailable.
+	Status func(context.Context) monitor.View
+	// ReadAudit reads the audit ledger (read-only, no lock). Nil: page
+	// unavailable.
+	ReadAudit func() (*audit.Log, error)
+	// Home shortens home-directory paths in rendered status text.
+	Home      string
 	Now       func() time.Time
 	LockRetry time.Duration
 }
@@ -57,6 +67,8 @@ type Server struct {
 	now    func() time.Time
 	pages  map[string]*template.Template
 	inv    *cache[*inventory]
+	st     *cache[*statusData]
+	au     *cache[*auditData]
 }
 
 func newServer(base context.Context, cfg Config, auth *Auth) (*Server, error) {
@@ -72,6 +84,12 @@ func newServer(base context.Context, cfg Config, auth *Auth) (*Server, error) {
 	s.setListen(cfg.Listen)
 	s.inv = newCache(base, reuseWindow, collectionLimit, now, func(ctx context.Context) (*inventory, error) {
 		return collectInventory(ctx, cfg.Collect)
+	})
+	s.st = newCache(base, reuseWindow, collectionLimit, now, func(ctx context.Context) (*statusData, error) {
+		return collectStatus(ctx, cfg.Status, cfg.Home)
+	})
+	s.au = newCache(base, reuseWindow, collectionLimit, now, func(ctx context.Context) (*auditData, error) {
+		return collectAudit(cfg.ReadAudit)
 	})
 	return s, nil
 }
@@ -123,6 +141,10 @@ func (s *Server) route(path string) (route, string, bool) {
 		return route{methods: get, handle: s.inventoryPage}, prefix, true
 	case rest == "/logout":
 		return route{methods: post, handle: s.logout}, prefix, true
+	case rest == "/status":
+		return route{methods: get, handle: s.statusPage}, prefix, true
+	case rest == "/audit":
+		return route{methods: get, handle: s.auditPage}, prefix, true
 	case strings.HasPrefix(rest, "/process/"):
 		return route{methods: get, handle: s.processPage}, prefix, true
 	}

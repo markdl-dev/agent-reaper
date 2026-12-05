@@ -1,0 +1,28 @@
+{{define "content"}}
+{{with .Data}}
+<h1>Audit</h1>
+<p class="meta">Read <time class="collected" datetime="{{timeexact .CollectedAt}}">{{timefmt .CollectedAt}}</time>. The same records as <code>agent-reaper audit</code>, newest first, 100 per page ({{.Total}} records; page {{.Page}} of {{.Pages}}). Read without the state lock.</p>
+{{if .InProgress}}<p class="notice">The last line of the ledger is incomplete: a write is possibly in progress. It is not damage; reload to see it once complete.</p>{{end}}
+{{if .Problems}}<h2>Ledger problems</h2>
+<ul>{{range .Problems}}<li class="problem">line {{.Line}}: {{.Msg}}</li>
+{{end}}</ul>{{end}}
+{{if .Records}}
+<div class="scroll">
+<table>
+<thead><tr><th>Seq</th><th>Time (UTC)</th><th>User</th><th>Type</th><th>Plan</th><th>Details</th></tr></thead>
+<tbody>
+{{range .Records}}<tr data-seq="{{.Seq}}" data-type="{{.Type}}">
+<td class="seq">{{.Seq}}</td>
+<td class="time">{{timefmt .Time}}</td>
+<td class="user">{{if .User.Name}}{{.User.Name}}{{else}}uid {{.User.UID}}{{end}}</td>
+<td class="type">{{.Type}}</td>
+<td class="plan">{{if .Plan}}<code>{{.Plan}}</code>{{end}}{{if .SourcePlan}} (from <code>{{.SourcePlan}}</code>){{end}}</td>
+<td class="detail">{{with .Member}}pid {{.PID}} {{.Comm}} ({{.Category}}){{end}}{{if .Outcome}} outcome {{.Outcome}}{{end}}{{if .Signal}} signal {{.Signal}}{{end}}{{if .Reason}}: {{.Reason}}{{end}}</td>
+</tr>
+{{end}}</tbody>
+</table>
+</div>
+{{else}}<p>No audit records{{if gt .Page 1}} on this page{{end}}.</p>{{end}}
+<p class="pager">{{if .Prev}}<a href="{{$.Base}}/audit?page={{.Prev}}">← newer</a>{{end}} {{if .Next}}<a href="{{$.Base}}/audit?page={{.Next}}">older →</a>{{end}}</p>
+{{end}}
+{{end}}

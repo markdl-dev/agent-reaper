@@ -14,12 +14,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/markdl-dev/agent-reaper/internal/dashboard"
 	"github.com/markdl-dev/agent-reaper/internal/execute"
 	"github.com/markdl-dev/agent-reaper/internal/monitor"
 	"github.com/markdl-dev/agent-reaper/internal/paths"
 	"github.com/markdl-dev/agent-reaper/internal/policy"
 	"github.com/markdl-dev/agent-reaper/internal/proc"
 	"github.com/markdl-dev/agent-reaper/internal/redact"
+	"github.com/markdl-dev/agent-reaper/internal/state"
 )
 
 // Status values.
@@ -183,8 +185,10 @@ func Run(ctx context.Context, pr Probes) []Capability {
 	}
 	if d, err := stateDir, stateErr; err != nil {
 		add("state-dir", Unavailable, err.Error())
+		add("dashboard", Unavailable, "state directory unknown: "+err.Error())
 		monitorCapabilities(ctx, pr, add, "")
 	} else {
+		dashboardCapability(add, d, pr.StateDir != "")
 		if _, err := os.Lstat(d); pr.StateDir != "" && errors.Is(err, fs.ErrNotExist) {
 			// An explicit --state-dir is never created; plan refuses it.
 			add("state-dir", Unavailable, d+" does not exist (explicit --state-dir is never created)")
@@ -250,6 +254,35 @@ func dirCapability(pr Probes, add func(string, string, string), name, dir string
 		add(name, Partial, fmt.Sprintf("%s permissions %#o are too open; expected 0700", dir, fi.Mode().Perm()))
 	default:
 		add(name, Available, dir)
+	}
+}
+
+// dashboardCapability reports whether `serve` could start with these
+// settings (spec 004 FR-061): the state directory is private (or the default
+// location can be created), the token file location is safe, and the default
+// listen address is allowed. It starts nothing and writes nothing.
+func dashboardCapability(add func(string, string, string), d string, explicit bool) {
+	if _, err := dashboard.ParseListen(dashboard.DefaultListen, nil); err != nil {
+		add("dashboard", Unavailable, "default listen address refused: "+err.Error())
+		return
+	}
+	listen := "default listen " + dashboard.DefaultListen + " allowed; serve not started"
+	_, err := os.Lstat(d)
+	switch {
+	case errors.Is(err, fs.ErrNotExist) && explicit:
+		add("dashboard", Unavailable, d+" does not exist (serve never creates an explicit --state-dir)")
+	case errors.Is(err, fs.ErrNotExist):
+		add("dashboard", Available, "the state directory is created privately at the first serve; "+listen)
+	case err != nil:
+		add("dashboard", Unavailable, d+": "+err.Error())
+	default:
+		if err := state.CheckPrivateDirPath(d); err != nil {
+			add("dashboard", Unavailable, err.Error())
+		} else if err := dashboard.CheckTokenEntries(d); err != nil {
+			add("dashboard", Unavailable, err.Error())
+		} else {
+			add("dashboard", Available, "the token file can be written privately in "+d+"; "+listen)
+		}
 	}
 }
 

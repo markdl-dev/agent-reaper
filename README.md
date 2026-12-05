@@ -65,15 +65,16 @@ per-session path (`/s/<prefix>/`); the session cookie is `HttpOnly`, `SameSite=S
 scoped to that path, so other services on `127.0.0.1` or `localhost` never receive it.
 Sessions live only in memory.
 
-The dashboard shows the process inventory and per-process explanations, the same data as
-`scan` and `explain`. It offers no actions: it sends no signals, creates no plans and
+The dashboard shows the process inventory and per-process explanations, host resources with
+alert states and history, and the audit ledger: the same data as `scan`, `explain`, `status`
+and `audit`. It offers no actions: it sends no signals, creates no plans and
 changes no file other than its token file (plus the state directory and its lock when
 they did not exist). It listens only on a loopback address, or on an exact Tailscale
 address assigned to this host; wildcard, LAN, link-local and public addresses and host names
 are refused at start (exit 5). Every request passes a Host check, every form an Origin and
 CSRF check, and every response carries a restrictive content security policy. A busy state
-lock at start (for example during `apply`) exits 6 without writing a token. Contract:
-`specs/004-secure-dashboard/contracts/serve.md`.
+lock at start (for example during `apply`) exits 6 without writing a token. Remote use through
+`tailscale serve`, refused exposures and the full rules: [docs/dashboard.md](docs/dashboard.md).
 
 ## Host monitoring
 

@@ -84,26 +84,34 @@ func auditRecordView(r audit.Record) audit.Record {
 	return r
 }
 
-// WriteAudit renders the ledger records selected by f plus integrity problems.
-func WriteAudit(out io.Writer, lg *audit.Log, f AuditFilter, problems []audit.Problem, inProgress bool, asJSON bool) error {
-	ew := &errWriter{w: out}
-	w := io.Writer(ew)
+// BuildAuditDoc builds the audit document: the records selected by f and
+// the integrity problems, all redacted for output. The dashboard renders the
+// same document (spec 004).
+func BuildAuditDoc(lg *audit.Log, f AuditFilter, problems []audit.Problem, inProgress bool) AuditDoc {
 	// Problem messages can quote raw ledger content; redact them like records.
 	clean := make([]audit.Problem, len(problems))
 	for i, p := range problems {
 		clean[i] = audit.Problem{Line: p.Line, Msg: displayPath(p.Msg)}
 	}
-	problems = clean
 	var recs []audit.Record
 	for _, r := range lg.Records {
 		if f.include(r) {
 			recs = append(recs, auditRecordView(r))
 		}
 	}
+	return AuditDoc{Schema: AuditSchema, Records: orEmpty(recs), Problems: orEmpty(clean), InProgress: inProgress}
+}
+
+// WriteAudit renders the ledger records selected by f plus integrity problems.
+func WriteAudit(out io.Writer, lg *audit.Log, f AuditFilter, problems []audit.Problem, inProgress bool, asJSON bool) error {
+	ew := &errWriter{w: out}
+	w := io.Writer(ew)
+	doc := BuildAuditDoc(lg, f, problems, inProgress)
+	recs, problems := doc.Records, doc.Problems
 	if asJSON {
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
-		return enc.Encode(AuditDoc{Schema: AuditSchema, Records: orEmpty(recs), Problems: orEmpty(problems), InProgress: inProgress})
+		return enc.Encode(doc)
 	}
 	if len(recs) == 0 {
 		fmt.Fprintln(w, "No audit records.")

@@ -1,0 +1,85 @@
+package audit
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"testing"
+	"time"
+)
+
+// Spec 004 T035 (FR-021, FR-046): the dashboard's ledger view never opens or
+// probes the state lock. A held lock does not change its result; an
+// incomplete final line is "in progress", a complete invalid line damage.
+func TestViewWithoutLock(t *testing.T) {
+	l, sd := newLedger(t)
+	for _, id := range []string{"p1", "p2"} {
+		if err := l.Append(mustRead(t, l), created(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held, err := sd.Lock() // another command holds the lock throughout
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Release()
+
+	lg, problems, inProgress, err := ViewWithoutLock(l.Read, time.Millisecond)
+	if err != nil || len(problems) != 0 || inProgress || len(lg.Records) != 2 {
+		t.Fatalf("intact ledger: %d records, %v, %v, %v", len(lg.Records), problems, inProgress, err)
+	}
+
+	// An append in progress: an incomplete final line.
+	f, err := os.OpenFile(l.Path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"v":1,"seq":3,"ty`); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	lg, problems, inProgress, err = ViewWithoutLock(l.Read, time.Millisecond)
+	if err != nil || len(problems) != 0 || !inProgress || len(lg.Records) != 2 {
+		t.Fatalf("partial tail: %d records, problems %v, in progress %v, %v", len(lg.Records), problems, inProgress, err)
+	}
+
+	// A complete invalid line is damage, not progress.
+	f, _ = os.OpenFile(l.Path, os.O_APPEND|os.O_WRONLY, 0)
+	_, _ = f.WriteString("pe\":\"x\"}\n")
+	f.Close()
+	_, problems, _, err = ViewWithoutLock(l.Read, time.Millisecond)
+	if err != nil || len(problems) == 0 {
+		t.Fatalf("damaged line not reported: %v %v", problems, err)
+	}
+}
+
+// The view takes no lock probe at all: its signature has none, and its body
+// calls nothing named LockHeld or Lock.
+func TestViewWithoutLockHasNoLockSeam(t *testing.T) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "view.go", nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, d := range f.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "ViewWithoutLock" {
+			continue
+		}
+		found = true
+		if fn.Type.Params.NumFields() != 2 {
+			t.Errorf("ViewWithoutLock takes %d parameters; want read and delay only", fn.Type.Params.NumFields())
+		}
+		ast.Inspect(fn, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok && (sel.Sel.Name == "LockHeld" || sel.Sel.Name == "Lock" || sel.Sel.Name == "Flock") {
+				t.Errorf("ViewWithoutLock references %s", sel.Sel.Name)
+			}
+			return true
+		})
+	}
+	if !found {
+		t.Fatal("ViewWithoutLock not found in view.go")
+	}
+}

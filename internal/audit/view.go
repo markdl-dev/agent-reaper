@@ -41,3 +41,39 @@ func View(read func() (*Log, error), held func() bool, delay time.Duration) (*Lo
 	}
 	return lg, problems, false, nil
 }
+
+// ViewWithoutLock reads the ledger for the dashboard without opening or
+// probing the state lock (spec 004 FR-021, FR-046; research R9): repeated
+// page loads must never make a CLI plan or apply fail with "state lock
+// busy". A state a concurrent append can produce (an incomplete final line,
+// or the ledger one record ahead of its anchor) is re-read briefly and, if
+// it persists, shown as possibly in progress; any other problem is damage.
+func ViewWithoutLock(read func() (*Log, error), delay time.Duration) (*Log, []Problem, bool, error) {
+	const attempts = 3
+	var lg *Log
+	for i := 0; i < attempts; i++ {
+		var err error
+		if lg, err = read(); err != nil {
+			return nil, nil, false, err
+		}
+		if lg.Intact() {
+			return lg, nil, false, nil
+		}
+		if !lg.OnlyTransient() {
+			break
+		}
+		if i < attempts-1 {
+			time.Sleep(delay)
+		}
+	}
+	if lg.OnlyTransient() {
+		return lg, nil, true, nil
+	}
+	var problems []Problem
+	for _, p := range lg.Problems {
+		if !p.Transient {
+			problems = append(problems, p)
+		}
+	}
+	return lg, problems, lg.PartialTail, nil
+}

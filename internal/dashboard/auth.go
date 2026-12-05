@@ -438,3 +438,16 @@ func (a *Auth) Logout(id string) {
 	defer a.mu.Unlock()
 	delete(a.sessions, sha256.Sum256([]byte(id)))
 }
+
+// CheckTokenEntries reports, without writing anything, whether serve could
+// write its token file in dir: dashboard-token and dashboard-token.tmp must
+// each be absent or a private, regular, owner-owned file with one hard link
+// (the same checks the start-up write applies; doctor uses it, FR-061).
+func CheckTokenEntries(dir string) error {
+	for _, name := range []string{TokenFile, tokenTemp} {
+		if err := checkTokenEntry(filepath.Join(dir, name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -12,6 +12,8 @@
 {{if .Authed}}
 <nav>
 <a href="{{.Base}}/"{{if eq .Nav "inventory"}} aria-current="page"{{end}}>Processes</a>
+<a href="{{.Base}}/status"{{if eq .Nav "status"}} aria-current="page"{{end}}>Status</a>
+<a href="{{.Base}}/audit"{{if eq .Nav "audit"}} aria-current="page"{{end}}>Audit</a>
 </nav>
 <form class="logout" method="post" action="{{.Base}}/logout">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
