@@ -48,6 +48,33 @@ Optional policy file (`~/.config/agent-reaper/policy.toml`, or `--policy`): see
 `specs/001-process-inventory/contracts/policy.md`. A malformed policy stops the command
 (exit 4) instead of being ignored.
 
+## Dashboard (read-only)
+
+```sh
+agent-reaper serve                # browser dashboard on http://127.0.0.1:7341/
+agent-reaper serve --listen 127.0.0.1:8080
+```
+
+`serve` runs in the foreground until Ctrl-C. At each start it writes a new one-time login
+token to `dashboard-token` in the private state directory (mode 0600) and prints that file's
+path, never the token. The printed path is redacted like all other output, so a
+secret-shaped path segment shows as `[REDACTED]`; the file is always `dashboard-token` in the
+state directory. Paste the token into the login page: it works for one login within
+10 minutes; restart `serve` for a new one. After login the pages live under a random
+per-session path (`/s/<prefix>/`); the session cookie is `HttpOnly`, `SameSite=Strict` and
+scoped to that path, so other services on `127.0.0.1` or `localhost` never receive it.
+Sessions live only in memory.
+
+The dashboard shows the process inventory and per-process explanations, the same data as
+`scan` and `explain`. It offers no actions: it sends no signals, creates no plans and
+changes no file other than its token file (plus the state directory and its lock when
+they did not exist). It listens only on a loopback address, or on an exact Tailscale
+address assigned to this host; wildcard, LAN, link-local and public addresses and host names
+are refused at start (exit 5). Every request passes a Host check, every form an Origin and
+CSRF check, and every response carries a restrictive content security policy. A busy state
+lock at start (for example during `apply`) exits 6 without writing a token. Contract:
+`specs/004-secure-dashboard/contracts/serve.md`.
+
 ## Host monitoring
 
 ```sh

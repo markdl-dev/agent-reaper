@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · agent-reaper</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+<span class="brand">agent-reaper</span>
+{{if .Authed}}
+<nav>
+<a href="{{.Base}}/"{{if eq .Nav "inventory"}} aria-current="page"{{end}}>Processes</a>
+</nav>
+<form class="logout" method="post" action="{{.Base}}/logout">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<button type="submit">Log out</button>
+</form>
+{{end}}
+</header>
+<main>
+{{template "content" .}}
+</main>
+<footer>Read-only dashboard. It sends no signals and changes nothing on this host.</footer>
+</body>
+</html>

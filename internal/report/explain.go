@@ -42,9 +42,10 @@ func ancestry(r *classify.Result, pid int) []AncestorJSON {
 	return out
 }
 
-// WriteExplainJSON writes the explain document.
-func WriteExplainJSON(w io.Writer, r *classify.Result, it *classify.Item) error {
-	d := ExplainDocument{
+// BuildExplainDocument builds the explain document (redacted, as every
+// renderer's input is); the dashboard renders the same document (spec 004).
+func BuildExplainDocument(r *classify.Result, it *classify.Item) ExplainDocument {
+	return ExplainDocument{
 		SchemaVersion: SchemaVersion,
 		Process:       ToProcessJSON(r, it),
 		Ancestry:      ancestry(r, it.Process.PID),
@@ -52,9 +53,13 @@ func WriteExplainJSON(w io.Writer, r *classify.Result, it *classify.Item) error 
 		PolicySource:  displayPath(r.Policy.Source),
 		Overrides:     SanitizedOverrides(r.Policy.Overrides),
 	}
+}
+
+// WriteExplainJSON writes the explain document.
+func WriteExplainJSON(w io.Writer, r *classify.Result, it *classify.Item) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
-	return enc.Encode(d)
+	return enc.Encode(BuildExplainDocument(r, it))
 }
 
 // WriteExplain writes a human-readable explanation.

@@ -145,10 +145,16 @@ func TestNoSignallingOutsideAllowedFiles(t *testing.T) {
 
 // netAllowed lists the only files that may import a network package, and
 // which ones (spec 003 FR-033…FR-036, research R11): the loopback probe
-// client, and the policy parser that validates its address by parsing only.
+// client, the policy parser that validates its address by parsing only, and
+// the dashboard's listener and HTTP-facing files (spec 004 research R11). No
+// dashboard file may hold an outbound client (TestDashboardHasNoOutboundClient).
 var netAllowed = map[string]map[string]bool{
-	"internal/monitor/probe.go":  {"net": true, "net/http": true},
-	"internal/policy/monitor.go": {"net/url": true, "net/netip": true},
+	"internal/monitor/probe.go":    {"net": true, "net/http": true},
+	"internal/policy/monitor.go":   {"net/url": true, "net/netip": true},
+	"internal/dashboard/listen.go": {"net": true, "net/netip": true},
+	"internal/dashboard/server.go": {"net/http": true},
+	"internal/dashboard/guard.go":  {"net/http": true},
+	"internal/dashboard/pages.go":  {"net/http": true},
 }
 
 // networkViolations lists every import of net or net/... outside netAllowed.
@@ -191,6 +197,12 @@ func TestNoNetworkImportsSelfTest(t *testing.T) {
 		plant("internal/monitor/probe.go", "package monitor\nimport _ \"net/smtp\"\n"),
 		plant("internal/policy/monitor.go", "package policy\nimport n \"net/http\"\nvar _ = n.Get\n"),
 		plant("internal/cli/x.go", "package cli\nimport _ \"net/http/httptest\"\n"),
+		plant("internal/dashboard/listen.go", "package dashboard\nimport (\n_ \"net\"\n_ \"net/netip\"\n)\n"),
+		plant("internal/dashboard/server.go", "package dashboard\nimport _ \"net/http\"\n"),
+		plant("internal/dashboard/auth.go", "package dashboard\nimport _ \"net/http\"\n"),
+		plant("internal/dashboard/data.go", "package dashboard\nimport _ \"net\"\n"),
+		plant("internal/dashboard/server.go", "package dashboard\nimport _ \"net\"\n"),
+		plant("internal/dashboard/listen.go", "package dashboard\nimport _ \"net/http\"\n"),
 	}
 	got := networkViolations(files)
 	want := []string{
@@ -200,6 +212,75 @@ func TestNoNetworkImportsSelfTest(t *testing.T) {
 		"internal/monitor/probe.go imports net/smtp",
 		"internal/policy/monitor.go imports net/http",
 		"internal/cli/x.go imports net/http/httptest",
+		"internal/dashboard/auth.go imports net/http",
+		"internal/dashboard/data.go imports net",
+		"internal/dashboard/server.go imports net",
+		"internal/dashboard/listen.go imports net/http",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("violations =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// outboundSelectors are the package members that open an outbound connection
+// or build a client for one.
+var outboundSelectors = map[string]map[string]bool{
+	"net/http": {"Client": true, "Get": true, "Post": true, "PostForm": true, "Head": true,
+		"NewRequest": true, "NewRequestWithContext": true, "DefaultClient": true, "DefaultTransport": true, "Transport": true},
+	"net": {"Dial": true, "DialTimeout": true, "DialTCP": true, "DialUDP": true, "DialIP": true, "DialUnix": true, "Dialer": true},
+}
+
+// outboundViolations lists outbound-client uses in dashboard product files
+// (spec 004 FR-006): the dashboard only listens; it never connects out.
+func outboundViolations(files []file) []string {
+	var out []string
+	for _, f := range files {
+		if !strings.HasPrefix(f.rel, "internal/dashboard/") {
+			continue
+		}
+		names := importNames(f.ast)
+		ast.Inspect(f.ast, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			if id, ok := sel.X.(*ast.Ident); ok && outboundSelectors[names[id.Name]][sel.Sel.Name] {
+				out = append(out, f.rel+": "+names[id.Name]+"."+sel.Sel.Name)
+			}
+			return true
+		})
+	}
+	return out
+}
+
+func TestDashboardHasNoOutboundClient(t *testing.T) {
+	for _, v := range outboundViolations(productFiles(t)) {
+		t.Errorf("%s; the dashboard must not open outbound connections (spec 004 FR-006)", v)
+	}
+}
+
+// The outbound guard catches planted clients and dialers, including through a
+// renamed import, and ignores files outside the dashboard.
+func TestDashboardHasNoOutboundClientSelfTest(t *testing.T) {
+	plant := func(rel, src string) file {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, rel, src, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return file{rel: rel, ast: f, fset: fset}
+	}
+	files := []file{
+		plant("internal/dashboard/pages.go", "package dashboard\nimport \"net/http\"\nvar c = &http.Client{}\nfunc f() { http.Get(\"x\") }\n"),
+		plant("internal/dashboard/listen.go", "package dashboard\nimport n \"net\"\nfunc g() { n.Dial(\"tcp\", \"x\") }\n"),
+		plant("internal/dashboard/server.go", "package dashboard\nimport \"net/http\"\nvar s = http.Server{}\n"),
+		plant("internal/monitor/probe.go", "package monitor\nimport \"net/http\"\nvar c = http.Client{}\n"),
+	}
+	got := outboundViolations(files)
+	want := []string{
+		"internal/dashboard/pages.go: net/http.Client",
+		"internal/dashboard/pages.go: net/http.Get",
+		"internal/dashboard/listen.go: net.Dial",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("violations =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

@@ -1,0 +1,6 @@
+{{define "content"}}
+<h1>{{.Title}}</h1>
+<p class="meta">Collection attempted <time class="collected" datetime="{{timeexact .Data.CollectedAt}}">{{timefmt .Data.CollectedAt}}</time>.</p>
+<p class="warning">This data is unavailable right now: {{.Data.Unavailable}}</p>
+<p>Reload to try a new collection.</p>
+{{end}}

@@ -218,6 +218,10 @@ func OverrideBanner(pol *policy.Policy) string {
 	return b.String()
 }
 
+// FormatRSS renders resident memory as scan's table does (K below 1 MiB,
+// rounded M, G with one decimal); "?" when unknown.
+func FormatRSS(v *int64) string { return fmtRSS(v) }
+
 func fmtRSS(v *int64) string {
 	if v == nil {
 		return "?"
