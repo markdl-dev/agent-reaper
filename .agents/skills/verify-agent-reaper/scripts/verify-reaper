@@ -620,8 +620,12 @@ cmd_serve_start() {
     case $1 in
       --policy)
         a=$(subst "${2:?--policy needs a value}")
-        case $a in "$RUN_DIR"/policy-*.toml) [ -f "$a" ] && [ ! -L "$a" ] || die "refused: no such run policy $a" ;;
-          *) die "refused: --policy must be a run policy such as @REPORT_POLICY@" ;; esac
+        # The same containment as cli: no "..", not a symlink, the canonical
+        # directory is this run's, and the name is a run policy.
+        case $a in */../* | */.. | *[[:cntrl:]]*) die "refused: --policy must not contain .. or control characters" ;; esac
+        [ -f "$a" ] && [ ! -L "$a" ] || die "refused: no such run policy $a"
+        [ "$(cd "$(dirname "$a")" && pwd -P)" = "$(cd "$RUN_DIR" && pwd -P)" ] || die "refused: --policy must be a file directly in this run"
+        case $(basename "$a") in policy-*.toml) ;; *) die "refused: --policy must be a run policy such as @REPORT_POLICY@" ;; esac
         args+=(--policy "$a"); shift 2 ;;
       --allow-host) args+=(--allow-host "${2:?--allow-host needs a value}"); shift 2 ;;
       *) die "serve-start accepts only --policy <run policy> and --allow-host <name>" ;;
@@ -629,7 +633,18 @@ cmd_serve_start() {
   done
   # One server per run: an atomic claim (mkdir) before anything is launched;
   # released by serve-stop once the server is gone, or on a failed start.
-  mkdir "$RUN_DIR/serve.claim" 2>/dev/null || die "serve already started (or starting) in run $RUN; stop it with serve-stop first"
+  if ! mkdir "$RUN_DIR/serve.claim" 2>/dev/null; then
+    # A recorded server that is gone (it exited by itself) leaves a stale
+    # claim: release it. A start still in progress has no recorded pid yet
+    # and is never reclaimed.
+    if [ -s "$RUN_DIR/serve.pid" ] && ! serve_alive; then
+      echo "serve pid $(cat "$RUN_DIR/serve.pid") had exited (exit $(cat "$RUN_DIR/logs/serve.exit" 2>/dev/null || echo unknown)); claim released" | tee -a "$EVIDENCE/dash.txt" >&2
+      rm -f "$RUN_DIR/serve.pid"; rmdir "$RUN_DIR/serve.claim"
+      mkdir "$RUN_DIR/serve.claim" 2>/dev/null || die "serve already starting in run $RUN"
+    else
+      die "serve already started (or starting) in run $RUN; stop it with serve-stop first"
+    fi
+  fi
   local seq out=$RUN_DIR/logs/serve.out
   # A previous start's files must never be read as this start's.
   rm -f "$RUN_DIR/logs/serve.out" "$RUN_DIR/logs/serve.err" "$RUN_DIR/logs/serve.pid" "$RUN_DIR/logs/serve.exit"
@@ -707,7 +722,15 @@ stop_serve() {
 # serve-stop: interrupt the run's serve (identity checked) and record its exit.
 cmd_serve_stop() {
   load_run
-  serve_alive || die "no running serve in run $RUN"
+  if ! serve_alive; then
+    if [ -s "$RUN_DIR/serve.pid" ]; then
+      # Exited by itself: report how, release tracking and the claim.
+      echo "serve pid $(cat "$RUN_DIR/serve.pid") had already exited (exit $(cat "$RUN_DIR/logs/serve.exit" 2>/dev/null || echo unknown))" | tee -a "$EVIDENCE/dash.txt"
+      rm -f "$RUN_DIR/serve.pid"; rmdir "$RUN_DIR/serve.claim" 2>/dev/null || true
+      return 1
+    fi
+    die "no running serve in run $RUN"
+  fi
   local how code
   how=$(stop_serve) || { echo "$how" | tee -a "$EVIDENCE/dash.txt"; return 1; }
   for _ in $(seq 1 20); do [ -s "$RUN_DIR/logs/serve.exit" ] && break; sleep 0.1; done
@@ -759,7 +782,7 @@ fixture_rows() {
   local pids="" a
   for a in $(fixture_pids); do live_fixture "$a" && pids="$pids $a"; done
   awk -v pids="$pids" 'BEGIN { n = split(pids, a, " "); for (i = 1; i <= n; i++) k[a[i]] = 1 }
-    /<time class="collected"/ { print }
+    match($0, /<time class="collected"[^>]*>[^<]*<\/time>/) { print substr($0, RSTART, RLENGTH) }
     match($0, /<tr id="p-[0-9]+"/) { id = substr($0, RSTART + 10, RLENGTH - 11); keep = (id in k) }
     keep { print }
     /<\/tr>/ { keep = 0 }' "$1"
