@@ -6,7 +6,6 @@ import (
 	"errors"
 	"html/template"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -424,17 +423,14 @@ func (s *Server) auditPage(w http.ResponseWriter, r *http.Request, sid string, s
 		s.unavailable(w, sess, "audit", "Audit", at, err)
 		return
 	}
-	recs := slices.Clone(ad.doc.Records)
-	slices.Reverse(recs)
-	v := auditView{CollectedAt: at, Problems: ad.doc.Problems, InProgress: ad.doc.InProgress, Page: page, Total: len(recs)}
-	v.Pages = (len(recs) + auditPageSize - 1) / auditPageSize
-	if v.Pages == 0 {
-		v.Pages = 1
-	}
-	if from := (page - 1) * auditPageSize; from < len(recs) {
-		for _, r := range recs[from:min(from+auditPageSize, len(recs))] {
-			v.Records = append(v.Records, auditRow{R: r, Detail: report.AuditDetail(r)})
-		}
+	// Newest first, touching only this page's records (no copy of the whole
+	// ledger per request).
+	all := ad.doc.Records
+	n := len(all)
+	v := auditView{CollectedAt: at, Problems: ad.doc.Problems, InProgress: ad.doc.InProgress, Page: page, Total: n}
+	v.Pages = max((n+auditPageSize-1)/auditPageSize, 1)
+	for i := n - 1 - (page-1)*auditPageSize; i >= 0 && i > n-1-page*auditPageSize; i-- {
+		v.Records = append(v.Records, auditRow{R: all[i], Detail: report.AuditDetail(all[i])})
 	}
 	if page > 1 {
 		v.Prev = page - 1
