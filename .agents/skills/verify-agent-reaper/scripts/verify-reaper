@@ -125,7 +125,7 @@ identity() {
 # and everything after "--" is positional. Sets PARSED_CMD, PARSED_ARG1 (the
 # first positional argument after the command), PARSED_JSON (1 when --json is
 # set) and PARSED_FLAGS (one "name<TAB>value" line per value flag).
-VALUE_FLAGS=" policy sample verdict only runaway state-dir plan since until outcome digest escalate interval count "
+VALUE_FLAGS=" policy sample verdict only runaway state-dir plan since until outcome digest escalate interval count listen allow-host "
 parse_command() {
   PARSED_CMD="" PARSED_ARG1="" PARSED_FLAGS="" PARSED_JSON=0
   local a name rest=0 pending=""
@@ -692,11 +692,13 @@ dash_req() {
   curl -sS --max-time 20 --noproxy '*' -o "$body" -D "$hdrs" -w '%{http_code}' "$@"
 }
 
-# hidden <file>: the file with the session prefix replaced by <prefix>.
+# hidden <file>: the file with the session prefix replaced by <prefix> and
+# every form token (the session's logout CSRF value) replaced by <redacted>.
 hidden() {
   local p
   p=$(cat "$RUN_DIR/dash.prefix" 2>/dev/null || true)
-  if [ -n "$p" ]; then sed "s|/s/$p/|/s/<prefix>/|g" "$1"; else cat "$1"; fi
+  sed -e 's/name="csrf" value="[^"]*"/name="csrf" value="<redacted>"/g' \
+    ${p:+-e "s|/s/$p/|/s/<prefix>/|g"} "$1"
 }
 
 # fixture_rows <html>: the inventory rows (and the collection time) of this

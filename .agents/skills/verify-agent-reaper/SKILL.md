@@ -194,7 +194,7 @@ Everything goes to `.verify/evidence/<run>/` (owner-only) and survives
 - `doctor-NNN.txt`, `guard.txt`, `signals-NNN.txt`, `state-<tag>.txt`,
   `cleanup.txt`, and the run policies.
 - `NNN-serve.*`, `NNN-dash-*.out` and `dash.txt`: the dashboard's start-up lines, pages
-  reduced to this run's fixtures, statuses, with the session prefix shown as `<prefix>`.
+  reduced to this run's fixtures, statuses, with the session prefix shown as `<prefix>` and form tokens as `<redacted>`.
   The login token is read only by curl from the token file and never stored; session
   cookies stay in run scratch.
 
