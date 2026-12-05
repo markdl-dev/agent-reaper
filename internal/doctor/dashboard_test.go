@@ -178,4 +178,3 @@ func TestDoctorDashboardRow(t *testing.T) {
 		t.Errorf("invalid policy: %+v", c)
 	}
 }
-
