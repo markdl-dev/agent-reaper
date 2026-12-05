@@ -6,8 +6,9 @@ description: Verify Agent Reaper (the agent-reaper Go CLI) by building it from a
 # Verify Agent Reaper
 
 Agent Reaper is a command-line tool. Each run builds the binary once, then runs
-each command as its own short process. The one long-running command, `serve` (the
-F04 dashboard), is not covered by this skill yet; its feature-map entry follows F04
+each command as its own short process. Two commands can run until interrupted: `watch`
+without `--count` (this skill always bounds it with `--count`) and `serve`, the F04
+dashboard, which this skill does not cover yet; its feature-map entry follows F04
 increment B. The helper
 `scripts/verify-reaper` does all of this, and records evidence as it goes.
 
