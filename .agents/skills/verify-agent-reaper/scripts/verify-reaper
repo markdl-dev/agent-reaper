@@ -359,6 +359,7 @@ cmd_cli() {
   case $PARSED_CMD in
     doctor | plan | audit | apply | status | watch)
       [ -n "$(flag_values state-dir)" ] || die "refused: $PARSED_CMD needs --state-dir @STATE@; nothing was run" ;;
+    serve) die "refused: serve runs until interrupted; use 'serve-start', 'dash' and 'serve-stop'; nothing was run" ;;
   esac
   # Policies may only come from inside this run (the generated run policies,
   # or files the reader wrote there); never a host policy.
@@ -605,6 +606,215 @@ cmd_guard_plan() {
   [ $ok = 1 ]
 }
 
+# ---- Dashboard (F04 `serve`) -------------------------------------------------
+# serve-start [--policy <run policy>] [--allow-host <name>]...: start
+# `agent-reaper serve` on 127.0.0.1:0 with this run's state directory, in the
+# background under a /bin/sh holder that records its exit code. Its stdout
+# (URL, redacted token-file path, expiry; never the token) is evidence.
+cmd_serve_start() {
+  load_run
+  [ ! -s "$RUN_DIR/serve.pid" ] || die "serve already started in run $RUN; stop it with serve-stop first"
+  local args=(serve --listen 127.0.0.1:0 --state-dir "$STATE_DIR") a
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --policy)
+        a=$(subst "${2:?--policy needs a value}")
+        case $a in "$RUN_DIR"/policy-*.toml) [ -f "$a" ] && [ ! -L "$a" ] || die "refused: no such run policy $a" ;;
+          *) die "refused: --policy must be a run policy such as @REPORT_POLICY@" ;; esac
+        args+=(--policy "$a"); shift 2 ;;
+      --allow-host) args+=(--allow-host "${2:?--allow-host needs a value}"); shift 2 ;;
+      *) die "serve-start accepts only --policy <run policy> and --allow-host <name>" ;;
+    esac
+  done
+  local seq out=$RUN_DIR/logs/serve.out
+  # A previous start's files must never be read as this start's.
+  rm -f "$RUN_DIR/logs/serve.out" "$RUN_DIR/logs/serve.err" "$RUN_DIR/logs/serve.pid" "$RUN_DIR/logs/serve.exit"
+  seq=$(next_seq)
+  { printf 'agent-reaper'; printf ' %q' "${args[@]}"; echo; } >"$EVIDENCE/$seq-serve.cmd"
+  env -i PATH=/usr/bin:/bin HOME="$RUN_HOME" XDG_CONFIG_HOME="$RUN_HOME/cfg" XDG_STATE_HOME="$RUN_HOME/state" \
+    /bin/sh -c '"$@" >"$0.out" 2>"$0.err" </dev/null & echo $! >"$0.pid"; wait $!; echo $? >"$0.exit"' \
+    "$RUN_DIR/logs/serve" "$BIN" "${args[@]}" </dev/null >/dev/null 2>&1 &
+  local pid="" addr=""
+  for _ in $(seq 1 200); do
+    [ -z "$pid" ] && [ -s "$RUN_DIR/logs/serve.pid" ] && pid=$(cat "$RUN_DIR/logs/serve.pid")
+    addr=$(sed -n 's|^agent-reaper dashboard listening on http://\(127\.0\.0\.1:[0-9][0-9]*\)/$|\1|p' "$out" 2>/dev/null || true)
+    [ -n "$addr" ] && break
+    [ -s "$RUN_DIR/logs/serve.exit" ] && break
+    sleep 0.1
+  done
+  cp "$out" "$EVIDENCE/$seq-serve.out" 2>/dev/null || : >"$EVIDENCE/$seq-serve.out"
+  cp "$RUN_DIR/logs/serve.err" "$EVIDENCE/$seq-serve.err" 2>/dev/null || :
+  if [ -z "$addr" ]; then
+    local code
+    code=$(cat "$RUN_DIR/logs/serve.exit" 2>/dev/null || echo "none")
+    echo "$code" >"$EVIDENCE/$seq-serve.exit"
+    cat "$EVIDENCE/$seq-serve.err" >&2
+    # Started but never reported its address: stop it, nothing outlives the drive.
+    if [ -n "$pid" ] && ps -o command= -p "$pid" 2>/dev/null | grep -qF "$BIN serve"; then
+      kill -INT "$pid" 2>/dev/null || true
+    fi
+    rm -f "$RUN_DIR/logs/serve.pid"
+    die "serve did not start (exit $code; evidence: $EVIDENCE/$seq-serve.*)"
+  fi
+  echo "$pid" >"$RUN_DIR/serve.pid"
+  ps -o lstart= -p "$pid" | sed 's/  */ /g' >"$RUN_DIR/serve.ident"
+  echo "$addr" >"$RUN_DIR/serve.addr"
+  echo "running" >"$EVIDENCE/$seq-serve.exit"
+  cat "$EVIDENCE/$seq-serve.out"
+  echo "serve: pid $pid on http://$addr/ (evidence: $EVIDENCE/$seq-serve.*)" >&2
+}
+
+serve_alive() {
+  [ -s "$RUN_DIR/serve.pid" ] || return 1
+  local pid
+  pid=$(cat "$RUN_DIR/serve.pid")
+  [ "$(ps -o lstart= -p "$pid" 2>/dev/null | sed 's/  */ /g')" = "$(cat "$RUN_DIR/serve.ident")" ]
+}
+
+# serve-stop: interrupt the run's serve (identity checked) and record its exit.
+cmd_serve_stop() {
+  load_run
+  serve_alive || die "no running serve in run $RUN"
+  local pid code
+  pid=$(cat "$RUN_DIR/serve.pid")
+  kill -INT "$pid"
+  for _ in $(seq 1 100); do [ -s "$RUN_DIR/logs/serve.exit" ] && break; sleep 0.1; done
+  code=$(cat "$RUN_DIR/logs/serve.exit" 2>/dev/null || echo "still running")
+  echo "serve pid $pid after SIGINT: exit $code" | tee -a "$EVIDENCE/dash.txt"
+  rm -f "$RUN_DIR/serve.pid"
+  [ "$code" = 0 ]
+}
+
+# dash_req <out-body> <out-headers> <curl args...>: one request to the run's
+# serve only (127.0.0.1); prints the HTTP status.
+dash_req() {
+  local body=$1 hdrs=$2; shift 2
+  curl -sS --max-time 20 --noproxy '*' -o "$body" -D "$hdrs" -w '%{http_code}' "$@"
+}
+
+# hidden <file>: the file with the session prefix replaced by <prefix>.
+hidden() {
+  local p
+  p=$(cat "$RUN_DIR/dash.prefix" 2>/dev/null || true)
+  if [ -n "$p" ]; then sed "s|/s/$p/|/s/<prefix>/|g" "$1"; else cat "$1"; fi
+}
+
+# fixture_rows <html>: the inventory rows (and the collection time) of this
+# run's live fixtures only; other host processes never reach the evidence.
+fixture_rows() {
+  local pids="" a
+  for a in $(fixture_pids); do live_fixture "$a" && pids="$pids $a"; done
+  awk -v pids="$pids" 'BEGIN { n = split(pids, a, " "); for (i = 1; i <= n; i++) k[a[i]] = 1 }
+    /<time class="collected"/ { print }
+    match($0, /<tr id="p-[0-9]+"/) { id = substr($0, RSTART + 10, RLENGTH - 11); keep = (id in k) }
+    keep { print }
+    /<\/tr>/ { keep = 0 }' "$1"
+}
+
+# dash login | get inventory | get process <label> | probe | logout
+cmd_dash() {
+  load_run
+  command -v curl >/dev/null || die "curl is required for dash"
+  serve_alive || die "no running serve in run $RUN (start it with serve-start)"
+  local addr url tmp b h code
+  addr=$(cat "$RUN_DIR/serve.addr")
+  [[ $addr =~ ^127\.0\.0\.1:[0-9]+$ ]] || die "refused: serve address $addr is not loopback"
+  url=http://$addr
+  tmp=$RUN_DIR/logs/dash; mkdir -p "$tmp"; b=$tmp/body; h=$tmp/hdrs
+  local log=$EVIDENCE/dash.txt
+  case ${1:-} in
+    login)
+      code=$(dash_req "$b" "$h" "$url/login")
+      local lc csrf
+      lc=$(tr -d '\r' <"$h" | sed -n 's/^[Ss]et-[Cc]ookie: agent_reaper_login=\([^;]*\).*/\1/p')
+      csrf=$(sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' "$b" | head -1)
+      [ "$code" = 200 ] && [ -n "$lc" ] && [ -n "$csrf" ] || die "login form: status $code"
+      # The token is read by curl straight from the token file; it is never
+      # printed, logged or kept in evidence.
+      code=$(dash_req "$b" "$h" -H "Origin: $url" -H "Cookie: agent_reaper_login=$lc" \
+        --data-urlencode "csrf=$csrf" --data-urlencode "token@$STATE_DIR/dashboard-token" "$url/login")
+      local loc set prefix sid
+      loc=$(tr -d '\r' <"$h" | sed -n 's/^[Ll]ocation: //p')
+      set=$(tr -d '\r' <"$h" | sed -n 's/^[Ss]et-[Cc]ookie: \(agent_reaper_session=.*\)/\1/p')
+      prefix=$(printf '%s' "$loc" | sed -n 's|^/s/\([A-Za-z0-9_-]\{43\}\)/$|\1|p')
+      sid=$(printf '%s' "$set" | sed -n 's/^agent_reaper_session=\([^;]*\);.*/\1/p')
+      [ "$code" = 303 ] && [ -n "$prefix" ] && [ -n "$sid" ] || die "login: status $code"
+      ( umask 077; printf '%s' "$sid" >"$RUN_DIR/dash.session"; printf '%s' "$prefix" >"$RUN_DIR/dash.prefix" )
+      {
+        echo "GET /login 200 (login form with CSRF field and agent_reaper_login cookie)"
+        echo "POST /login 303 Location /s/<prefix>/"
+        echo "session cookie attributes: $(printf '%s' "$set" | sed 's/^agent_reaper_session=[^;]*; *//; s|/s/[A-Za-z0-9_-]\{43\}/|/s/<prefix>/|')"
+      } | tee -a "$log"
+      ;;
+    get)
+      local sid prefix
+      sid=$(cat "$RUN_DIR/dash.session") prefix=$(cat "$RUN_DIR/dash.prefix")
+      local seq page=${2:-} o
+      seq=$(next_seq)
+      case $page in
+        inventory)
+          code=$(dash_req "$b" "$h" -H "Cookie: agent_reaper_session=$sid" "$url/s/$prefix/")
+          o=$EVIDENCE/$seq-dash-inventory.out
+          { echo "GET /s/<prefix>/ $code"; fixture_rows "$b" | hidden /dev/stdin; } >"$o" ;;
+        process)
+          local label=${3:?process needs a fixture label} pid ref
+          pid=$(cmd_pid "$label"); [ -n "$pid" ] && live_fixture "$pid" || die "refused: $label is not a live fixture of run $RUN"
+          dash_req "$b" "$h" -H "Cookie: agent_reaper_session=$sid" "$url/s/$prefix/" >/dev/null
+          ref=$(sed -n "s|.*href=\"/s/$prefix/process/\\($pid-[0-9]*\\)\".*|\\1|p" "$b" | head -1)
+          [ -n "$ref" ] || die "fixture $label (pid $pid) is not on the inventory page"
+          code=$(dash_req "$b" "$h" -H "Cookie: agent_reaper_session=$sid" "$url/s/$prefix/process/$ref")
+          o=$EVIDENCE/$seq-dash-process-$label.out
+          { echo "GET /s/<prefix>/process/$ref $code"; hidden "$b"; } >"$o" ;;
+        *) die "dash get inventory | get process <label>" ;;
+      esac
+      echo "dash get $page${3:+ $3} (GET over HTTP; rows reduced to this run's fixtures)" >"${o%.out}.cmd"
+      echo "$code" >"${o%.out}.exit"
+      cat "$o"
+      [ "$code" = 200 ]
+      ;;
+    probe)
+      # AP-5 refusals against the running binary; bodies must carry no rows.
+      local sid prefix csrf ok=1 name want got
+      sid=$(cat "$RUN_DIR/dash.session") prefix=$(cat "$RUN_DIR/dash.prefix")
+      dash_req "$b" "$h" -H "Cookie: agent_reaper_session=$sid" "$url/s/$prefix/" >/dev/null
+      csrf=$(sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' "$b" | head -1)
+      while IFS='|' read -r name want; do
+        case $name in
+          no-session) got=$(dash_req "$b" "$h" "$url/s/$prefix/") ;;
+          cookie-outside-prefix) got=$(dash_req "$b" "$h" -H "Cookie: agent_reaper_session=$sid" "$url/") ;;
+          bad-host) got=$(dash_req "$b" "$h" -H "Host: evil.example" -H "Cookie: agent_reaper_session=$sid" "$url/s/$prefix/") ;;
+          cross-origin-logout) got=$(dash_req "$b" "$h" -H "Origin: http://evil.example" -H "Cookie: agent_reaper_session=$sid" --data-urlencode "csrf=$csrf" "$url/s/$prefix/logout") ;;
+          missing-csrf-logout) got=$(dash_req "$b" "$h" -H "Origin: $url" -H "Cookie: agent_reaper_session=$sid" -d "x=1" "$url/s/$prefix/logout") ;;
+          cross-origin-login) got=$(dash_req "$b" "$h" -H "Origin: http://evil.example" --data-urlencode "token=x" "$url/login") ;;
+        esac
+        if [ "$got" = "$want" ] && ! grep -q '<tr id="p-' "$b"; then echo "probe $name: $got (want $want) ok"
+        else echo "probe $name: $got (want $want) FAIL"; ok=0; fi
+      done <<'PROBES' | tee -a "$log"
+no-session|401
+cookie-outside-prefix|401
+bad-host|421
+cross-origin-logout|403
+missing-csrf-logout|403
+cross-origin-login|403
+PROBES
+      grep -q 'FAIL' <(tail -6 "$log") && return 1 || return 0
+      ;;
+    logout)
+      local sid prefix csrf
+      sid=$(cat "$RUN_DIR/dash.session") prefix=$(cat "$RUN_DIR/dash.prefix")
+      dash_req "$b" "$h" -H "Cookie: agent_reaper_session=$sid" "$url/s/$prefix/" >/dev/null
+      csrf=$(sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' "$b" | head -1)
+      code=$(dash_req "$b" "$h" -H "Origin: $url" -H "Cookie: agent_reaper_session=$sid" --data-urlencode "csrf=$csrf" "$url/s/$prefix/logout")
+      local after
+      after=$(dash_req "$b" "$h" -H "Cookie: agent_reaper_session=$sid" "$url/s/$prefix/")
+      echo "POST /s/<prefix>/logout $code; the old session then gets $after" | tee -a "$log"
+      rm -f "$RUN_DIR/dash.session"
+      [ "$code" = 303 ] && [ "$after" = 401 ]
+      ;;
+    *) die "dash login | get inventory | get process <label> | probe | logout" ;;
+  esac
+}
+
 # sha256 <file>: the hex digest, with whichever tool the host has.
 sha256() {
   local d
@@ -677,6 +887,13 @@ cmd_cleanup() {
         fi
       done <"$RUN_DIR/fixtures.tsv"
     done
+    if serve_alive; then
+      local spid
+      spid=$(cat "$RUN_DIR/serve.pid")
+      kill -INT "$spid" 2>/dev/null || true
+      for _ in $(seq 1 50); do serve_alive || break; sleep 0.1; done
+      if serve_alive; then kill -KILL "$spid" 2>/dev/null || true; echo "serve pid $spid: KILL after INT"; else echo "serve pid $spid: stopped"; fi
+    fi
   } | tee "$EVIDENCE/cleanup.txt"
   rm -rf "$RUN_DIR"
   # `current` is left alone: deleting it could race with a parallel launch, and
@@ -696,7 +913,10 @@ case ${1:-help} in
   signals) shift; cmd_signals "$@" ;;
   state) shift; cmd_state "$@" ;;
   cleanup) shift; cmd_cleanup "$@" ;;
+  serve-start) shift; cmd_serve_start "$@" ;;
+  serve-stop) shift; cmd_serve_stop "$@" ;;
+  dash) shift; cmd_dash "$@" ;;
   evidence) load_run; echo "$EVIDENCE" ;;
-  help) sed -n '2,4p' "$0"; echo "commands: launch doctor cli fixture pid port guard-plan signals state cleanup evidence" ;;
+  help) sed -n '2,4p' "$0"; echo "commands: launch doctor cli fixture pid port guard-plan signals state serve-start dash serve-stop cleanup evidence" ;;
   *) echo "verify-reaper: unknown command: $1 (see 'verify-reaper help')" >&2; exit 2 ;;
 esac

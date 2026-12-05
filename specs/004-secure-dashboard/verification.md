@@ -122,14 +122,19 @@ implementation, and seen failing:
   this feature's spec, plan, research, data model, contract, quickstart and tasks (accurate,
   T001–T031 checked); `docs/spec-kit-feature-roadmap.md` (F04 status said "planned":
   corrected); `docs/decisions/decision-register.md` (DR-019, DR-020, DR-021 said "review
-  pending": corrected); the verification skill (`SKILL.md` said "There is no server":
-  corrected; the `features/` map and `scripts/verify-reaper` do not cover `serve`).
-- Verification skill decision: the commands, options, defaults and output it covers did not
-  change, so its existing map stays accurate. The dashboard's feature-map entry and live pass
-  (`/maintain-verification-skill`) are done after increment B, as `plan.md` schedules, so the
-  map covers every dashboard page once.
-- Remaining gaps: increment B (T032–T046), the aggregate acceptance (T047), the verification
-  skill's dashboard entry, and the F03 timing check above.
+  pending": corrected); the verification skill (did not cover `serve`: maintained, below).
+- Verification skill (DR-015): `/maintain-verification-skill` ran on this branch. The four
+  existing features were driven live (scan/explain, doctor, status/watch, plan/guard/apply/
+  audit) with no drift. Added `features/dashboard.md` and helper commands `serve-start`,
+  `dash` and `serve-stop` (`cli` refuses `serve`; `cleanup` stops a running server). Live
+  pass: start on `127.0.0.1:0`, login 303 to `/s/<prefix>/` with the scoped cookie,
+  inventory rows equal `scan --json` for three fixtures, explanation 200, six AP-5 probes as
+  required, logout then 401, SIGINT exit 0, state diff only `dashboard-token` and `lock`,
+  token absent from evidence, fixtures unsignalled. Two helper bugs found during the pass
+  were fixed and re-driven (a start that read stale files, and errexit on a not-yet-written
+  log). Increment B extends the entry with the status and audit pages.
+- Remaining gaps: increment B (T032–T046), the aggregate acceptance (T047), and the F03
+  timing check above.
 
 ### Not covered by increment A
 
