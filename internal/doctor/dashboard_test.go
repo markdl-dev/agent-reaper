@@ -164,4 +164,18 @@ func TestDoctorDashboardRow(t *testing.T) {
 	if c := row(pr); c.Status != Unavailable || !strings.Contains(c.Reason, "absolute") {
 		t.Errorf("relative state dir: %+v", c)
 	}
+
+	// An invalid policy: serve stops at start, so the row is unavailable
+	// (review B pass 8).
+	d = private()
+	bad := filepath.Join(t.TempDir(), "policy.toml")
+	if err := os.WriteFile(bad, []byte("version = 99\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pr = probes(t, "darwin")
+	pr.StateDir, pr.PolicyPath, pr.Explicit = d, bad, true
+	if c := row(pr); c.Status != Unavailable || !strings.Contains(c.Reason, "policy") {
+		t.Errorf("invalid policy: %+v", c)
+	}
 }
+

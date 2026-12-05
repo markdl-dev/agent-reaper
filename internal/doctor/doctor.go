@@ -162,10 +162,13 @@ func Run(ctx context.Context, pr Probes) []Capability {
 		add("privacy-protected-folders", Available, "no privacy-permission layer on "+pr.GOOS)
 	}
 
+	policyProblem := "" // why serve would stop at start because of its policy
 	switch p, err := policy.Load(pr.PolicyPath, pr.Explicit); {
 	case pr.PolicyPathErr != nil:
-		add("policy-file", Unavailable, "cannot determine the default policy location: "+pr.PolicyPathErr.Error())
+		policyProblem = "cannot determine the default policy location: " + pr.PolicyPathErr.Error()
+		add("policy-file", Unavailable, policyProblem)
 	case err != nil:
+		policyProblem = err.Error()
 		add("policy-file", Unavailable, err.Error())
 	case p.Source == "defaults":
 		add("policy-file", Available, "not present at "+pr.PolicyPath+"; built-in defaults in use")
@@ -190,7 +193,7 @@ func Run(ctx context.Context, pr Probes) []Capability {
 		add("dashboard", Unavailable, "state directory unknown: "+err.Error())
 		monitorCapabilities(ctx, pr, add, "")
 	} else {
-		dashboardCapability(add, d, pr.StateDir != "")
+		dashboardCapability(add, d, pr.StateDir != "", policyProblem)
 		if _, err := os.Lstat(d); pr.StateDir != "" && errors.Is(err, fs.ErrNotExist) {
 			// An explicit --state-dir is never created; plan refuses it.
 			add("state-dir", Unavailable, d+" does not exist (explicit --state-dir is never created)")
@@ -260,10 +263,15 @@ func dirCapability(pr Probes, add func(string, string, string), name, dir string
 }
 
 // dashboardCapability reports whether `serve` could start with these
-// settings (spec 004 FR-061): the state directory is private (or the default
+// settings (spec 004 FR-061): the policy loads, the state directory is
+// private (or the default
 // location can be created), the token file location is safe, and the default
 // listen address is allowed. It starts nothing and writes nothing.
-func dashboardCapability(add func(string, string, string), d string, explicit bool) {
+func dashboardCapability(add func(string, string, string), d string, explicit bool, policyProblem string) {
+	if policyProblem != "" {
+		add("dashboard", Unavailable, "serve would stop at start: policy: "+policyProblem)
+		return
+	}
 	if _, err := dashboard.ParseListen(dashboard.DefaultListen, nil); err != nil {
 		add("dashboard", Unavailable, "default listen address refused: "+err.Error())
 		return
