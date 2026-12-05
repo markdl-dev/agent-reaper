@@ -14,7 +14,6 @@ import (
 	"github.com/markdl-dev/agent-reaper/internal/dashboard"
 	"github.com/markdl-dev/agent-reaper/internal/policy"
 	"github.com/markdl-dev/agent-reaper/internal/proc"
-	"github.com/markdl-dev/agent-reaper/internal/redact"
 	"github.com/markdl-dev/agent-reaper/internal/state"
 )
 
@@ -85,14 +84,15 @@ func runServe(o *options, stdout, stderr io.Writer) int {
 	if err != nil {
 		return serveExit(stderr, err)
 	}
-	// The token file path is the operator's own state path: only the home
-	// directory is shortened, so the printed path stays usable. If these
-	// lines cannot be written, the operator cannot find the dashboard: stop
-	// instead of serving unseen.
+	// The token file path is redacted and sanitized like every other output
+	// (Principle VI): ordinary paths stay intact, secret-shaped segments and
+	// control characters do not reach the terminal. If these lines cannot be
+	// written, the operator cannot find the dashboard: stop instead of
+	// serving unseen.
 	msg := fmt.Sprintf("agent-reaper dashboard listening on %s\nlogin token file: %s\n"+
 		"the token works for one login until %s; restart serve for a new one\n"+
 		"read-only: no signals and no plans; the token file above is the only file it writes; press Ctrl-C to stop\n",
-		run.URL, redact.New(home).Path(run.TokenPath), run.ExpiresAt.UTC().Format(time.RFC3339))
+		run.URL, displayPath(run.TokenPath), run.ExpiresAt.UTC().Format(time.RFC3339))
 	if _, err := io.WriteString(stdout, msg); err != nil {
 		run.Close()
 		errOut(stderr, fmt.Errorf("cannot print the dashboard address: %w", err))

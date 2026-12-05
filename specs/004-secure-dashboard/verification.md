@@ -83,7 +83,8 @@ implementation, and seen failing:
   are absent from every page body, response header and the server's output. 4xx bodies and
   stderr do not echo a request marker sent in the path, query, header, Host, Origin and form.
   `TestPagesEscapeProcessData` shows markup in process names, arguments, evidence and policy
-  text is escaped.
+  text is escaped. `TestServeRedactsTokenPath`: a credential-shaped segment and a control
+  character in the state directory are not printed with the token-file path.
 - **Same data as the CLI** (FR-040, FR-041, FR-044, FR-045, SC-006, SC-008): e2e
   `TestDashboardInventoryMatchesScan` (orphan, multiplexer and secret-argv fixtures: verdict,
   harness, role, protection, user, reason, evidence codes and lineage equal `scan --json`;

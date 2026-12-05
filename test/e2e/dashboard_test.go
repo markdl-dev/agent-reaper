@@ -87,7 +87,9 @@ func (e *env) serve(args ...string) *served {
 		u, tk := urlLine.FindStringSubmatch(out), tokenLine.FindStringSubmatch(out)
 		if u != nil && tk != nil {
 			s.addr = u[1]
-			s.tokenPath = strings.Replace(tk[1], "~", e.home, 1)
+			// The printed path is redacted like all output (long temporary
+			// names may be masked), so use the state directory the test chose.
+			s.tokenPath = filepath.Join(e.stateDirOf(args), "dashboard-token")
 			return s
 		}
 		select {
@@ -98,6 +100,20 @@ func (e *env) serve(args ...string) *served {
 	}
 	e.t.Fatalf("serve did not report its address:\n%s\n%s", s.stdout.String(), s.stderr.String())
 	return nil
+}
+
+// stateDirOf is the state directory serve uses for args: --state-dir, or the
+// default location under the test HOME.
+func (e *env) stateDirOf(args []string) string {
+	for i, a := range args {
+		if a == "--state-dir" && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	if darwin() {
+		return filepath.Join(e.home, "Library", "Application Support", "agent-reaper")
+	}
+	return filepath.Join(e.home, "state", "agent-reaper")
 }
 
 // stop interrupts the server (it is this test's own child) and returns its
@@ -430,7 +446,7 @@ func TestServeTokenOnce(t *testing.T) {
 	if strings.Contains(s.stdout.String(), tok) || strings.Contains(s.stderr.String(), tok) {
 		t.Fatal("the token was printed")
 	}
-	if !strings.Contains(s.stdout.String(), filepath.Join(sd, "dashboard-token")) {
+	if !strings.Contains(s.stdout.String(), "login token file: ") || !strings.Contains(s.stdout.String(), "/dashboard-token\n") {
 		t.Errorf("token path not printed: %s", s.stdout.String())
 	}
 	fi, err := os.Lstat(s.tokenPath)
