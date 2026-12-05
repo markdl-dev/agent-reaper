@@ -37,6 +37,8 @@ func parsePages() (map[string]*template.Template, error) {
 var templateFuncs = template.FuncMap{
 	"timefmt":   func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
 	"timeexact": func(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) },
+	// audittime is the time format `audit` prints (milliseconds, UTC).
+	"audittime": func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05.000") },
 	// present is true for any value but nil, so a numeric 0 is still shown.
 	"present": func(v any) bool { return v != nil },
 }

@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/markdl-dev/agent-reaper/internal/dashboard"
 	"github.com/markdl-dev/agent-reaper/internal/execute"
 	"github.com/markdl-dev/agent-reaper/internal/monitor"
@@ -272,7 +274,11 @@ func dashboardCapability(add func(string, string, string), d string, explicit bo
 	case errors.Is(err, fs.ErrNotExist) && explicit:
 		add("dashboard", Unavailable, d+" does not exist (serve never creates an explicit --state-dir)")
 	case errors.Is(err, fs.ErrNotExist):
-		add("dashboard", Available, "the state directory is created privately at the first serve; "+listen)
+		if anc, err := creatableFrom(d); err != nil {
+			add("dashboard", Unavailable, d+" cannot be created: "+anc+": "+err.Error())
+		} else {
+			add("dashboard", Available, "the state directory is created privately at the first serve; "+listen)
+		}
 	case err != nil:
 		add("dashboard", Unavailable, d+": "+err.Error())
 	default:
@@ -285,6 +291,30 @@ func dashboardCapability(add func(string, string, string), d string, explicit bo
 		} else {
 			add("dashboard", Available, "the token file can be written privately in "+d+"; "+listen)
 		}
+	}
+}
+
+// creatableFrom finds the nearest existing ancestor of d and checks,
+// read-only (access(2)), that this user can create entries in it; a
+// read-only file system or missing permission fails. It returns that ancestor.
+func creatableFrom(d string) (string, error) {
+	p := d
+	for {
+		fi, err := os.Stat(p)
+		if err == nil {
+			if !fi.IsDir() {
+				return p, errors.New("not a directory")
+			}
+			return p, unix.Access(p, unix.W_OK|unix.X_OK)
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return p, err
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return p, err
+		}
+		p = parent
 	}
 }
 

@@ -304,7 +304,7 @@ func TestAuditDetailMatchesCLI(t *testing.T) {
 	exp := h.clock.now().Add(time.Hour)
 	m := &audit.Member{PID: 7, Comm: "node", Category: "orphans"}
 	recs := []audit.Record{
-		{Seq: 1, Time: h.clock.now(), Type: audit.TypePlanCreated, Plan: "p1", Digest: strings.Repeat("a", 64), Kind: audit.KindCleanup, Expires: &exp},
+		{Seq: 1, Time: h.clock.now().Add(123 * time.Millisecond), Type: audit.TypePlanCreated, Plan: "p1", Digest: strings.Repeat("a", 64), Kind: audit.KindCleanup, Expires: &exp},
 		{Seq: 2, Time: h.clock.now(), Type: audit.TypeOutcome, Plan: "p1", Member: m, Outcome: audit.OutcomeSkipped, Reason: "busy"},
 		{Seq: 3, Time: h.clock.now(), Type: audit.TypeApplyEnded, Plan: "p1", Counts: map[string]int{audit.OutcomeDone: 2}},
 		{Seq: 4, Time: h.clock.now(), Type: audit.TypeInterrupted, Plan: "p1", Missing: []int{7, 8}},
@@ -321,6 +321,10 @@ func TestAuditDetailMatchesCLI(t *testing.T) {
 	h.srv = srv
 	sc := h.login()
 	body := bodyOf(t, h.do(req{method: "GET", path: at(sc, "/audit"), cookies: []*http.Cookie{sc}}))
+	// Times keep audit's millisecond precision (review B pass 3).
+	if !strings.Contains(body, "2026-12-05 12:00:00.123") {
+		t.Error("audit time shown without milliseconds")
+	}
 	for _, r := range recs {
 		if want := html.EscapeString(report.AuditDetail(r)); want == "" || !strings.Contains(body, want) {
 			t.Errorf("record %d: detail %q missing", r.Seq, want)

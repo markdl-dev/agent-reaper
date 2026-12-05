@@ -13,7 +13,7 @@
 <tbody>
 {{range .Records}}<tr data-seq="{{.R.Seq}}" data-type="{{.R.Type}}">
 <td class="seq">{{.R.Seq}}</td>
-<td class="time">{{timefmt .R.Time}}</td>
+<td class="time">{{audittime .R.Time}}</td>
 <td class="user">{{if .R.User.Name}}{{.R.User.Name}}{{else}}uid {{.R.User.UID}}{{end}}</td>
 <td class="type">{{.R.Type}}</td>
 <td class="detail">{{.Detail}}</td>

@@ -126,4 +126,17 @@ func TestDoctorDashboardRow(t *testing.T) {
 	if c := row(pr); c.Status != Available {
 		t.Errorf("private lock: %+v", c)
 	}
+
+	// The default location absent and its nearest existing ancestor not
+	// writable: serve could not create it, so unavailable.
+	pr = probes(t, "darwin")
+	home := pr.Paths.Getenv("HOME")
+	if err := os.Chmod(home, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(home, 0o700)
+	if c := row(pr); c.Status != Unavailable || !strings.Contains(c.Reason, "cannot be created") {
+		t.Errorf("unwritable parent: %+v", c)
+	}
 }
+
