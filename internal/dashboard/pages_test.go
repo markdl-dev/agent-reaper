@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -339,5 +340,46 @@ func TestStatusShowsZeroValues(t *testing.T) {
 	body := w.Body.String()
 	if !strings.Contains(body, `<td class="value">0</td>`) || !strings.Contains(body, `<td class="threshold">0</td>`) {
 		t.Fatalf("zero value or threshold not shown")
+	}
+}
+
+// Review B pass 2: a ledger read that blocks is bounded by the collection
+// limit, and while it is still stuck no second read is started.
+func TestAuditReadBoundedByLimit(t *testing.T) {
+	old := collectionLimit
+	collectionLimit = 200 * time.Millisecond
+	defer func() { collectionLimit = old }()
+	release := make(chan struct{})
+	var reads atomic.Int32
+	h := &harness{t: t, clock: newClock(), token: mustToken(t)}
+	h.auth = NewAuth(h.token, h.clock.now)
+	srv, err := newServer(context.Background(), Config{
+		Listen:  ListenAddress{IP: netip.MustParseAddr("127.0.0.1"), Port: 7341, Kind: KindLoopback},
+		Collect: func(context.Context) (*classify.Result, error) { return fakeResult(h.clock.now()), nil },
+		ReadAudit: func() (*audit.Log, error) {
+			reads.Add(1)
+			<-release
+			return &audit.Log{}, nil
+		},
+		Now: h.clock.now,
+	}, h.auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv = srv
+	sc := h.login()
+	start := time.Now()
+	r := h.do(req{method: "GET", path: at(sc, "/audit"), cookies: []*http.Cookie{sc}})
+	if r.StatusCode != http.StatusServiceUnavailable || time.Since(start) > 2*time.Second {
+		t.Fatalf("blocked read: %d after %v", r.StatusCode, time.Since(start))
+	}
+	r = h.do(req{method: "GET", path: at(sc, "/audit"), cookies: []*http.Cookie{sc}})
+	if r.StatusCode != http.StatusServiceUnavailable || reads.Load() != 1 {
+		t.Fatalf("second request: %d, %d reads started", r.StatusCode, reads.Load())
+	}
+	close(release)
+	time.Sleep(50 * time.Millisecond)
+	if r := h.do(req{method: "GET", path: at(sc, "/audit"), cookies: []*http.Cookie{sc}}); r.StatusCode != 200 {
+		t.Fatalf("after the read finished: %d", r.StatusCode)
 	}
 }

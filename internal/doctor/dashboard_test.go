@@ -96,4 +96,34 @@ func TestDoctorDashboardRow(t *testing.T) {
 			t.Errorf("%s symlink: %+v", name, c)
 		}
 	}
+
+	// An existing lock file that serve's lock call would refuse: unavailable.
+	for name, mk := range map[string]func(string) error{
+		"symlink": func(p string) error { return os.Symlink(filepath.Join(t.TempDir(), "x"), p) },
+		"0644":    func(p string) error { return os.WriteFile(p, nil, 0o644) },
+		"dir":     func(p string) error { return os.Mkdir(p, 0o700) },
+	} {
+		d := private()
+		if err := mk(filepath.Join(d, "lock")); err != nil {
+			t.Fatal(err)
+		}
+		if name == "0644" {
+			_ = os.Chmod(filepath.Join(d, "lock"), 0o644)
+		}
+		pr = probes(t, "darwin")
+		pr.StateDir = d
+		if c := row(pr); c.Status != Unavailable {
+			t.Errorf("lock %s: %+v", name, c)
+		}
+	}
+	// A private lock file (left by any earlier command) is fine.
+	d = private()
+	if err := os.WriteFile(filepath.Join(d, "lock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pr = probes(t, "darwin")
+	pr.StateDir = d
+	if c := row(pr); c.Status != Available {
+		t.Errorf("private lock: %+v", c)
+	}
 }

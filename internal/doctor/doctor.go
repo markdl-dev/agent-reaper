@@ -280,10 +280,22 @@ func dashboardCapability(add func(string, string, string), d string, explicit bo
 			add("dashboard", Unavailable, err.Error())
 		} else if err := dashboard.CheckTokenEntries(d); err != nil {
 			add("dashboard", Unavailable, err.Error())
+		} else if err := checkExistingLock(d); err != nil {
+			add("dashboard", Unavailable, "state lock: "+err.Error())
 		} else {
 			add("dashboard", Available, "the token file can be written privately in "+d+"; "+listen)
 		}
 	}
+}
+
+// checkExistingLock applies the state lock's own rules (private regular file,
+// not a link) to an existing <state>/lock, read-only; an absent lock is fine.
+func checkExistingLock(d string) error {
+	p := filepath.Join(d, "lock")
+	if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return state.CheckPrivateFile(p)
 }
 
 // Write renders capabilities as a table and returns the first write error.

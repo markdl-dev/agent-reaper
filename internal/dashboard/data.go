@@ -7,10 +7,11 @@ import (
 )
 
 // Collection bounds (research R8).
-const (
-	reuseWindow     = 5 * time.Second
-	collectionLimit = 20 * time.Second // below the 30 s write timeout
-)
+const reuseWindow = 5 * time.Second
+
+// collectionLimit bounds each collection, below the 30 s write timeout (a
+// variable only so tests can shorten it).
+var collectionLimit = 20 * time.Second
 
 // cache is one data kind's shared collection (FR-053, FR-054): a request
 // reuses a result younger than ttl, joins the collection in flight, or starts

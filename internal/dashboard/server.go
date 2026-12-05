@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/audit"
@@ -69,6 +70,9 @@ type Server struct {
 	inv    *cache[*inventory]
 	st     *cache[*statusData]
 	au     *cache[*auditData]
+	// auditBusy is set while a ledger read runs; blocking file I/O cannot be
+	// cancelled, so at most one read is ever outstanding.
+	auditBusy atomic.Bool
 }
 
 func newServer(base context.Context, cfg Config, auth *Auth) (*Server, error) {
@@ -89,9 +93,35 @@ func newServer(base context.Context, cfg Config, auth *Auth) (*Server, error) {
 		return collectStatus(ctx, cfg.Status, cfg.Home)
 	})
 	s.au = newCache(base, reuseWindow, collectionLimit, now, func(ctx context.Context) (*auditData, error) {
-		return collectAudit(cfg.ReadAudit)
+		return s.readAuditBounded(ctx, cfg.ReadAudit)
 	})
 	return s, nil
+}
+
+// readAuditBounded runs the ledger read raced against ctx (the collection
+// limit), so a read stuck on slow storage cannot hold the shared collection
+// in flight forever. While an earlier read is still outstanding no new one
+// is started; the page then says the ledger is unavailable.
+func (s *Server) readAuditBounded(ctx context.Context, read func() (*audit.Log, error)) (*auditData, error) {
+	if !s.auditBusy.CompareAndSwap(false, true) {
+		return nil, errors.New("an earlier read of the audit ledger has not finished yet")
+	}
+	type result struct {
+		d   *auditData
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		d, err := collectAudit(read)
+		s.auditBusy.Store(false)
+		ch <- result{d, err}
+	}()
+	select {
+	case r := <-ch:
+		return r.d, r.err
+	case <-ctx.Done():
+		return nil, fmt.Errorf("reading the audit ledger did not finish in time (%v)", ctx.Err())
+	}
 }
 
 // setListen records the bound address; allowed hosts follow the bound port.
