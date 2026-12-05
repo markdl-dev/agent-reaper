@@ -613,21 +613,23 @@ cmd_guard_plan() {
 # (URL, redacted token-file path, expiry; never the token) is evidence.
 cmd_serve_start() {
   load_run
-  # One server per run: an atomic claim (mkdir) before anything is launched;
-  # released by serve-stop once the server is gone, or on a failed start.
-  mkdir "$RUN_DIR/serve.claim" 2>/dev/null || die "serve already started (or starting) in run $RUN; stop it with serve-stop first"
   local args=(serve --listen 127.0.0.1:0 --state-dir "$STATE_DIR") a
+  # Options are checked before the claim, so a bad option never leaves one.
   while [ $# -gt 0 ]; do
+    case $1 in --policy | --allow-host) [ $# -ge 2 ] || die "$1 needs a value" ;; esac
     case $1 in
       --policy)
         a=$(subst "${2:?--policy needs a value}")
-        case $a in "$RUN_DIR"/policy-*.toml) [ -f "$a" ] && [ ! -L "$a" ] || { rmdir "$RUN_DIR/serve.claim"; die "refused: no such run policy $a"; } ;;
-          *) rmdir "$RUN_DIR/serve.claim"; die "refused: --policy must be a run policy such as @REPORT_POLICY@" ;; esac
+        case $a in "$RUN_DIR"/policy-*.toml) [ -f "$a" ] && [ ! -L "$a" ] || die "refused: no such run policy $a" ;;
+          *) die "refused: --policy must be a run policy such as @REPORT_POLICY@" ;; esac
         args+=(--policy "$a"); shift 2 ;;
       --allow-host) args+=(--allow-host "${2:?--allow-host needs a value}"); shift 2 ;;
-      *) rmdir "$RUN_DIR/serve.claim"; die "serve-start accepts only --policy <run policy> and --allow-host <name>" ;;
+      *) die "serve-start accepts only --policy <run policy> and --allow-host <name>" ;;
     esac
   done
+  # One server per run: an atomic claim (mkdir) before anything is launched;
+  # released by serve-stop once the server is gone, or on a failed start.
+  mkdir "$RUN_DIR/serve.claim" 2>/dev/null || die "serve already started (or starting) in run $RUN; stop it with serve-stop first"
   local seq out=$RUN_DIR/logs/serve.out
   # A previous start's files must never be read as this start's.
   rm -f "$RUN_DIR/logs/serve.out" "$RUN_DIR/logs/serve.err" "$RUN_DIR/logs/serve.pid" "$RUN_DIR/logs/serve.exit"
@@ -714,11 +716,32 @@ cmd_serve_stop() {
   [ "$code" = 0 ] && [ "$how" = "${how% TERM*}" ]
 }
 
-# dash_req <out-body> <out-headers> <curl args...>: one request to the run's
-# serve only (127.0.0.1); prints the HTTP status.
+# dash_req <out-body> <out-headers> [-H <header>] [-d <data>]
+# [--data-urlencode <data>] <url>: one request to the run's serve only
+# (127.0.0.1); prints the HTTP status. Every option goes into a private
+# (0600) curl config file read with -K, so the session cookie, the secret
+# prefix and form tokens never appear in the process list (curl's argv).
 dash_req() {
-  local body=$1 hdrs=$2; shift 2
-  curl -sS --max-time 20 --noproxy '*' -o "$body" -D "$hdrs" -w '%{http_code}' "$@"
+  local body=$1 hdrs=$2 cfg q; shift 2
+  cfg=$RUN_DIR/logs/dash/req.cfg
+  q() { local v=${1//\\/\\\\}; printf '"%s"' "${v//\"/\\\"}"; }
+  ( umask 077
+    { echo "silent"; echo "show-error"; echo "max-time = 20"; echo 'noproxy = "*"'
+      echo "output = $(q "$body")"; echo "dump-header = $(q "$hdrs")"; echo 'write-out = "%{http_code}"'
+      while [ $# -gt 0 ]; do
+        case $1 in
+          -H) echo "header = $(q "$2")"; shift 2 ;;
+          -d) echo "data = $(q "$2")"; shift 2 ;;
+          --data-urlencode) echo "data-urlencode = $(q "$2")"; shift 2 ;;
+          http://127.0.0.1:*) echo "url = $(q "$1")"; shift ;;
+          *) echo "dash_req: unsupported option $1" >&2; exit 2 ;;
+        esac
+      done
+    } >"$cfg" )
+  curl -K "$cfg"
+  local rc=$?
+  rm -f "$cfg"
+  return $rc
 }
 
 # hidden <file>: the file with the session prefix replaced by <prefix> and
