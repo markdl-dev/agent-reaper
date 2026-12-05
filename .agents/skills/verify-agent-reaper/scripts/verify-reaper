@@ -795,7 +795,7 @@ dash_req() {
   cfg=$RUN_DIR/logs/dash/req.cfg
   q() { local v=${1//\\/\\\\}; printf '"%s"' "${v//\"/\\\"}"; }
   ( umask 077
-    { echo "silent"; echo "show-error"; echo "max-time = 20"; echo 'noproxy = "*"'
+    { echo "silent"; echo "show-error"; echo "max-time = 35"; echo 'noproxy = "*"'
       echo "output = $(q "$body")"; echo "dump-header = $(q "$hdrs")"; echo 'write-out = "%{http_code}"'
       while [ $# -gt 0 ]; do
         case $1 in
@@ -824,16 +824,25 @@ hidden() {
     ${p:+-e "s|/s/$p/|/s/<prefix>/|g"} "$1"
 }
 
-# fixture_rows <html>: the inventory rows (and the collection time) of this
-# run's live fixtures only; other host processes never reach the evidence.
-fixture_rows() {
+# live_keys: "<pid>:<start in microseconds>" of each live fixture.
+live_keys() {
   local pids="" a
   for a in $(fixture_pids); do live_fixture "$a" && pids="$pids $a"; done
-  awk -v pids="$pids" 'BEGIN { n = split(pids, a, " "); for (i = 1; i <= n; i++) k[a[i]] = 1 }
+  fixture_keys "$pids"
+}
+
+# fixture_rows <html>: the inventory rows (and the collection time) of this
+# run's live fixtures only, matched by full identity (pid and start time from
+# the row's /process/<pid>-<start ns> link), so a cached row of an earlier
+# process whose pid a fixture reused is never kept.
+fixture_rows() {
+  awk -v keys="$(live_keys)" 'BEGIN { n = split(keys, a, " "); for (i = 1; i <= n; i++) k[a[i]] = 1 }
     match($0, /<time class="collected"[^>]*>[^<]*<\/time>/) { print substr($0, RSTART, RLENGTH) }
-    match($0, /<tr id="p-[0-9]+"/) { id = substr($0, RSTART + 10, RLENGTH - 11); keep = (id in k) }
-    keep { print }
-    /<\/tr>/ { keep = 0 }' "$1"
+    /<tr id="p-[0-9]+"/ { inrow = 1; buf = ""; keep = 0 }
+    inrow { buf = buf $0 "\n"
+      if (match($0, /\/process\/[0-9]+-[0-9]+"/)) { r = substr($0, RSTART + 9, RLENGTH - 10); split(r, p, "-")
+        keep = ((p[1] ":" substr(p[2], 1, length(p[2]) - 3)) in k) } }
+    inrow && /<\/tr>/ { if (keep) printf "%s", buf; inrow = 0 }' "$1"
 }
 
 # dash login | get inventory | get process <label> | probe | logout
@@ -885,8 +894,12 @@ cmd_dash() {
           local label=${3:?process needs a fixture label} pid ref
           pid=$(cmd_pid "$label"); [ -n "$pid" ] && live_fixture "$pid" || die "refused: $label is not a live fixture of run $RUN"
           dash_req "$b" "$h" -H "Cookie: agent_reaper_session=$sid" "$url/s/$prefix/" >/dev/null
-          ref=$(sed -n "s|.*href=\"/s/$prefix/process/\\($pid-[0-9]*\\)\".*|\\1|p" "$b" | head -1)
-          [ -n "$ref" ] || die "fixture $label (pid $pid) is not on the inventory page"
+          # The row must carry the fixture's own start time, not only its pid.
+          local key
+          key=$(fixture_keys "$pid" | tr -d ' ')
+          ref=$(sed -n "s|.*href=\"/s/$prefix/process/\\($pid-[0-9]*\\)\".*|\\1|p" "$b" | while read -r r; do
+              n=${r#*-}; [ "$pid:${n%???}" = "$key" ] && { echo "$r"; break; }; done || true)
+          [ -n "$ref" ] || die "fixture $label (pid $pid, start $key) is not on the inventory page"
           code=$(dash_req "$b" "$h" -H "Cookie: agent_reaper_session=$sid" "$url/s/$prefix/process/$ref")
           o=$EVIDENCE/$seq-dash-process-$label.out
           # The fixture must still be the same process after the page was
@@ -1011,6 +1024,16 @@ cmd_signals() {
 cmd_cleanup() {
   load_run
   local pid ident label base deadline pass
+  # Coordinate with serve-start: take the claim, so no start can begin; if a
+  # start holds it, wait (up to 30 s) until it has recorded its server or
+  # released the claim.
+  if ! mkdir "$RUN_DIR/serve.claim" 2>/dev/null; then
+    for _ in $(seq 1 300); do
+      [ -s "$RUN_DIR/serve.pid" ] && break
+      mkdir "$RUN_DIR/serve.claim" 2>/dev/null && break
+      sleep 0.1
+    done
+  fi
   {
     echo "cleanup of run $RUN at $(date -u +%FT%TZ)"
     # There is no exact process handle in bash on macOS, so a signal goes by
