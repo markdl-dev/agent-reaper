@@ -86,6 +86,19 @@ func TestViewWithoutLockActiveWriter(t *testing.T) {
 	if err != nil || len(problems) != 0 || !inProgress {
 		t.Fatalf("growing ledger: problems %v, in progress %v, %v", problems, inProgress, err)
 	}
+	// Growth between the first two reads, anchor still pending on the third.
+	sizes := []int64{100, 200, 200}
+	i := 0
+	earlyGrowth := func() (*Log, error) { lg := &Log{Problems: transient, size: sizes[i]}; i++; return lg, nil }
+	if _, problems, inProgress, _ := ViewWithoutLock(earlyGrowth, time.Millisecond); len(problems) != 0 || !inProgress {
+		t.Fatalf("growth then pause: problems %v, in progress %v", problems, inProgress)
+	}
+	// A shrinking (truncated) ledger is damage, never an active writer.
+	size = 1000
+	shrinking := func() (*Log, error) { size -= 100; return &Log{Problems: transient, size: size}, nil }
+	if _, problems, inProgress, _ := ViewWithoutLock(shrinking, time.Millisecond); len(problems) == 0 || inProgress {
+		t.Fatalf("shrinking ledger: problems %v, in progress %v", problems, inProgress)
+	}
 	stable := func() (*Log, error) { return &Log{Problems: transient, size: 500}, nil }
 	_, problems, inProgress, err = ViewWithoutLock(stable, time.Millisecond)
 	if err != nil || len(problems) == 0 || inProgress {

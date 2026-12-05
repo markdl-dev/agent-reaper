@@ -54,14 +54,14 @@ func View(read func() (*Log, error), held func() bool, delay time.Duration) (*Lo
 func ViewWithoutLock(read func() (*Log, error), delay time.Duration) (*Log, []Problem, bool, error) {
 	const attempts = 3
 	var lg *Log
-	grew := false // the ledger changed size between the last two reads
+	grew := false // the ledger got strictly larger between any two reads
 	for i := 0; i < attempts; i++ {
 		prev := lg
 		var err error
 		if lg, err = read(); err != nil {
 			return nil, nil, false, err
 		}
-		grew = prev != nil && lg.size != prev.size
+		grew = grew || (prev != nil && lg.size > prev.size)
 		if lg.Intact() {
 			return lg, nil, false, nil
 		}

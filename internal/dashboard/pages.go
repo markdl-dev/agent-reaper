@@ -402,7 +402,13 @@ type auditView struct {
 // records per page (data-model AuditPage). An invalid page number is 400.
 func (s *Server) auditPage(w http.ResponseWriter, r *http.Request, sid string, sess Session) {
 	page := 1
-	if q, ok := r.URL.Query()["page"]; ok {
+	// ParseForm reports a malformed query (for example %ZZ) as an error;
+	// r.URL.Query() would silently drop the pair.
+	if err := r.ParseForm(); err != nil {
+		plain(w, http.StatusBadRequest, "bad request: malformed query")
+		return
+	}
+	if q, ok := r.Form["page"]; ok {
 		if len(q) != 1 || !digits(q[0]) || len(q[0]) > 7 {
 			plain(w, http.StatusBadRequest, "bad request: page must be a whole number from 1")
 			return

@@ -165,4 +165,3 @@ func TestDoctorDashboardRow(t *testing.T) {
 		t.Errorf("relative state dir: %+v", c)
 	}
 }
-

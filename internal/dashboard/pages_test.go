@@ -285,7 +285,7 @@ func TestAuditPaging(t *testing.T) {
 	if code, p4 := seqs("?page=4"); code != 200 || len(p4) != 0 {
 		t.Fatalf("page 4: %d, %d rows", code, len(p4))
 	}
-	for _, bad := range []string{"?page=0", "?page=-1", "?page=x", "?page=1&page=2", "?page=", "?page=12345678"} {
+	for _, bad := range []string{"?page=0", "?page=-1", "?page=x", "?page=1&page=2", "?page=", "?page=12345678", "?page=%ZZ", "?x=%ZZ&page=1"} {
 		if code, _ := seqs(bad); code != 400 {
 			t.Errorf("%s: %d", bad, code)
 		}
