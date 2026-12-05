@@ -330,6 +330,28 @@ func TestWriteTokenFileCancelledWhileWaiting(t *testing.T) {
 	}
 }
 
+// Review pass 8: an interrupt that arrives while a lock attempt is running
+// (here: right as it succeeds) releases the lock and writes nothing.
+func TestWriteTokenFileCancelledDuringLockAttempt(t *testing.T) {
+	d := privateDir(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	old := takeLock
+	takeLock = func(d *state.Dir) (*state.Lock, error) { cancel(); return d.Lock() }
+	defer func() { takeLock = old }()
+	_, err := WriteTokenFile(ctx, d, mustToken(t), time.Second)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("want context.Canceled, got %v", err)
+	}
+	if got := listing(t, d.Path); got != "lock -rw-------" {
+		t.Fatalf("written after cancellation: %s", got)
+	}
+	l, err := d.Lock()
+	if err != nil {
+		t.Fatalf("lock not released after cancellation: %v", err)
+	}
+	l.Release()
+}
+
 // Review pass 7: a failed session creation does not consume the token.
 func TestLoginRandomFailureKeepsToken(t *testing.T) {
 	tok := mustToken(t)

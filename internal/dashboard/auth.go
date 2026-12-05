@@ -48,7 +48,8 @@ var (
 	// failure).
 	currentUID = os.Getuid
 	syncToken  = state.FullSync
-	randRead   = rand.Read // seam for random-source failures
+	randRead   = rand.Read         // seam for random-source failures
+	takeLock   = (*state.Dir).Lock // seam for cancellation during a lock attempt
 
 	// ErrBadToken means the submitted token is wrong, used, expired or not
 	// this server's own.
@@ -100,6 +101,9 @@ func WriteTokenFile(ctx context.Context, d *state.Dir, token string, retry time.
 		return "", err
 	}
 	defer lock.Release()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 
 	dst := filepath.Join(d.Path, TokenFile)
 	tmp := filepath.Join(d.Path, tokenTemp)
@@ -151,7 +155,14 @@ func lockWithRetry(ctx context.Context, d *state.Dir, retry time.Duration) (*sta
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		l, err := d.Lock()
+		l, err := takeLock(d)
+		if cerr := ctx.Err(); cerr != nil {
+			// Interrupted during the attempt: give the lock back, write nothing.
+			if l != nil {
+				_ = l.Release()
+			}
+			return nil, cerr
+		}
 		if !errors.Is(err, state.ErrBusy) || !time.Now().Before(deadline) {
 			return l, err
 		}
