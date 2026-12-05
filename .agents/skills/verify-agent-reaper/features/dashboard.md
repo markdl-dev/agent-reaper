@@ -61,7 +61,8 @@ listener.
 
 ## Gotchas
 
-- One server per run; `serve-start` refuses a second until `serve-stop`.
+- One server per run: `serve-start` takes an atomic claim and refuses a second (even a concurrent one) until `serve-stop`.
+- Stored explanation pages withhold ancestry entries that are not this run's fixtures.
 - The token expires 10 minutes after start and works for one login: run `dash login` once per
   `serve-start`.
 - The busy-lock refusal (exit 6) and the listen refusals are covered by the Go end-to-end tests

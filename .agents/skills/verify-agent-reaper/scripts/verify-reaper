@@ -613,17 +613,19 @@ cmd_guard_plan() {
 # (URL, redacted token-file path, expiry; never the token) is evidence.
 cmd_serve_start() {
   load_run
-  [ ! -s "$RUN_DIR/serve.pid" ] || die "serve already started in run $RUN; stop it with serve-stop first"
+  # One server per run: an atomic claim (mkdir) before anything is launched;
+  # released by serve-stop once the server is gone, or on a failed start.
+  mkdir "$RUN_DIR/serve.claim" 2>/dev/null || die "serve already started (or starting) in run $RUN; stop it with serve-stop first"
   local args=(serve --listen 127.0.0.1:0 --state-dir "$STATE_DIR") a
   while [ $# -gt 0 ]; do
     case $1 in
       --policy)
         a=$(subst "${2:?--policy needs a value}")
-        case $a in "$RUN_DIR"/policy-*.toml) [ -f "$a" ] && [ ! -L "$a" ] || die "refused: no such run policy $a" ;;
-          *) die "refused: --policy must be a run policy such as @REPORT_POLICY@" ;; esac
+        case $a in "$RUN_DIR"/policy-*.toml) [ -f "$a" ] && [ ! -L "$a" ] || { rmdir "$RUN_DIR/serve.claim"; die "refused: no such run policy $a"; } ;;
+          *) rmdir "$RUN_DIR/serve.claim"; die "refused: --policy must be a run policy such as @REPORT_POLICY@" ;; esac
         args+=(--policy "$a"); shift 2 ;;
       --allow-host) args+=(--allow-host "${2:?--allow-host needs a value}"); shift 2 ;;
-      *) die "serve-start accepts only --policy <run policy> and --allow-host <name>" ;;
+      *) rmdir "$RUN_DIR/serve.claim"; die "serve-start accepts only --policy <run policy> and --allow-host <name>" ;;
     esac
   done
   local seq out=$RUN_DIR/logs/serve.out
@@ -654,6 +656,7 @@ cmd_serve_start() {
       kill -INT "$pid" 2>/dev/null || true
     fi
     rm -f "$RUN_DIR/logs/serve.pid"
+    rmdir "$RUN_DIR/serve.claim" 2>/dev/null || true
     die "serve did not start (exit $code; evidence: $EVIDENCE/$seq-serve.*)"
   fi
   # Identity: pid, start time and the full command line (the run's own binary
@@ -695,6 +698,7 @@ stop_serve() {
   done
   if serve_alive; then echo "serve pid $pid still running after$how; tracking kept"; return 1; fi
   rm -f "$RUN_DIR/serve.pid"
+  rmdir "$RUN_DIR/serve.claim" 2>/dev/null || true
   echo "serve pid $pid stopped after$how"
 }
 
@@ -791,7 +795,15 @@ cmd_dash() {
           [ -n "$ref" ] || die "fixture $label (pid $pid) is not on the inventory page"
           code=$(dash_req "$b" "$h" -H "Cookie: agent_reaper_session=$sid" "$url/s/$prefix/process/$ref")
           o=$EVIDENCE/$seq-dash-process-$label.out
-          { echo "GET /s/<prefix>/process/$ref $code"; hidden "$b"; } >"$o" ;;
+          # Ancestry entries that are not this run's fixtures (pid 1, shells,
+          # terminals) are withheld: no other host process reaches evidence.
+          local fpids="" x
+          for x in $(fixture_pids); do live_fixture "$x" && fpids="$fpids $x"; done
+          { echo "GET /s/<prefix>/process/$ref $code"; hidden "$b" | awk -v pids="$fpids" '
+              BEGIN { n = split(pids, a, " "); for (i = 1; i <= n; i++) k[a[i]] = 1 }
+              match($0, /<li data-pid="[0-9]+"/) { id = substr($0, RSTART + 14, RLENGTH - 15)
+                if (!(id in k)) { print "<li>[ancestor outside this run withheld]</li>"; next } }
+              { print }'; } >"$o" ;;
         *) die "dash get inventory | get process <label>" ;;
       esac
       echo "dash get $page${3:+ $3} (GET over HTTP; rows reduced to this run's fixtures)" >"${o%.out}.cmd"
