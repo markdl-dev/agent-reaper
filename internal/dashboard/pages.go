@@ -101,7 +101,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, sid string, sess 
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: loginCookie, Value: "", Path: "/login", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
-	sess, ok := s.auth.Session(id)
+	created, ok := s.auth.Session(id)
 	if !ok {
 		plain(w, http.StatusInternalServerError, "internal error")
 		return
@@ -109,8 +109,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, sid string, sess 
 	// The cookie is scoped to the session's secret prefix: browsers send
 	// cookies to every port of a host name, so a Path=/ cookie would reach
 	// any other service on 127.0.0.1 or localhost (DR-021).
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: id, Path: base(sess) + "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
-	w.Header().Set("Location", base(sess)+"/")
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: id, Path: base(created) + "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	w.Header().Set("Location", base(created)+"/")
 	w.WriteHeader(http.StatusSeeOther)
 }
 
