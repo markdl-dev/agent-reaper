@@ -127,6 +127,7 @@ type options struct {
 	escalate   string
 	listen     string
 	allowHosts []string
+	serve      *serveArgs // validated --listen/--allow-host
 	interval   *time.Duration
 	count      int
 	help       bool
@@ -337,6 +338,13 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	case "scan", "doctor", "status", "watch", "serve":
 		if len(o.positional) > 0 {
 			return usageErr(stderr, o.cmd+" takes no arguments")
+		}
+		if o.cmd == "serve" {
+			// --listen and --allow-host come first (contracts/serve.md),
+			// before anything that depends on the environment.
+			if code := validateServe(o, stderr); code != ExitOK {
+				return code
+			}
 		}
 	case "plan":
 		switch {

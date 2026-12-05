@@ -25,7 +25,16 @@ import (
 // lock (1 port in use, 6 lock busy, 5 unsafe token entries). It runs until
 // SIGINT or SIGTERM and exits 0. There is no option that enables actions or
 // disables a check (FR-005, FR-020).
-func runServe(o *options, stdout, stderr io.Writer) int {
+// serveArgs holds the validated --listen and --allow-host values.
+type serveArgs struct {
+	listen dashboard.ListenAddress
+	allow  []string
+}
+
+// validateServe checks --listen and --allow-host before the default policy
+// path or the state directory is resolved, so their exit codes (2, 5) never
+// depend on the environment.
+func validateServe(o *options, stderr io.Writer) int {
 	listen := dashboard.DefaultListen
 	if o.set["listen"] {
 		listen = o.listen
@@ -34,14 +43,25 @@ func runServe(o *options, stdout, stderr io.Writer) int {
 	if err != nil {
 		return serveExit(stderr, err)
 	}
-	var allow []string
+	sa := &serveArgs{listen: la}
 	for _, h := range o.allowHosts {
 		name, err := dashboard.ValidateAllowHost(h)
 		if err != nil {
 			return serveExit(stderr, err)
 		}
-		allow = append(allow, name)
+		sa.allow = append(sa.allow, name)
 	}
+	o.serve = sa
+	return ExitOK
+}
+
+func runServe(o *options, stdout, stderr io.Writer) int {
+	if o.serve == nil {
+		if code := validateServe(o, stderr); code != ExitOK {
+			return code
+		}
+	}
+	la, allow := o.serve.listen, o.serve.allow
 	pol, err := policy.Load(o.policy, o.policySet)
 	if err != nil {
 		errOut(stderr, err)
@@ -66,11 +86,18 @@ func runServe(o *options, stdout, stderr io.Writer) int {
 		return serveExit(stderr, err)
 	}
 	// The token file path is the operator's own state path: only the home
-	// directory is shortened, so the printed path stays usable.
-	fmt.Fprintf(stdout, "agent-reaper dashboard listening on %s\n", run.URL)
-	fmt.Fprintf(stdout, "login token file: %s\n", redact.New(home).Path(run.TokenPath))
-	fmt.Fprintf(stdout, "the token works for one login until %s; restart serve for a new one\n", run.ExpiresAt.UTC().Format(time.RFC3339))
-	fmt.Fprintln(stdout, "read-only: no signals and no plans; the token file above is the only file it writes; press Ctrl-C to stop")
+	// directory is shortened, so the printed path stays usable. If these
+	// lines cannot be written, the operator cannot find the dashboard: stop
+	// instead of serving unseen.
+	msg := fmt.Sprintf("agent-reaper dashboard listening on %s\nlogin token file: %s\n"+
+		"the token works for one login until %s; restart serve for a new one\n"+
+		"read-only: no signals and no plans; the token file above is the only file it writes; press Ctrl-C to stop\n",
+		run.URL, redact.New(home).Path(run.TokenPath), run.ExpiresAt.UTC().Format(time.RFC3339))
+	if _, err := io.WriteString(stdout, msg); err != nil {
+		run.Close()
+		errOut(stderr, fmt.Errorf("cannot print the dashboard address: %w", err))
+		return ExitRuntime
+	}
 	if err := run.Serve(ctx); err != nil {
 		errOut(stderr, err)
 		return ExitRuntime

@@ -169,6 +169,9 @@ func Start(base context.Context, cfg Config) (*Running, error) {
 	return &Running{URL: "http://" + bound.String() + "/", TokenPath: path, ExpiresAt: auth.TokenExpiresAt(), srv: srv, ln: ln}, nil
 }
 
+// Close stops listening without serving (used when start-up output fails).
+func (r *Running) Close() { _ = r.ln.Close() }
+
 // Serve answers requests until ctx ends, then stops listening and drops every
 // session (they live only in this process). It deletes nothing.
 func (r *Running) Serve(ctx context.Context) error {
