@@ -424,3 +424,15 @@ func TestStatusBoundedByLimit(t *testing.T) {
 	}
 	close(release)
 }
+
+// Review B pass 5: the in-progress note does not claim an incomplete line
+// (an active writer can be detected without one).
+func TestAuditInProgressWording(t *testing.T) {
+	h := newHarness(t)
+	w := httptest.NewRecorder()
+	h.srv.render(w, 200, "audit", view{Title: "Audit", Authed: true, Base: "/s/x", Data: auditView{InProgress: true, Page: 1, Pages: 1}})
+	body := w.Body.String()
+	if !strings.Contains(body, "possibly in progress") || strings.Contains(body, "incomplete") {
+		t.Fatalf("in-progress wording: %q", body)
+	}
+}

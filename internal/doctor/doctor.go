@@ -269,6 +269,10 @@ func dashboardCapability(add func(string, string, string), d string, explicit bo
 		return
 	}
 	listen := "default listen " + dashboard.DefaultListen + " allowed; serve not started"
+	if !filepath.IsAbs(d) {
+		add("dashboard", Unavailable, d+" is not an absolute path (serve refuses it)")
+		return
+	}
 	_, err := os.Lstat(d)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) && explicit:

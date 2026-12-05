@@ -157,4 +157,12 @@ func TestDoctorDashboardRow(t *testing.T) {
 	if c.Status != Unavailable || !strings.Contains(c.Reason, "read-only") {
 		t.Errorf("unwritable existing dir: %+v", c)
 	}
+
+	// A relative state directory is refused, as state.Open refuses it.
+	pr = probes(t, "darwin")
+	pr.StateDir = "relative/state"
+	if c := row(pr); c.Status != Unavailable || !strings.Contains(c.Reason, "absolute") {
+		t.Errorf("relative state dir: %+v", c)
+	}
 }
+

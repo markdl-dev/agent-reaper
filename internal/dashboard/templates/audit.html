@@ -2,7 +2,7 @@
 {{with .Data}}
 <h1>Audit</h1>
 <p class="meta">Read <time class="collected" datetime="{{timeexact .CollectedAt}}">{{timefmt .CollectedAt}}</time>. The same records as <code>agent-reaper audit</code>, newest first, 100 per page ({{.Total}} records; page {{.Page}} of {{.Pages}}). Read without the state lock.</p>
-{{if .InProgress}}<p class="notice">The last line of the ledger is incomplete: a write is possibly in progress. It is not damage; reload to see it once complete.</p>{{end}}
+{{if .InProgress}}<p class="notice">The ledger is being written right now: a write is possibly in progress. This is not damage; reload to see the newest records once it has finished.</p>{{end}}
 {{if .Problems}}<h2>Ledger problems</h2>
 <ul>{{range .Problems}}<li class="problem">line {{.Line}}: {{.Msg}}</li>
 {{end}}</ul>{{end}}
