@@ -679,7 +679,16 @@ cmd_serve_start() {
   # Identity: pid, start time and the full command line (the run's own binary
   # path), so a reused pid is never taken for this server.
   serve_ident "$pid" >"$RUN_DIR/serve.ident"
-  grep -qF "$BIN serve" "$RUN_DIR/serve.ident" || { kill -INT "$pid" 2>/dev/null || true; die "serve pid $pid could not be identified"; }
+  if ! grep -qF "$BIN serve" "$RUN_DIR/serve.ident"; then
+    # The pid is not (or no longer) the run's server: never signal it. The
+    # holder records the server's exit; release the claim once it has.
+    for _ in $(seq 1 50); do [ -s "$RUN_DIR/logs/serve.exit" ] && break; sleep 0.1; done
+    if [ -s "$RUN_DIR/logs/serve.exit" ]; then
+      rmdir "$RUN_DIR/serve.claim" 2>/dev/null || true
+      die "serve exited during start (exit $(cat "$RUN_DIR/logs/serve.exit")); nothing is running"
+    fi
+    die "serve pid $pid could not be identified; claim kept (run cleanup)"
+  fi
   echo "$pid" >"$RUN_DIR/serve.pid"
   echo "$addr" >"$RUN_DIR/serve.addr"
   echo "running" >"$EVIDENCE/$seq-serve.exit"
@@ -841,6 +850,14 @@ cmd_dash() {
           [ -n "$ref" ] || die "fixture $label (pid $pid) is not on the inventory page"
           code=$(dash_req "$b" "$h" -H "Cookie: agent_reaper_session=$sid" "$url/s/$prefix/process/$ref")
           o=$EVIDENCE/$seq-dash-process-$label.out
+          # The fixture must still be the same process after the page was
+          # collected; otherwise the page may describe a process that reused
+          # the pid, and it is never kept.
+          if ! live_fixture "$pid"; then
+            echo "(fixture $label changed identity during the request; page discarded)" >"$o"
+            echo "dash get process $label" >"${o%.out}.cmd"; echo "$code" >"${o%.out}.exit"
+            cat "$o"; return 1
+          fi
           # Ancestry entries that are not this run's fixtures (pid 1, shells,
           # terminals) are withheld: no other host process reaches evidence.
           local fpids="" x
