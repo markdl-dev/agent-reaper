@@ -39,7 +39,8 @@ Each entry records a decision, why, and the alternatives considered. Requirement
   1. check the state directory with the existing private-directory rules (creating it when
      absent);
   2. take the existing state lock (`state.Dir.Lock`, non-blocking), retrying for at most 2 s;
-     still busy → refuse to start (exit 1, "state lock busy"), nothing written;
+     still busy → refuse to start (exit 6, "state lock busy", as the existing CLI
+     uses for a busy lock), nothing written;
   3. `lstat` `dashboard-token` and `dashboard-token.tmp`: each must be absent or a regular,
      owner-owned file with one hard link, else refuse (exit 5); a valid leftover
      `dashboard-token.tmp` from an interrupted write is removed;
@@ -131,7 +132,9 @@ img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
 - **Collections:** one shared cache per data kind (inventory, status, audit). A request
   reuses a result younger than 5 seconds; otherwise it joins an in-flight collection or
   starts one (single flight). At most one collection per kind runs. Each uses the existing
-  collector budgets and the server's 60-second command context.
+  collector budgets under a server-owned context limited to 20 seconds (below the
+  30-second write timeout), not tied to any single request, so one client disconnecting
+  never cancels a collection other requests are waiting for.
 - **Rationale:** a refresh storm cannot start unbounded scans (SC-007).
 
 ## R9 — Read-only state access (FR-021, FR-046)
@@ -148,7 +151,8 @@ img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
 ## R10 — Page data and redaction (FR-030…FR-033, FR-040…FR-045)
 
 - **Decision:** pages render the existing report documents, which are already redacted and
-  shortened by the CLI code: `report.BuildDocument` (scan), `report.ToProcessJSON` (explain),
+  shortened by the CLI code: `report.BuildDocument` (scan), `report.BuildExplainDocument` (explain; exported from
+  `report.WriteExplainJSON` without output change),
   `report.Status` (status), and a new exported audit document builder extracted from
   `report.WriteAudit` (no output change for the CLI). Process pages use the reference
   `<pid>-<start time>` from the current inventory; anything else is 404.

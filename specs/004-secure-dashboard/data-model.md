@@ -1,14 +1,14 @@
 # Data Model: Secure Read-Only Dashboard (F04)
 
 All dashboard state is in memory except the token file (written once at start). Nothing here is persisted by the
-dashboard other than `dashboard-token`.
+dashboard other than `dashboard-token` (plus the private state directory and its `lock` file when they did not exist).
 
 ## ListenAddress
 
 | Field | Rules |
 | --- | --- |
 | `IP` | Literal IP. Loopback (`127.0.0.0/8`, `::1`), or inside `100.64.0.0/10` or `fd7a:115c:a1e0::/48` **and** assigned to a local interface at start. Anything else is refused (exit 5). |
-| `Port` | 1–65535. Default `7341`. |
+| `Port` | 0–65535. Default `7341`. `0` lets the system choose a free port (used by tests); the allowed hosts and printed URL use the bound port. |
 | `Kind` | `loopback` or `tailnet`. |
 
 Validation happens before any listener is created (FR-003, FR-004).
@@ -66,7 +66,7 @@ Limits: at most 16 sessions (oldest ended first). Ended by logout, expiry or ser
 | Kind | Source (existing code) | Reuse window |
 | --- | --- | --- |
 | `inventory` | `report.BuildDocument` over one collection + classification | 5 s, single flight |
-| `process` | `report.ToProcessJSON` from the same inventory collection, looked up by `ProcessRef` | inventory's |
+| `process` | `report.BuildExplainDocument` over the same inventory collection, looked up by `ProcessRef` | inventory's |
 | `status` | `report.Status` over `monitor.Status` (history read-only) | 5 s, single flight |
 | `audit` | new exported audit document builder (from `report.WriteAudit`), ledger read without lock probe | 5 s, single flight |
 
@@ -74,7 +74,8 @@ Every `PageData` carries `CollectedAt` and its availability states unchanged (FR
 
 ## ProcessRef
 
-`<pid>-<start time token>` from the current inventory document. A reference that is not in
+`<pid>-<start>` where `<start>` is the process start time from the current inventory
+document as decimal Unix nanoseconds. A reference that is not in
 the current inventory gives 404 (FR-045). A reference whose process changed identity shows
 "changed identity", as `explain` does.
 

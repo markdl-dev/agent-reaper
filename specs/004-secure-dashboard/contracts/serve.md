@@ -8,7 +8,8 @@ agent-reaper serve [--listen <ip:port>] [--allow-host <name>]... [--state-dir <d
 
 - Foreground; stops on interrupt (SIGINT/SIGTERM): stops listening, ends sessions, exits 0.
 - Prints, to stdout, one line each: the URL it listens on (`http://127.0.0.1:7341/`), the
-  token file path, the token expiry. Never the token.
+  token file path, the token expiry. Never the token. With port `0` the system picks a free
+  port; the printed URL and the allowed hosts use the port actually bound.
 - There is no `--allow-actions` and no option that disables a check (FR-005, FR-020).
 
 Exit codes (existing table):
@@ -16,10 +17,11 @@ Exit codes (existing table):
 | Code | When |
 | --- | --- |
 | 0 | stopped by interrupt |
-| 1 | runtime error (port in use, listener failure, state lock still busy after 2 s at start) |
-| 2 | usage error (bad flag, invalid `--allow-host`, malformed `--listen`) |
+| 1 | runtime error (port in use, listener failure) |
+| 2 | usage error (bad flag, invalid `--allow-host`, `--listen` not of the form `<host>:<port>` or a port outside 0–65535) |
 | 4 | policy invalid |
-| 5 | refused: listen address not allowed; tailnet interfaces unknown for a non-loopback address; state directory not private; token file or `dashboard-token.tmp` is a link, not a regular file, not owned by the user, or multiply linked |
+| 6 | busy: the state lock was still held by another command after 2 s at start; nothing written |
+| 5 | refused: listen address not allowed (including a well-formed `<host>:<port>` whose host is not a literal IP); tailnet interfaces unknown for a non-loopback address; state directory not private; token file or `dashboard-token.tmp` is a link, not a regular file, not owned by the user, or multiply linked |
 
 ## HTTP routes
 
@@ -27,7 +29,7 @@ Exit codes (existing table):
 | --- | --- | --- | --- |
 | GET | `/login` | none | login form (CSRF field, sets `agent_reaper_login`) |
 | POST | `/login` | Origin + login CSRF | success: sets `agent_reaper_session`, 303 to `/`; bad token: 401 with form; rate-limited: 429 |
-| POST | `/logout` | session + Origin + session CSRF | 303 to `/login`; session ended |
+| POST | `/logout` | session + Origin + session CSRF | 303 to `/login`; session ended; without a valid session the CSRF field cannot be validated: 403 |
 | GET | `/` | session | process inventory |
 | GET | `/process/<pid>-<start>` | session | explanation; unknown reference 404 |
 | GET | `/status` | session | resources, alert states, history summary |

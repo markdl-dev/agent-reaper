@@ -125,8 +125,9 @@ B only adds read-only pages and documentation behind the same envelope.
 - **Requirements:** FR-001…FR-023, FR-030…FR-033, FR-040, FR-041, FR-044, FR-045, FR-047,
   FR-050…FR-055; SC-001…SC-005, SC-006 (inventory, explanation), SC-007, SC-008 (those pages),
   SC-009.
-- **Seams:** `internal/dashboard` (all files), `internal/cli` (`serve`), `test/lint`
-  (`netAllowed` for `listen.go` and `server.go`, no outbound client), `test/e2e`.
+- **Seams:** `internal/dashboard` (all files), `internal/cli` (`serve`), `internal/report`
+  (export the explain document builder; CLI output unchanged), `test/lint` (`netAllowed` for
+  `listen.go`, `server.go`, `guard.go` and `pages.go`; no outbound client), `test/e2e`.
 - **Base and dependencies:** `main` with constitution v1.4.0 (`d768e95` or later). No dependency on B.
 - **Tests:** unit (listen validation, token, sessions, limiter, CSRF, headers, single flight),
   e2e AP-5 against the built binary, read-only tree snapshots, fixture signal logs, redaction

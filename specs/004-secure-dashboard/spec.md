@@ -216,7 +216,7 @@ uses. A live tailnet check is optional and recorded as unverified when no tailne
   it (see Assumptions).
 - The port is in use: `serve` exits with a clear error.
 - The state lock is held by another command at start (for example `watch` recording or
-  `apply` running): `serve` retries briefly, then exits with "state lock busy" (exit 1)
+  `apply` running): `serve` retries briefly, then exits with "state lock busy" (exit 6, as other commands do)
   without writing a token.
 - A request with an absolute-form target, an over-long header or body, or a slow client: it is
   refused or times out within the limits.
