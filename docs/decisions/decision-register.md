@@ -50,6 +50,7 @@ resolution arguments live with each review.
 | DR-018 | 2026-12-04 | doctor (F01 code; found in F03 T056) | Bounded macOS privacy-permission check: a child process with a time limit; a timeout reports access unknown | Recommendation approved | verified (PR #32) | n/a |
 | DR-019 | 2026-12-05 | F04 / governance | Narrow private dashboard-authentication write exception (constitution v1.4.0) | Recommendation approved | approved; amendment merged (PR #34); implemented and tested in F04 increment A (review pending) | cleared |
 | DR-020 | 2026-12-05 | F04 increment A | Dashboard request-head limits: 16 KiB parsed in the handler, 68 KiB raw backstop in the Go standard library | Owner choice (review convergence stop) | implemented; review pending | n/a |
+| DR-021 | 2026-12-05 | F04 increment A | Session cookie scoped to a secret per-session path so other local services never receive it | Delegated pre-v1 security-contract choice | implemented; review pending | n/a |
 
 ## Entries
 
@@ -647,3 +648,30 @@ resolution arguments live with each review.
   review and exact-head CI before merge.
 - **Revisit if:** the standard library offers a hook for its own error responses, or the raw
   backstop is shown to allow a material resource problem.
+
+### DR-021 — Session cookie scoped to a secret per-session path
+
+- **Trigger:** F04 increment A review pass 6 (P1). Browsers match cookies by host name and
+  ignore the port, so the dashboard's `Path=/` session cookie would also be sent to any other
+  service the user opens on `127.0.0.1` or `localhost` (for example an agent's dev server),
+  which could replay it with an allowed Host and read the dashboard.
+- **Decision:** each session gets a second random value, its path prefix (32 bytes,
+  base64url). Login redirects to `/s/<prefix>/`; the cookie is `Path=/s/<prefix>/`; every
+  authenticated page and logout live under that prefix, and a session is accepted only there
+  (constant-time comparison). `/` and other paths are unauthenticated (login page, 401).
+- **Alternatives:** `__Host-` cookie prefix (requires `Secure`, unusable on plain loopback
+  HTTP); a per-port cookie name (still sent to every port); a distinct loopback address per
+  dashboard (not portable: macOS configures only `127.0.0.1` by default); a token in the URL
+  without a cookie (rejected earlier: history and logs would hold a full credential).
+- **Implications:** a sibling service never receives the cookie because the browser only
+  sends it for the secret path, which never leaves the dashboard (no other-origin links,
+  `Referrer-Policy: no-referrer`). The prefix is visible in the address bar and history but is
+  not a credential on its own. Bookmarks of authenticated pages stop working after the session
+  ends. No exposure, permission or dependency change; increment B's pages use the same prefix.
+- **Authority:** delegated bounded pre-v1 security-contract choice (narrows exposure); recorded
+  here.
+- **Verification:** `TestSessionBoundToSecretPrefix`, AP-5 "cookie outside prefix" (e2e), the
+  existing session and CSRF tests under the prefix; fresh independent full review and
+  exact-head CI before merge.
+- **Revisit if:** the dashboard gains TLS on loopback (then `__Host-` with `Secure` is
+  possible), or browsers start scoping cookies by port.

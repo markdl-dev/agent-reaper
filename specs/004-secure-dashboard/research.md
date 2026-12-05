@@ -68,7 +68,17 @@ Each entry records a decision, why, and the alternatives considered. Requirement
 - **Decision:** in-memory map from a SHA-256 of a 32-byte random session ID to a session (CSRF
   token, created, last seen). Idle expiry 30 minutes, total lifetime 12 hours, at most 16
   sessions (oldest ended first). Cookie `agent_reaper_session`: `HttpOnly`,
-  `SameSite=Strict`, `Path=/`, no `Domain`, no `Max-Age` (session cookie).
+  `SameSite=Strict`, no `Domain`, no `Max-Age` (session cookie), and
+  `Path=/s/<prefix>/`, where `<prefix>` is a second 32-byte random value per session.
+  Authenticated pages live only under that prefix and a session is accepted only there.
+- **Port isolation (DR-021):** browsers ignore ports when matching cookies, so a `Path=/`
+  cookie would also be sent to any other service on the same host name (for example a dev
+  server on `localhost:3000`), which could replay it. The `__Host-` prefix needs `Secure`
+  and so cannot be used on plain loopback HTTP; a per-port cookie name is still sent to every
+  port. Scoping the cookie to a secret path means the browser sends it only when it requests
+  that path, which other services never see (no other-origin links, `Referrer-Policy:
+  no-referrer`). The prefix appears in the address bar and history; it is not a credential
+  on its own (the cookie is still required).
 - **Secure flag:** not set. On loopback the server speaks plain HTTP, and browsers would not
   send a `Secure` cookie back. Behind `tailscale serve` the browser connection is HTTPS but the
   server cannot know that without trusting a forwarded header. The cookie is still confined to

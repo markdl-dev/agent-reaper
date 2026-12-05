@@ -109,6 +109,9 @@ func bodyOf(t *testing.T, r *http.Response) string {
 	return string(b)
 }
 
+// at returns path p under the session's secret prefix (its cookie path).
+func at(sc *http.Cookie, p string) string { return strings.TrimSuffix(sc.Path, "/") + p }
+
 func cookie(r *http.Response, name string) *http.Cookie {
 	for _, c := range r.Cookies() {
 		if c.Name == name {
@@ -183,7 +186,7 @@ func TestGuardHeadersEverywhere(t *testing.T) {
 		"421":         {method: "GET", path: "/", host: "evil.example:7341"},
 		"405":         {method: "PUT", path: "/"},
 		"403":         {method: "POST", path: "/login"},
-		"404-authed":  {method: "GET", path: "/nope", cookies: []*http.Cookie{sc}},
+		"404-authed":  {method: "GET", path: at(sc, "/nope"), cookies: []*http.Cookie{sc}},
 		"404-unauth":  {method: "GET", path: "/nope"},
 		"head-static": {method: "HEAD", path: "/static/style.css"},
 	} {
@@ -198,11 +201,11 @@ func TestGuardHostFirst(t *testing.T) {
 	for _, host := range []string{"evil.example:7341", "127.0.0.1", "127.0.0.1:7342", "localhost", "[::1]:7341", "attacker.localhost:7341"} {
 		for _, r := range []req{
 			{method: "GET", path: "/"},
-			{method: "GET", path: "/", cookies: []*http.Cookie{sc}},
+			{method: "GET", path: at(sc, "/"), cookies: []*http.Cookie{sc}},
 			{method: "GET", path: "/login"},
 			{method: "GET", path: "/static/style.css"},
 			{method: "POST", path: "/login", origin: "http://" + host},
-			{method: "POST", path: "/logout", origin: "http://" + host, cookies: []*http.Cookie{sc}},
+			{method: "POST", path: at(sc, "/logout"), origin: "http://" + host, cookies: []*http.Cookie{sc}},
 			{method: "PUT", path: "/x"},
 		} {
 			r.host = host
@@ -228,9 +231,9 @@ func TestGuardMethods(t *testing.T) {
 	sc := h.login()
 	for _, r := range []req{
 		{method: "PUT", path: "/"}, {method: "DELETE", path: "/login"}, {method: "POST", path: "/"},
-		{method: "GET", path: "/logout", cookies: []*http.Cookie{sc}}, {method: "PATCH", path: "/static/style.css"},
+		{method: "GET", path: at(sc, "/logout"), cookies: []*http.Cookie{sc}}, {method: "PATCH", path: "/static/style.css"},
 		{method: "POST", path: "/static/style.css", origin: testOrigin}, {method: "OPTIONS", path: "/login"},
-		{method: "POST", path: "/process/4242-1", origin: testOrigin, cookies: []*http.Cookie{sc}},
+		{method: "POST", path: at(sc, "/process/4242-1"), origin: testOrigin, cookies: []*http.Cookie{sc}},
 	} {
 		if resp := h.do(r); resp.StatusCode != http.StatusMethodNotAllowed {
 			t.Errorf("%s %s: %d", r.method, r.path, resp.StatusCode)
@@ -277,11 +280,11 @@ func TestGuardOriginAndCSRF(t *testing.T) {
 	// Logout: Origin and the session's CSRF token are both required.
 	s, _ := h.auth.Session(sc.Value)
 	for name, r := range map[string]req{
-		"no origin":      {method: "POST", path: "/logout", form: url.Values{"csrf": {s.CSRF}}, cookies: []*http.Cookie{sc}},
-		"foreign origin": {method: "POST", path: "/logout", origin: "http://evil.example", form: url.Values{"csrf": {s.CSRF}}, cookies: []*http.Cookie{sc}},
-		"no csrf":        {method: "POST", path: "/logout", origin: testOrigin, cookies: []*http.Cookie{sc}},
-		"wrong csrf":     {method: "POST", path: "/logout", origin: testOrigin, form: url.Values{"csrf": {csrf}}, cookies: []*http.Cookie{sc}},
-		"no session":     {method: "POST", path: "/logout", origin: testOrigin, form: url.Values{"csrf": {s.CSRF}}},
+		"no origin":      {method: "POST", path: at(sc, "/logout"), form: url.Values{"csrf": {s.CSRF}}, cookies: []*http.Cookie{sc}},
+		"foreign origin": {method: "POST", path: at(sc, "/logout"), origin: "http://evil.example", form: url.Values{"csrf": {s.CSRF}}, cookies: []*http.Cookie{sc}},
+		"no csrf":        {method: "POST", path: at(sc, "/logout"), origin: testOrigin, cookies: []*http.Cookie{sc}},
+		"wrong csrf":     {method: "POST", path: at(sc, "/logout"), origin: testOrigin, form: url.Values{"csrf": {csrf}}, cookies: []*http.Cookie{sc}},
+		"no session":     {method: "POST", path: at(sc, "/logout"), origin: testOrigin, form: url.Values{"csrf": {s.CSRF}}},
 	} {
 		if resp := h.do(r); resp.StatusCode != http.StatusForbidden {
 			t.Errorf("logout %s: %d", name, resp.StatusCode)
@@ -290,7 +293,7 @@ func TestGuardOriginAndCSRF(t *testing.T) {
 	if _, ok := h.auth.Session(sc.Value); !ok {
 		t.Fatal("a refused logout ended the session")
 	}
-	resp := h.do(req{method: "POST", path: "/logout", origin: testOrigin, form: url.Values{"csrf": {s.CSRF}}, cookies: []*http.Cookie{sc}})
+	resp := h.do(req{method: "POST", path: at(sc, "/logout"), origin: testOrigin, form: url.Values{"csrf": {s.CSRF}}, cookies: []*http.Cookie{sc}})
 	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/login" {
 		t.Fatalf("logout: %d %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
@@ -335,8 +338,8 @@ func TestGuardOrder(t *testing.T) {
 	}{
 		"host before method":    {req{method: "PUT", path: "/", host: "evil.example:7341"}, 421},
 		"method before origin":  {req{method: "PUT", path: "/", origin: "http://evil.example"}, 405},
-		"origin before session": {req{method: "POST", path: "/logout", origin: "http://evil.example"}, 403},
-		"csrf before session":   {req{method: "POST", path: "/logout", origin: testOrigin}, 403},
+		"origin before session": {req{method: "POST", path: "/s/" + strings.Repeat("A", 43) + "/logout", origin: "http://evil.example"}, 403},
+		"csrf before session":   {req{method: "POST", path: "/s/" + strings.Repeat("A", 43) + "/logout", origin: testOrigin}, 403},
 		"session for GET":       {req{method: "GET", path: "/", origin: "http://evil.example"}, 401},
 	} {
 		if resp := h.do(c.r); resp.StatusCode != c.want {
@@ -353,7 +356,7 @@ func TestLoginCookies(t *testing.T) {
 		t.Errorf("login cookie attributes: %+v", lc)
 	}
 	sc := h.login()
-	if !sc.HttpOnly || sc.SameSite != http.SameSiteStrictMode || sc.Path != "/" || sc.Domain != "" || sc.MaxAge != 0 || sc.Secure {
+	if !sc.HttpOnly || sc.SameSite != http.SameSiteStrictMode || !strings.HasPrefix(sc.Path, "/s/") || sc.Domain != "" || sc.MaxAge != 0 || sc.Secure {
 		t.Errorf("session cookie attributes: %+v", sc)
 	}
 	// Bad token: 401 with the form; rate limit: 429.
@@ -368,5 +371,52 @@ func TestLoginCookies(t *testing.T) {
 	r := h.do(req{method: "POST", path: "/login", origin: testOrigin, form: url.Values{"csrf": {csrf}, "token": {"wrong"}}, cookies: []*http.Cookie{lc2}})
 	if r.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("rate limit: %d", r.StatusCode)
+	}
+}
+
+// Review pass 6 (P1): browsers send cookies to every port of a host name, so
+// the session cookie is scoped to a random secret path prefix and accepted
+// only there; a sibling service that receives no such path never gets it,
+// and a cookie replayed elsewhere is refused.
+func TestSessionBoundToSecretPrefix(t *testing.T) {
+	h := newHarness(t)
+	csrf, lc := h.loginForm()
+	r := h.do(req{method: "POST", path: "/login", origin: testOrigin, form: url.Values{"csrf": {csrf}, "token": {h.token}}, cookies: []*http.Cookie{lc}})
+	sc := cookie(r, sessionCookie)
+	loc := r.Header.Get("Location")
+	m := regexp.MustCompile(`^/s/([A-Za-z0-9_-]{43})/$`).FindStringSubmatch(loc)
+	if r.StatusCode != http.StatusSeeOther || sc == nil || m == nil {
+		t.Fatalf("login: %d, Location %q", r.StatusCode, loc)
+	}
+	if sc.Path != loc {
+		t.Fatalf("session cookie path %q, want the secret prefix %q", sc.Path, loc)
+	}
+	other, _ := h.auth.newSession()
+	otherSess, _ := h.auth.Session(other)
+	for name, p := range map[string]string{
+		"root": "/", "process": "/process/1-1", "other prefix": "/s/" + otherSess.Prefix + "/",
+		"forged prefix": "/s/" + strings.Repeat("A", 43) + "/", "short prefix": "/s/x/",
+	} {
+		if resp := h.do(req{method: "GET", path: p, cookies: []*http.Cookie{sc}}); resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s (%s): %d, want 401", name, p, resp.StatusCode)
+		}
+	}
+	if resp := h.do(req{method: "GET", path: loc + "nope", cookies: []*http.Cookie{sc}}); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("unknown page under the prefix: %d", resp.StatusCode)
+	}
+	if resp := h.do(req{method: "GET", path: loc, cookies: []*http.Cookie{sc}}); resp.StatusCode == http.StatusUnauthorized {
+		t.Errorf("own prefix refused")
+	}
+	// Logout lives under the prefix too; another prefix cannot end it.
+	s, _ := h.auth.Session(sc.Value)
+	if resp := h.do(req{method: "POST", path: "/s/" + otherSess.Prefix + "/logout", origin: testOrigin, form: url.Values{"csrf": {s.CSRF}}, cookies: []*http.Cookie{sc}}); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("logout on another prefix: %d", resp.StatusCode)
+	}
+	resp := h.do(req{method: "POST", path: loc + "logout", origin: testOrigin, form: url.Values{"csrf": {s.CSRF}}, cookies: []*http.Cookie{sc}})
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("logout: %d", resp.StatusCode)
+	}
+	if c := cookie(resp, sessionCookie); c == nil || c.Path != loc || c.MaxAge >= 0 {
+		t.Errorf("logout did not clear the scoped cookie: %+v", c)
 	}
 }

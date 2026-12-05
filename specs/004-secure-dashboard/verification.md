@@ -57,6 +57,10 @@ implementation, and seen failing:
   `equalSecret` (AST check). E2e `TestServeTokenOnce`: the token is never printed, the file
   is 0600, the session cookie is `HttpOnly; SameSite=Strict` without `Domain` or `Max-Age`,
   reuse fails, a restart replaces the token and the old one fails, logout ends the session.
+  `TestSessionBoundToSecretPrefix` (DR-021): the cookie path is the session's secret prefix;
+  the cookie replayed at `/`, another session's prefix, a forged or short prefix gets 401;
+  logout on another prefix is refused; logout clears the scoped cookie. AP-5 adds the cookie
+  replayed outside its prefix (401).
 - **AP-5** (SC-001): e2e `TestServeAP5` against the built binary: no or forged session 401;
   foreign or rebinding Host 421 (with or without a session); cross-origin login and logout
   403; missing or wrong CSRF 403. No refused body carries host data, the token or a session

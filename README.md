@@ -60,8 +60,10 @@ token to `dashboard-token` in the private state directory (mode 0600) and prints
 path, never the token. The printed path is redacted like all other output, so a
 secret-shaped path segment shows as `[REDACTED]`; the file is always `dashboard-token` in the
 state directory. Paste the token into the login page: it works for one login within
-10 minutes; restart `serve` for a new one. The session cookie is `HttpOnly` and
-`SameSite=Strict`; sessions live only in memory.
+10 minutes; restart `serve` for a new one. After login the pages live under a random
+per-session path (`/s/<prefix>/`); the session cookie is `HttpOnly`, `SameSite=Strict` and
+scoped to that path, so other services on `127.0.0.1` or `localhost` never receive it.
+Sessions live only in memory.
 
 The dashboard shows the process inventory and per-process explanations, the same data as
 `scan` and `explain`. It offers no actions: it sends no signals, creates no plans and

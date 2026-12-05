@@ -103,7 +103,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rt, known := s.route(r.URL.Path)
+	rt, prefix, known := s.route(r.URL.Path)
 	allowed := []string{http.MethodGet, http.MethodHead}
 	if known {
 		allowed = rt.methods
@@ -123,7 +123,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			plain(w, http.StatusBadRequest, "bad request")
 			return
 		}
-		if !s.checkCSRF(r) {
+		if !s.checkCSRF(r, prefix) {
 			plain(w, http.StatusForbidden, "forbidden: missing or invalid form token")
 			return
 		}
@@ -134,12 +134,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sid = c.Value
 	}
 	sess, authed := s.auth.Session(sid)
+	// A session counts only under its own secret prefix (DR-021).
+	authed = authed && prefix != "" && equalSecret(prefix, sess.Prefix)
 	if !(known && rt.public) && !authed {
 		s.loginPage(w, http.StatusUnauthorized, "Log in to continue.")
 		return
 	}
 	if !known {
-		s.notFound(w, sess.CSRF)
+		s.notFound(w, sess)
 		return
 	}
 	rt.handle(w, r, sid, sess)
@@ -147,26 +149,24 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // checkCSRF validates the form token of a POST (FR-018; research R5b): the
 // login form's double-submit nonce, which is spent by the attempt whatever
-// its result, or the session's CSRF token for logout. A logout without a
-// valid session cannot pass (403).
-func (s *Server) checkCSRF(r *http.Request) bool {
+// its result, or the session's CSRF token for logout under the session's own
+// prefix. A logout without a valid session there cannot pass (403).
+func (s *Server) checkCSRF(r *http.Request, prefix string) bool {
 	field := r.PostForm.Get("csrf")
-	switch r.URL.Path {
-	case "/login":
+	if r.URL.Path == "/login" {
 		c, err := r.Cookie(loginCookie)
 		if err != nil {
 			return false
 		}
 		live := s.auth.ConsumeNonce(c.Value)
 		return live && field != "" && equalSecret(c.Value, field)
-	case "/logout":
-		c, err := r.Cookie(sessionCookie)
-		if err != nil {
-			return false
-		}
-		return s.auth.CheckCSRF(c.Value, field)
 	}
-	return false
+	c, err := r.Cookie(sessionCookie)
+	if err != nil || prefix == "" {
+		return false
+	}
+	sess, ok := s.auth.Session(c.Value)
+	return ok && equalSecret(prefix, sess.Prefix) && s.auth.CheckCSRF(c.Value, field)
 }
 
 func contains(list []string, v string) bool {

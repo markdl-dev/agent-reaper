@@ -184,12 +184,16 @@ func checkTokenEntry(p string) error {
 
 // Session is a copy of a live session's public fields.
 type Session struct {
-	CSRF      string
+	CSRF string
+	// Prefix is the session's secret path prefix: its pages live under
+	// /s/<Prefix>/ and its cookie is scoped to that path (DR-021).
+	Prefix    string
 	CreatedAt time.Time
 	LastSeen  time.Time
 }
 
 type session struct {
+	prefix    string
 	csrf      string
 	createdAt time.Time
 	lastSeen  time.Time
@@ -322,6 +326,10 @@ func (a *Auth) newSession() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	prefix, err := random32()
+	if err != nil {
+		return "", err
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now()
@@ -335,7 +343,7 @@ func (a *Auth) newSession() (string, error) {
 		}
 		delete(a.sessions, oldest)
 	}
-	a.sessions[sha256.Sum256([]byte(id))] = &session{csrf: csrf, createdAt: now, lastSeen: now}
+	a.sessions[sha256.Sum256([]byte(id))] = &session{prefix: prefix, csrf: csrf, createdAt: now, lastSeen: now}
 	return id, nil
 }
 
@@ -367,7 +375,7 @@ func (a *Auth) Session(id string) (Session, bool) {
 	if !ok {
 		return Session{}, false
 	}
-	return Session{CSRF: s.csrf, CreatedAt: s.createdAt, LastSeen: s.lastSeen}, true
+	return Session{CSRF: s.csrf, Prefix: s.prefix, CreatedAt: s.createdAt, LastSeen: s.lastSeen}, true
 }
 
 // CheckCSRF reports whether v is the CSRF token of the live session id.

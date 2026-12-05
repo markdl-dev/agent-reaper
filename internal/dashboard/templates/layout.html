@@ -11,9 +11,9 @@
 <span class="brand">agent-reaper</span>
 {{if .Authed}}
 <nav>
-<a href="/"{{if eq .Nav "inventory"}} aria-current="page"{{end}}>Processes</a>
+<a href="{{.Base}}/"{{if eq .Nav "inventory"}} aria-current="page"{{end}}>Processes</a>
 </nav>
-<form class="logout" method="post" action="/logout">
+<form class="logout" method="post" action="{{.Base}}/logout">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <button type="submit">Log out</button>
 </form>

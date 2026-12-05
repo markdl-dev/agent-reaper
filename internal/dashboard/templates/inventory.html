@@ -23,7 +23,7 @@
 {{end}}
 
 {{define "row"}}<tr id="p-{{.P.PID}}" data-verdict="{{.P.Verdict}}" data-harness="{{.P.Harness}}" data-role="{{.P.Role}}" data-protection="{{.Protection}}" data-user="{{.P.User}}" data-lineage="{{.P.Lineage}}">
-<td class="pid"><a href="/process/{{.Ref}}">{{.P.PID}}</a></td>
+<td class="pid"><a href="{{.Base}}/process/{{.Ref}}">{{.P.PID}}</a></td>
 <td class="user">{{.P.User}}</td>
 <td class="harness">{{.P.Harness}} / {{.P.Role}}</td>
 <td class="verdict"><span class="verdict v-{{.P.Verdict}}">{{.P.Verdict}}</span></td>

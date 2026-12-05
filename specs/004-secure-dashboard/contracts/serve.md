@@ -28,14 +28,21 @@ Exit codes (existing table):
 | Method | Path | Auth | Response |
 | --- | --- | --- | --- |
 | GET | `/login` | none | login form (CSRF field, sets `agent_reaper_login`) |
-| POST | `/login` | Origin + login CSRF | success: sets `agent_reaper_session`, 303 to `/`; bad token: 401 with form; rate-limited: 429 |
-| POST | `/logout` | session + Origin + session CSRF | 303 to `/login`; session ended; without a valid session the CSRF field cannot be validated: 403 |
-| GET | `/` | session | process inventory |
-| GET | `/process/<pid>-<start>` | session | explanation; unknown reference 404 |
+| POST | `/login` | Origin + login CSRF | success: sets `agent_reaper_session`, 303 to `/s/<prefix>/`; bad token: 401 with form; rate-limited: 429 |
+| POST | `/s/<prefix>/logout` | session + Origin + session CSRF | 303 to `/login`; session ended; without a valid session for that prefix the CSRF field cannot be validated: 403 |
+| GET | `/` | session | always the login page (401): the session cookie is never sent here |
+| GET | `/s/<prefix>/` | session | process inventory |
+| GET | `/s/<prefix>/process/<pid>-<start>` | session | explanation; unknown reference 404 |
 | GET | `/status` | session | resources, alert states, history summary |
 | GET | `/audit?page=<n>` | session | audit records, newest first, 100 per page |
 | GET | `/static/style.css` | none | embedded stylesheet |
 | any other | | | 404 (after the Host and auth checks) |
+
+`<prefix>` is the session's own secret path prefix (32 random bytes, base64url), issued at
+login. A session is accepted only under its own prefix; anywhere else the request is
+unauthenticated (401). Browsers send cookies to every port of a host name, so scoping the
+session cookie to this path keeps it from other services on `127.0.0.1` or `localhost`
+(DR-021). Status and audit pages (increment B) live under the same prefix.
 
 ## Refusals (AP-5)
 
@@ -72,7 +79,7 @@ nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`,
 | Name | Attributes |
 | --- | --- |
 | `agent_reaper_login` | `HttpOnly; SameSite=Strict; Path=/login; Max-Age=600` |
-| `agent_reaper_session` | `HttpOnly; SameSite=Strict; Path=/` (no `Domain`, no `Secure`; see research R4) |
+| `agent_reaper_session` | `HttpOnly; SameSite=Strict; Path=/s/<prefix>/` (no `Domain`, no `Secure`; see research R4 and DR-021) |
 
 ## Pages
 

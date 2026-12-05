@@ -82,24 +82,51 @@ func (s *Server) setListen(a ListenAddress) {
 	s.hosts = AllowedHosts(a, s.allow)
 }
 
-// route returns the route for a path. Only exact paths exist (plus the
-// /process/ prefix), so "../" or any other path never reaches a file.
-func (s *Server) route(path string) (route, bool) {
+// splitPrefix splits "/s/<prefix>/<rest>" into the session prefix and
+// "/<rest>". Authenticated pages live only under a session's secret prefix,
+// because browsers send cookies to every port of a host name: scoping the
+// session cookie to that path keeps it from sibling services (DR-021).
+func splitPrefix(path string) (prefix, rest string, ok bool) {
+	tail, found := strings.CutPrefix(path, "/s/")
+	if !found {
+		return "", "", false
+	}
+	prefix, rest, found = strings.Cut(tail, "/")
+	if !found || len(prefix) != 43 {
+		return "", "", false
+	}
+	return prefix, "/" + rest, true
+}
+
+// route returns the route for a path and the session prefix it is under
+// ("" for the public login form, login and stylesheet). Only exact paths
+// exist (plus process/), so "../" or any other path never reaches a file.
+func (s *Server) route(path string) (route, string, bool) {
 	get := []string{http.MethodGet, http.MethodHead}
 	post := []string{http.MethodPost}
-	switch {
-	case path == "/login":
-		return route{methods: []string{http.MethodGet, http.MethodHead, http.MethodPost}, public: true, handle: s.login}, true
-	case path == "/logout":
-		return route{methods: post, handle: s.logout}, true
-	case path == "/static/style.css":
-		return route{methods: get, public: true, handle: s.stylesheet}, true
-	case path == "/":
-		return route{methods: get, handle: s.inventoryPage}, true
-	case strings.HasPrefix(path, "/process/"):
-		return route{methods: get, handle: s.processPage}, true
+	switch path {
+	case "/login":
+		return route{methods: []string{http.MethodGet, http.MethodHead, http.MethodPost}, public: true, handle: s.login}, "", true
+	case "/static/style.css":
+		return route{methods: get, public: true, handle: s.stylesheet}, "", true
+	case "/":
+		// No session cookie is ever sent here (it is scoped to the prefix),
+		// so this is always the login page (401).
+		return route{methods: get, handle: s.inventoryPage}, "", true
 	}
-	return route{}, false
+	prefix, rest, ok := splitPrefix(path)
+	if !ok {
+		return route{}, "", false
+	}
+	switch {
+	case rest == "/":
+		return route{methods: get, handle: s.inventoryPage}, prefix, true
+	case rest == "/logout":
+		return route{methods: post, handle: s.logout}, prefix, true
+	case strings.HasPrefix(rest, "/process/"):
+		return route{methods: get, handle: s.processPage}, prefix, true
+	}
+	return route{}, prefix, false
 }
 
 func (s *Server) httpServer() *http.Server {

@@ -202,6 +202,9 @@ func (s *served) do(r hreq) hresp {
 
 func (s *served) origin() string { return "http://" + s.addr }
 
+// under returns path p under the session's secret prefix (its cookie path).
+func under(sc *http.Cookie, p string) string { return strings.TrimSuffix(sc.Path, "/") + p }
+
 func (r hresp) cookie(name string) *http.Cookie {
 	for _, c := range r.cookies {
 		if c.Name == name {
@@ -244,7 +247,7 @@ func (s *served) login() *http.Cookie {
 // sessionCSRF reads the logout form's CSRF field from an authenticated page.
 func (s *served) sessionCSRF(sc *http.Cookie) string {
 	s.t.Helper()
-	r := s.do(hreq{path: "/", cookies: []*http.Cookie{sc}})
+	r := s.do(hreq{path: under(sc, "/"), cookies: []*http.Cookie{sc}})
 	m := formCSRF.FindStringSubmatch(r.body)
 	if r.code != 200 || m == nil {
 		s.t.Fatalf("inventory page: %d", r.code)
@@ -253,7 +256,7 @@ func (s *served) sessionCSRF(sc *http.Cookie) string {
 }
 
 func (s *served) logout(sc *http.Cookie, csrf string) hresp {
-	return s.do(hreq{method: "POST", path: "/logout", origin: s.origin(), form: url.Values{"csrf": {csrf}}, cookies: []*http.Cookie{sc}})
+	return s.do(hreq{method: "POST", path: under(sc, "/logout"), origin: s.origin(), form: url.Values{"csrf": {csrf}}, cookies: []*http.Cookie{sc}})
 }
 
 func loopbackArgs(sd, pol string, extra ...string) []string {
@@ -395,14 +398,15 @@ func TestServeAP5(t *testing.T) {
 	}{
 		"no session":            {hreq{path: "/"}, 401},
 		"no session process":    {hreq{path: "/process/1-1"}, 401},
+		"cookie outside prefix": {hreq{path: "/", cookies: []*http.Cookie{sc}}, 401},
 		"forged session":        {hreq{path: "/", cookies: []*http.Cookie{{Name: "agent_reaper_session", Value: "forged"}}}, 401},
 		"bad host":              {hreq{path: "/", host: "evil.example"}, 421},
-		"bad host with session": {hreq{path: "/", host: "evil.example:80", cookies: []*http.Cookie{sc}}, 421},
+		"bad host with session": {hreq{path: under(sc, "/"), host: "evil.example:80", cookies: []*http.Cookie{sc}}, 421},
 		"rebinding host":        {hreq{path: "/login", host: "attacker.example:" + strings.Split(s.addr, ":")[1]}, 421},
-		"cross-origin logout":   {hreq{method: "POST", path: "/logout", origin: "http://evil.example", form: url.Values{"csrf": {csrf}}, cookies: []*http.Cookie{sc}}, 403},
-		"logout no origin":      {hreq{method: "POST", path: "/logout", form: url.Values{"csrf": {csrf}}, cookies: []*http.Cookie{sc}}, 403},
-		"logout no csrf":        {hreq{method: "POST", path: "/logout", origin: s.origin(), cookies: []*http.Cookie{sc}}, 403},
-		"logout wrong csrf":     {hreq{method: "POST", path: "/logout", origin: s.origin(), form: url.Values{"csrf": {"x" + csrf}}, cookies: []*http.Cookie{sc}}, 403},
+		"cross-origin logout":   {hreq{method: "POST", path: under(sc, "/logout"), origin: "http://evil.example", form: url.Values{"csrf": {csrf}}, cookies: []*http.Cookie{sc}}, 403},
+		"logout no origin":      {hreq{method: "POST", path: under(sc, "/logout"), form: url.Values{"csrf": {csrf}}, cookies: []*http.Cookie{sc}}, 403},
+		"logout no csrf":        {hreq{method: "POST", path: under(sc, "/logout"), origin: s.origin(), cookies: []*http.Cookie{sc}}, 403},
+		"logout wrong csrf":     {hreq{method: "POST", path: under(sc, "/logout"), origin: s.origin(), form: url.Values{"csrf": {"x" + csrf}}, cookies: []*http.Cookie{sc}}, 403},
 	}
 	lcsrf, lc := s.loginForm()
 	refusals["cross-origin login"] = struct {
@@ -430,7 +434,7 @@ func TestServeAP5(t *testing.T) {
 		}
 	}
 	// The refused logouts did not end the session.
-	if r := s.do(hreq{path: "/", cookies: []*http.Cookie{sc}}); r.code != 200 || !strings.Contains(r.body, hostMarker) {
+	if r := s.do(hreq{path: under(sc, "/"), cookies: []*http.Cookie{sc}}); r.code != 200 || !strings.Contains(r.body, hostMarker) {
 		t.Errorf("session lost after refused logouts, or fixture not shown: %d", r.code)
 	}
 }
@@ -476,7 +480,7 @@ func TestServeTokenOnce(t *testing.T) {
 	if r := s.logout(sc, csrfS); r.code != http.StatusSeeOther {
 		t.Errorf("logout: %d", r.code)
 	}
-	if r := s.do(hreq{path: "/", cookies: []*http.Cookie{sc}}); r.code != http.StatusUnauthorized {
+	if r := s.do(hreq{path: under(sc, "/"), cookies: []*http.Cookie{sc}}); r.code != http.StatusUnauthorized {
 		t.Errorf("session survived logout: %d", r.code)
 	}
 	if code := s.stop(); code != 0 {
@@ -524,12 +528,12 @@ func TestServeReadOnly(t *testing.T) {
 		t.Fatalf("lock after start: %v (serve must not keep the lock)", err)
 	}
 	sc := s.login()
-	inv := s.do(hreq{path: "/", cookies: []*http.Cookie{sc}})
+	inv := s.do(hreq{path: under(sc, "/"), cookies: []*http.Cookie{sc}})
 	if inv.code != 200 {
 		t.Fatalf("inventory with the lock held: %d", inv.code)
 	}
 	ref := processRef(t, inv.body, f.PID)
-	if r := s.do(hreq{path: "/process/" + ref, cookies: []*http.Cookie{sc}}); r.code != 200 {
+	if r := s.do(hreq{path: under(sc, "/process/"+ref), cookies: []*http.Cookie{sc}}); r.code != 200 {
 		t.Fatalf("explanation with the lock held: %d", r.code)
 	}
 	if r := s.logout(sc, s.sessionCSRF(sc)); r.code != http.StatusSeeOther {
@@ -606,7 +610,7 @@ func diffLines(before, after string) []string {
 	return out
 }
 
-var refPattern = regexp.MustCompile(`href="/process/(\d+)-(\d+)"`)
+var refPattern = regexp.MustCompile(`href="/s/[A-Za-z0-9_-]{43}/process/(\d+)-(\d+)"`)
 
 // processRef finds the /process/ reference of pid on the inventory page.
 func processRef(t *testing.T, body string, pid int) string {
@@ -671,7 +675,7 @@ func TestDashboardInventoryMatchesScan(t *testing.T) {
 	pol := e.writePolicy("version = 1\n[classify]\ngrace_period = \"1h\"\n")
 	s := e.serve(loopbackArgs(stateDir(t), pol)...)
 	sc := s.login()
-	page := s.do(hreq{path: "/", cookies: []*http.Cookie{sc}})
+	page := s.do(hreq{path: under(sc, "/"), cookies: []*http.Cookie{sc}})
 	if page.code != 200 {
 		t.Fatalf("inventory: %d", page.code)
 	}
@@ -720,11 +724,11 @@ func TestDashboardExplain(t *testing.T) {
 	pol := e.writePolicy("version = 1\n")
 	s := e.serve(loopbackArgs(stateDir(t), pol)...)
 	sc := s.login()
-	inv := s.do(hreq{path: "/", cookies: []*http.Cookie{sc}})
+	inv := s.do(hreq{path: under(sc, "/"), cookies: []*http.Cookie{sc}})
 	ref := processRef(t, inv.body, attached.PID)
 	goneRef := processRef(t, inv.body, gone.PID)
 
-	page := s.do(hreq{path: "/process/" + ref, cookies: []*http.Cookie{sc}})
+	page := s.do(hreq{path: under(sc, "/process/"+ref), cookies: []*http.Cookie{sc}})
 	er := e.run("explain", itoa(attached.PID), "--json", "--policy", pol)
 	if page.code != 200 || er.code != 0 {
 		t.Fatalf("explanation %d, explain %d %s", page.code, er.code, er.stderr)
@@ -758,14 +762,14 @@ func TestDashboardExplain(t *testing.T) {
 
 	for _, bad := range []string{"/process/999999999-1", "/process/abc", "/process/", "/process/1-2-3", "/process/" + ref + "x",
 		"/process/" + strings.Split(ref, "-")[0] + "-1", "/process/../static/style.css"} {
-		if r := s.do(hreq{path: bad, cookies: []*http.Cookie{sc}}); r.code != 404 {
+		if r := s.do(hreq{path: under(sc, bad), cookies: []*http.Cookie{sc}}); r.code != 404 {
 			t.Errorf("%s: %d", bad, r.code)
 		}
 	}
 	gone.StopTree(t)
 	waitGone(t, gone)
 	time.Sleep(6 * time.Second) // past the 5 s reuse window
-	r := s.do(hreq{path: "/process/" + goneRef, cookies: []*http.Cookie{sc}})
+	r := s.do(hreq{path: under(sc, "/process/"+goneRef), cookies: []*http.Cookie{sc}})
 	if r.code != 404 || !strings.Contains(r.body, "gone") {
 		t.Errorf("gone process: %d %q", r.code, r.body)
 	}
@@ -789,16 +793,16 @@ func TestDashboardRedaction(t *testing.T) {
 	s := e.serve(loopbackArgs(stateDir(t), pol)...)
 	tok := s.token()
 	sc := s.login()
-	inv := s.do(hreq{path: "/", cookies: []*http.Cookie{sc}})
+	inv := s.do(hreq{path: under(sc, "/"), cookies: []*http.Cookie{sc}})
 	ref := processRef(t, inv.body, f.PID)
 	const reqMark = "requestmarker" + "Yt5"
 	responses := map[string]hresp{
 		"inventory": inv,
-		"process":   s.do(hreq{path: "/process/" + ref, cookies: []*http.Cookie{sc}}),
+		"process":   s.do(hreq{path: under(sc, "/process/"+ref), cookies: []*http.Cookie{sc}}),
 		"login":     s.do(hreq{path: "/login"}),
 		"static":    s.do(hreq{path: "/static/style.css"}),
-		"404":       s.do(hreq{path: "/" + reqMark + "?q=" + reqMark, cookies: []*http.Cookie{sc}}),
-		"404 ref":   s.do(hreq{path: "/process/" + reqMark, cookies: []*http.Cookie{sc}}),
+		"404":       s.do(hreq{path: under(sc, "/"+reqMark+"?q="+reqMark), cookies: []*http.Cookie{sc}}),
+		"404 ref":   s.do(hreq{path: under(sc, "/process/"+reqMark), cookies: []*http.Cookie{sc}}),
 		"401":       s.do(hreq{path: "/" + reqMark, header: map[string]string{"X-Probe": reqMark}}),
 		"421":       s.do(hreq{path: "/" + reqMark, host: reqMark + ".example"}),
 		"403":       s.do(hreq{method: "POST", path: "/login", origin: "http://" + reqMark, form: url.Values{"token": {reqMark}}}),
@@ -853,7 +857,7 @@ func TestDashboardConcurrentLoads(t *testing.T) {
 			defer wg.Done()
 			<-start
 			t0 := time.Now()
-			r := s.do(hreq{path: "/", cookies: []*http.Cookie{sc}})
+			r := s.do(hreq{path: under(sc, "/"), cookies: []*http.Cookie{sc}})
 			at := ""
 			if m := collectedAt.FindStringSubmatch(r.body); m != nil {
 				at = m[1]

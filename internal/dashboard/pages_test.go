@@ -71,8 +71,8 @@ func processPath(r *classify.Result, pid int) string {
 func TestPagesEscapeProcessData(t *testing.T) {
 	h := hostileHarness(t)
 	sc := h.login()
-	inv := h.do(req{method: "GET", path: "/", cookies: []*http.Cookie{sc}})
-	proc := h.do(req{method: "GET", path: processPath(hostileResult(h.clock.now()), 11), cookies: []*http.Cookie{sc}})
+	inv := h.do(req{method: "GET", path: at(sc, "/"), cookies: []*http.Cookie{sc}})
+	proc := h.do(req{method: "GET", path: at(sc, processPath(hostileResult(h.clock.now()), 11)), cookies: []*http.Cookie{sc}})
 	for name, r := range map[string]*http.Response{"inventory": inv, "process": proc} {
 		body := bodyOf(t, r)
 		if r.StatusCode != 200 {
@@ -101,10 +101,10 @@ func TestPagesReferenceOnlyTheirOwnOrigin(t *testing.T) {
 	pages := map[string]*http.Response{
 		"login":     h.do(req{method: "GET", path: "/login", cookies: []*http.Cookie{lc}}),
 		"401":       h.do(req{method: "GET", path: "/"}),
-		"inventory": h.do(req{method: "GET", path: "/", cookies: []*http.Cookie{sc}}),
-		"process":   h.do(req{method: "GET", path: processPath(hostileResult(h.clock.now()), 11), cookies: []*http.Cookie{sc}}),
-		"404":       h.do(req{method: "GET", path: "/nope", cookies: []*http.Cookie{sc}}),
-		"gone":      h.do(req{method: "GET", path: "/process/99-1", cookies: []*http.Cookie{sc}}),
+		"inventory": h.do(req{method: "GET", path: at(sc, "/"), cookies: []*http.Cookie{sc}}),
+		"process":   h.do(req{method: "GET", path: at(sc, processPath(hostileResult(h.clock.now()), 11)), cookies: []*http.Cookie{sc}}),
+		"404":       h.do(req{method: "GET", path: at(sc, "/nope"), cookies: []*http.Cookie{sc}}),
+		"gone":      h.do(req{method: "GET", path: at(sc, "/process/99-1"), cookies: []*http.Cookie{sc}}),
 	}
 	for name, r := range pages {
 		body := bodyOf(t, r)
@@ -144,7 +144,7 @@ func TestPagesShowUnavailableStates(t *testing.T) {
 	h := hostileHarness(t)
 	sc := h.login()
 	for _, path := range []string{"/", processPath(hostileResult(h.clock.now()), 11)} {
-		body := bodyOf(t, h.do(req{method: "GET", path: path, cookies: []*http.Cookie{sc}}))
+		body := bodyOf(t, h.do(req{method: "GET", path: at(sc, path), cookies: []*http.Cookie{sc}}))
 		if !strings.Contains(body, `<time class="collected" datetime="`) {
 			t.Errorf("%s: no collection time", path)
 		}
@@ -172,7 +172,7 @@ func TestInventoryCollectionError(t *testing.T) {
 	}
 	h.srv = srv
 	sc := h.login()
-	r := h.do(req{method: "GET", path: "/", cookies: []*http.Cookie{sc}})
+	r := h.do(req{method: "GET", path: at(sc, "/"), cookies: []*http.Cookie{sc}})
 	body := bodyOf(t, r)
 	if r.StatusCode != http.StatusServiceUnavailable || !strings.Contains(body, "unavailable") {
 		t.Fatalf("collection error: %d", r.StatusCode)
@@ -191,10 +191,10 @@ func TestProcessPageOnlyForVisibleRows(t *testing.T) {
 	h := hostileHarness(t)
 	sc := h.login()
 	res := hostileResult(h.clock.now())
-	if r := h.do(req{method: "GET", path: processPath(res, 12), cookies: []*http.Cookie{sc}}); r.StatusCode != http.StatusNotFound {
+	if r := h.do(req{method: "GET", path: at(sc, processPath(res, 12)), cookies: []*http.Cookie{sc}}); r.StatusCode != http.StatusNotFound {
 		t.Fatalf("hidden process: %d", r.StatusCode)
 	}
-	if body := bodyOf(t, h.do(req{method: "GET", path: "/", cookies: []*http.Cookie{sc}})); strings.Contains(body, "hidden-daemon") {
+	if body := bodyOf(t, h.do(req{method: "GET", path: at(sc, "/"), cookies: []*http.Cookie{sc}})); strings.Contains(body, "hidden-daemon") {
 		t.Fatal("hidden process listed")
 	}
 }
@@ -204,12 +204,12 @@ func TestProcessPageOnlyForVisibleRows(t *testing.T) {
 func TestProcessPageUnreadableDetails(t *testing.T) {
 	h := hostileHarness(t)
 	sc := h.login()
-	body := bodyOf(t, h.do(req{method: "GET", path: processPath(hostileResult(h.clock.now()), 10), cookies: []*http.Cookie{sc}}))
+	body := bodyOf(t, h.do(req{method: "GET", path: at(sc, processPath(hostileResult(h.clock.now()), 10)), cookies: []*http.Cookie{sc}}))
 	if strings.Contains(body, "0 variable names") || !strings.Contains(body, `<td class="envkeys">unavailable</td>`) ||
 		!strings.Contains(body, "permission denied &lt;script&gt;") {
 		t.Fatal("unreadable details not shown as unavailable with the reason")
 	}
-	body = bodyOf(t, h.do(req{method: "GET", path: processPath(hostileResult(h.clock.now()), 11), cookies: []*http.Cookie{sc}}))
+	body = bodyOf(t, h.do(req{method: "GET", path: at(sc, processPath(hostileResult(h.clock.now()), 11)), cookies: []*http.Cookie{sc}}))
 	if !strings.Contains(body, `<td class="envkeys">0</td>`) {
 		t.Fatal("readable process: environment-name count missing")
 	}
@@ -221,7 +221,7 @@ func TestProcessPageProtectionAndRSS(t *testing.T) {
 	h := hostileHarness(t)
 	sc := h.login()
 	res := hostileResult(h.clock.now())
-	body := bodyOf(t, h.do(req{method: "GET", path: processPath(res, 11), cookies: []*http.Cookie{sc}}))
+	body := bodyOf(t, h.do(req{method: "GET", path: at(sc, processPath(res, 11)), cookies: []*http.Cookie{sc}}))
 	for _, want := range []string{"protect-rule-x", "/etc/agent-reaper/policy.toml", "512K"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("explanation page missing %q", want)
@@ -230,7 +230,7 @@ func TestProcessPageProtectionAndRSS(t *testing.T) {
 	if strings.Contains(body, "0 MiB") {
 		t.Error("sub-MiB RSS shown as 0 MiB")
 	}
-	inv := bodyOf(t, h.do(req{method: "GET", path: "/", cookies: []*http.Cookie{sc}}))
+	inv := bodyOf(t, h.do(req{method: "GET", path: at(sc, "/"), cookies: []*http.Cookie{sc}}))
 	if !strings.Contains(inv, `<td class="rss">512K</td>`) {
 		t.Error("inventory RSS not in the CLI format")
 	}

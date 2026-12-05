@@ -50,6 +50,7 @@ Consumed by the login attempt that presents it, successful or not.
 | --- | --- |
 | `ID` | 32 random bytes in cookie `agent_reaper_session`; stored only as SHA-256. |
 | `CSRF` | 32 random bytes; required in every state-changing form of the session. |
+| `Prefix` | 32 random bytes; the session's pages live under `/s/<Prefix>/`, its cookie has that path, and it is accepted nowhere else (DR-021). |
 | `CreatedAt`, `LastSeen` | Idle expiry 30 minutes; total lifetime 12 hours. |
 
 Limits: at most 16 sessions (oldest ended first). Ended by logout, expiry or server stop.

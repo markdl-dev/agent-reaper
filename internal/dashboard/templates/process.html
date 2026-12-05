@@ -1,6 +1,6 @@
 {{define "content"}}
 {{with .Data}}
-<p><a href="/">← Processes</a></p>
+<p><a href="{{$.Base}}/">← Processes</a></p>
 <h1>Process {{.Explain.Process.PID}}</h1>
 <p class="meta">Collected <time class="collected" datetime="{{timeexact .CollectedAt}}">{{timefmt .CollectedAt}}</time>. The same explanation as <code>agent-reaper explain {{.Explain.Process.PID}}</code>.</p>
 {{if .Banner}}<p class="warning">{{.Banner}}</p>{{end}}

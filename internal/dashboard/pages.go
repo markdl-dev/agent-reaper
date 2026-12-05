@@ -39,6 +39,7 @@ var templateFuncs = template.FuncMap{
 // view is what every page template receives. CSRF is the session's token
 // for the logout form; LoginCSRF the login form's nonce.
 type view struct {
+	Base      string // the session's page root, /s/<prefix> (DR-021)
 	Title     string
 	Authed    bool
 	CSRF      string
@@ -75,8 +76,11 @@ func (s *Server) loginPage(w http.ResponseWriter, code int, msg string) {
 	s.render(w, code, "login", view{Title: "Log in", Message: msg, LoginCSRF: n})
 }
 
-func (s *Server) notFound(w http.ResponseWriter, csrf string) {
-	s.render(w, http.StatusNotFound, "notfound", view{Title: "Not found", Authed: csrf != "", CSRF: csrf,
+// base is the session's page root; its cookie is scoped to it (DR-021).
+func base(sess Session) string { return "/s/" + sess.Prefix }
+
+func (s *Server) notFound(w http.ResponseWriter, sess Session) {
+	s.render(w, http.StatusNotFound, "notfound", view{Title: "Not found", Authed: true, CSRF: sess.CSRF, Base: base(sess),
 		Message: "There is no such page."})
 }
 
@@ -97,15 +101,23 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, sid string, sess 
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: loginCookie, Value: "", Path: "/login", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
-	w.Header().Set("Location", "/")
+	sess, ok := s.auth.Session(id)
+	if !ok {
+		plain(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	// The cookie is scoped to the session's secret prefix: browsers send
+	// cookies to every port of a host name, so a Path=/ cookie would reach
+	// any other service on 127.0.0.1 or localhost (DR-021).
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: id, Path: base(sess) + "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	w.Header().Set("Location", base(sess)+"/")
 	w.WriteHeader(http.StatusSeeOther)
 }
 
 // logout ends the session (after the Origin and session-CSRF checks).
 func (s *Server) logout(w http.ResponseWriter, r *http.Request, sid string, sess Session) {
 	s.auth.Logout(sid)
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: base(sess) + "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 	w.Header().Set("Location", "/login")
 	w.WriteHeader(http.StatusSeeOther)
 }
@@ -144,6 +156,7 @@ func collectInventory(ctx context.Context, collect func(context.Context) (*class
 // rowView is one process as the inventory and explanation pages show it;
 // every value comes from the CLI's redacted documents.
 type rowView struct {
+	Base       string
 	P          report.ProcessJSON
 	Ref        string
 	Protection string
@@ -216,7 +229,7 @@ func (s *Server) unavailable(w http.ResponseWriter, sess Session, nav, title str
 	if at.IsZero() {
 		at = s.now()
 	}
-	s.render(w, http.StatusServiceUnavailable, "unavailable", view{Title: title, Authed: true, CSRF: sess.CSRF, Nav: nav,
+	s.render(w, http.StatusServiceUnavailable, "unavailable", view{Title: title, Authed: true, CSRF: sess.CSRF, Base: base(sess), Nav: nav,
 		Data: dataView{CollectedAt: at, Unavailable: display.Path(err.Error())}})
 }
 
@@ -232,10 +245,12 @@ func (s *Server) inventoryPage(w http.ResponseWriter, r *http.Request, sid strin
 		d.Summary = append(d.Summary, summaryItem{Verdict: v, Count: inv.doc.Summary[v]})
 	}
 	for _, p := range inv.doc.Processes {
-		d.Rows = append(d.Rows, newRow(p))
+		row := newRow(p)
+		row.Base = base(sess)
+		d.Rows = append(d.Rows, row)
 	}
 	d.Shown, d.All = len(inv.doc.Processes), len(inv.res.Items)
-	s.render(w, http.StatusOK, "inventory", view{Title: "Processes", Authed: true, CSRF: sess.CSRF, Nav: "inventory", Data: d})
+	s.render(w, http.StatusOK, "inventory", view{Title: "Processes", Authed: true, CSRF: sess.CSRF, Base: base(sess), Nav: "inventory", Data: d})
 }
 
 // parseRef parses "<pid>-<start ns>" (data-model ProcessRef).
@@ -266,9 +281,10 @@ func digits(s string) bool {
 // or a pid now held by another process gives 404 saying so. The reference
 // itself is never echoed.
 func (s *Server) processPage(w http.ResponseWriter, r *http.Request, sid string, sess Session) {
-	pid, ns, ok := parseRef(strings.TrimPrefix(r.URL.Path, "/process/"))
+	_, rest, _ := splitPrefix(r.URL.Path)
+	pid, ns, ok := parseRef(strings.TrimPrefix(rest, "/process/"))
 	if !ok {
-		s.notFound(w, sess.CSRF)
+		s.notFound(w, sess)
 		return
 	}
 	inv, at, err := s.inv.get(r.Context())
@@ -277,7 +293,7 @@ func (s *Server) processPage(w http.ResponseWriter, r *http.Request, sid string,
 		return
 	}
 	missing := func(msg string) {
-		s.render(w, http.StatusNotFound, "notfound", view{Title: "Process not found", Authed: true, CSRF: sess.CSRF, Nav: "inventory", Message: msg})
+		s.render(w, http.StatusNotFound, "notfound", view{Title: "Process not found", Authed: true, CSRF: sess.CSRF, Base: base(sess), Nav: "inventory", Message: msg})
 	}
 	if inv.res.Snapshot.Changed[pid] {
 		missing("This process changed identity during inspection; reload the process list.")
@@ -304,5 +320,5 @@ func (s *Server) processPage(w http.ResponseWriter, r *http.Request, sid string,
 			d.Details += ": " + display.Path(it.Process.ReadError)
 		}
 	}
-	s.render(w, http.StatusOK, "process", view{Title: "Process " + strconv.Itoa(pid), Authed: true, CSRF: sess.CSRF, Nav: "inventory", Data: d})
+	s.render(w, http.StatusOK, "process", view{Title: "Process " + strconv.Itoa(pid), Authed: true, CSRF: sess.CSRF, Base: base(sess), Nav: "inventory", Data: d})
 }
