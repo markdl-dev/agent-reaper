@@ -39,8 +39,12 @@ func hostileResult(now time.Time) *classify.Result {
 			Verdict: "unknown", Reason: "reason " + evilName,
 			Evidence: []classify.Evidence{{Code: "x-" + evilArg, Fact: evilName, Source: evilArg, Effect: classify.Supports}}}
 	}
+	rss := int64(512)
+	p.RSSKiB = &rss
+	items11 := mk(p)
+	items11.Protection = &classify.Protection{Class: "policy", Rule: "protect-rule-x", Source: "/etc/agent-reaper/policy.toml"}
 	other := &classify.Item{Process: hidden, Lineage: classify.LineageDetached, Activity: classify.ActivityIdle, Verdict: "not-agent", Reason: "not an agent process"}
-	return &classify.Result{Snapshot: snap, Policy: pol, Items: map[int]*classify.Item{10: mk(parent), 11: mk(p), 12: other}}
+	return &classify.Result{Snapshot: snap, Policy: pol, Items: map[int]*classify.Item{10: mk(parent), 11: items11, 12: other}}
 }
 
 func hostileHarness(t *testing.T) *harness {
@@ -208,6 +212,27 @@ func TestProcessPageUnreadableDetails(t *testing.T) {
 	body = bodyOf(t, h.do(req{method: "GET", path: processPath(hostileResult(h.clock.now()), 11), cookies: []*http.Cookie{sc}}))
 	if !strings.Contains(body, `<td class="envkeys">0</td>`) {
 		t.Fatal("readable process: environment-name count missing")
+	}
+}
+
+// Review pass 5: the explanation shows the protection rule and source, and
+// RSS uses the CLI's own format (no integer-MiB rounding to zero).
+func TestProcessPageProtectionAndRSS(t *testing.T) {
+	h := hostileHarness(t)
+	sc := h.login()
+	res := hostileResult(h.clock.now())
+	body := bodyOf(t, h.do(req{method: "GET", path: processPath(res, 11), cookies: []*http.Cookie{sc}}))
+	for _, want := range []string{"protect-rule-x", "/etc/agent-reaper/policy.toml", "512K"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("explanation page missing %q", want)
+		}
+	}
+	if strings.Contains(body, "0 MiB") {
+		t.Error("sub-MiB RSS shown as 0 MiB")
+	}
+	inv := bodyOf(t, h.do(req{method: "GET", path: "/", cookies: []*http.Cookie{sc}}))
+	if !strings.Contains(inv, `<td class="rss">512K</td>`) {
+		t.Error("inventory RSS not in the CLI format")
 	}
 }
 

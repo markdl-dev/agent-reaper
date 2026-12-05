@@ -19,6 +19,7 @@
 </table>
 <h2>Process</h2>
 <dl class="facts">
+<dt>Protection</dt><dd>{{with .Row.P.Protection}}class {{.Class}}{{if .Rule}}, rule {{.Rule}}{{end}}{{if .Source}} (source {{.Source}}){{end}}{{else}}none{{end}}</dd>
 <dt>User</dt><dd>{{.Row.P.User}} (uid {{.Row.P.UID}})</dd>
 <dt>Parent / group</dt><dd>{{.Row.P.PPID}} / {{.Row.P.PGID}}</dd>
 <dt>Started</dt><dd>{{timefmt .Row.P.StartTime}} (age {{.Row.Age}})</dd>

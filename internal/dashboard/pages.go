@@ -169,7 +169,7 @@ func newRow(p report.ProcessJSON) rowView {
 		r.Command = "(arguments unavailable)"
 	}
 	if p.RSSKiB != nil {
-		r.RSS = strconv.FormatInt(*p.RSSKiB/1024, 10) + " MiB"
+		r.RSS = report.FormatRSS(p.RSSKiB) // the same format as scan
 	}
 	if p.CPUPercent != nil {
 		r.CPU = strconv.FormatFloat(*p.CPUPercent, 'f', 1, 64) + "%"
