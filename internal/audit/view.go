@@ -70,7 +70,7 @@ func ViewWithoutLock(read func() (*Log, error), delay time.Duration) (*Log, []Pr
 			problems := append([]Problem(nil), lg.Problems...)
 			problems = append(problems, Problem{Line: len(lg.Records), Msg: fmt.Sprintf(
 				"the ledger got smaller while it was read (%d to %d bytes): records were removed", prev.size, lg.size)})
-			return lg, problems, false, nil
+			return lg, problems, lg.PartialTail, nil
 		}
 		grew = grew || (prev != nil && lg.size > prev.size)
 		if lg.Intact() {

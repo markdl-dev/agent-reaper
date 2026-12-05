@@ -177,4 +177,16 @@ func TestDoctorDashboardRow(t *testing.T) {
 	if c := row(pr); c.Status != Unavailable || !strings.Contains(c.Reason, "policy") {
 		t.Errorf("invalid policy: %+v", c)
 	}
+
+	// An ancestor that can be written but not read (0300): creating the
+	// directory flushes the parent, which needs read access (review B pass 10).
+	pr = probes(t, "darwin")
+	home3 := pr.Paths.Getenv("HOME")
+	if err := os.Chmod(home3, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(home3, 0o700)
+	if c := row(pr); c.Status != Unavailable {
+		t.Errorf("write-only parent: %+v", c)
+	}
 }

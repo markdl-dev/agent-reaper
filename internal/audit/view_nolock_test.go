@@ -111,6 +111,13 @@ func TestViewWithoutLockActiveWriter(t *testing.T) {
 			t.Errorf("%s: problems %v, in progress %v", name, problems, inProgress)
 		}
 	}
+	// A smaller read that also ends in an incomplete line keeps the in-progress
+	// flag next to the damage (review B pass 10).
+	k := 0
+	partial := []*Log{{Problems: transient, size: 300}, {PartialTail: true, size: 200}}
+	if _, problems, inProgress, _ := ViewWithoutLock(func() (*Log, error) { lg := partial[k]; k++; return lg, nil }, time.Millisecond); len(problems) == 0 || !inProgress {
+		t.Errorf("shrink with partial tail: problems %v, in progress %v", problems, inProgress)
+	}
 	stable := func() (*Log, error) { return &Log{Problems: transient, size: 500}, nil }
 	_, problems, inProgress, err = ViewWithoutLock(stable, time.Millisecond)
 	if err != nil || len(problems) == 0 || inProgress {

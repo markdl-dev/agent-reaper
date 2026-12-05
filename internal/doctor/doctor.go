@@ -322,7 +322,9 @@ func creatableFrom(d string) (string, error) {
 			if !fi.IsDir() {
 				return p, errors.New("not a directory")
 			}
-			return p, accessCheck(p, unix.W_OK|unix.X_OK)
+			// Creating the directory also flushes this parent, which opens it
+			// for reading: read access is needed too.
+			return p, accessCheck(p, unix.R_OK|unix.W_OK|unix.X_OK)
 		}
 		if !errors.Is(err, fs.ErrNotExist) {
 			return p, err
@@ -339,7 +341,7 @@ func creatableFrom(d string) (string, error) {
 // can take new entries and an existing lock can be opened read-write
 // (read-only file system, ACL).
 func writable(d string) error {
-	if err := accessCheck(d, unix.W_OK|unix.X_OK); err != nil {
+	if err := accessCheck(d, unix.R_OK|unix.W_OK|unix.X_OK); err != nil {
 		return fmt.Errorf("cannot write in %s: %v", d, err)
 	}
 	p := filepath.Join(d, "lock")
