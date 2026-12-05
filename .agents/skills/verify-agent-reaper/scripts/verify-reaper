@@ -646,6 +646,9 @@ cmd_serve_start() {
       die "serve already started (or starting) in run $RUN; stop it with serve-stop first"
     fi
   fi
+  # cleanup in progress: no start may begin (checked after the claim, so a
+  # start either sees the marker or is waited for by cleanup).
+  if [ -e "$RUN_DIR/cleaning" ]; then rmdir "$RUN_DIR/serve.claim" 2>/dev/null || true; die "cleanup of run $RUN is in progress"; fi
   local seq out=$RUN_DIR/logs/serve.out
   # A previous start's files must never be read as this start's.
   rm -f "$RUN_DIR/logs/serve.out" "$RUN_DIR/logs/serve.err" "$RUN_DIR/logs/serve.pid" "$RUN_DIR/logs/serve.exit"
@@ -669,9 +672,11 @@ cmd_serve_start() {
     code=$(cat "$RUN_DIR/logs/serve.exit" 2>/dev/null || echo "none")
     echo "$code" >"$EVIDENCE/$seq-serve.exit"
     cat "$EVIDENCE/$seq-serve.err" >&2
-    # Started but never reported its address: stop it, nothing outlives the drive.
-    if [ -n "$pid" ] && ps -o command= -p "$pid" 2>/dev/null | grep -qF "$BIN serve"; then
-      kill -INT "$pid" 2>/dev/null || true
+    # Started but never reported its address: stop every server of this run
+    # (verified escalation), and release the claim only once none remains.
+    stop_run_servers >&2
+    if [ -n "$(run_servers)" ]; then
+      die "serve did not start and a server of run $RUN is still running; claim kept (run cleanup)"
     fi
     rm -f "$RUN_DIR/logs/serve.pid"
     rmdir "$RUN_DIR/serve.claim" 2>/dev/null || true
@@ -694,6 +699,7 @@ cmd_serve_start() {
   echo "$addr" >"$RUN_DIR/serve.addr"
   echo "running" >"$EVIDENCE/$seq-serve.exit"
   echo "$seq" >"$RUN_DIR/serve.seq"
+  : >"$RUN_DIR/serve.started" # every tracking file above is written
   cat "$EVIDENCE/$seq-serve.out"
   echo "serve: pid $pid on http://$addr/ (evidence: $EVIDENCE/$seq-serve.*)" >&2
 }
@@ -743,7 +749,6 @@ stop_run_servers() {
     done
     ps -o command= -p "$pid" 2>/dev/null | grep -q "^$BIN serve " && echo "server pid $pid still running" || echo "server pid $pid stopped"
   done
-  rmdir "$RUN_DIR/serve.claim" 2>/dev/null || true
 }
 
 # stop_serve: INT, then TERM, then KILL, each only while the identity still
@@ -758,8 +763,8 @@ stop_serve() {
     for _ in $(seq 1 100); do serve_alive || break; sleep 0.1; done
   done
   if serve_alive; then echo "serve pid $pid still running after$how; tracking kept"; return 1; fi
-  rm -f "$RUN_DIR/serve.pid"
-  rmdir "$RUN_DIR/serve.claim" 2>/dev/null || true
+  rm -f "$RUN_DIR/serve.pid" "$RUN_DIR/serve.started"
+  [ -e "$RUN_DIR/cleaning" ] || rmdir "$RUN_DIR/serve.claim" 2>/dev/null || true
   finalize_serve
   echo "serve pid $pid stopped after$how"
 }
@@ -824,11 +829,22 @@ hidden() {
     ${p:+-e "s|/s/$p/|/s/<prefix>/|g"} "$1"
 }
 
-# live_keys: "<pid>:<start in microseconds>" of each live fixture.
+# live_keys: "<pid>:<start in microseconds>" of each live fixture, from the
+# one record whose identity matches the process now (a pid reused by a later
+# fixture appears in several records; stale ones are skipped).
 live_keys() {
-  local pids="" a
-  for a in $(fixture_pids); do live_fixture "$a" && pids="$pids $a"; done
-  fixture_keys "$pids"
+  local label pid ident cur
+  while IFS=$'\t' read -r label pid ident; do
+    [ -n "$pid" ] || continue
+    cur=$(identity "$pid")
+    [ -n "$cur" ] && [ "$cur" = "$ident" ] || continue
+    printf '%s\t%s\n' "$pid" "${ident%%|*}"
+  done <"$RUN_DIR/fixtures.tsv" |
+    jq -Rr 'split("\t") as [$pid, $t]
+      | ($t | capture("^(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\\.(?<f>[0-9]+))?(?<z>Z|[+-][0-9]{2}:[0-9]{2})$")) as $c
+      | (if $c.z == "Z" then 0 else ($c.z[1:3] | tonumber) * 3600 + ($c.z[4:6] | tonumber) * 60 | if $c.z[0:1] == "-" then -. else . end end) as $off
+      | "\($pid):\((((($c.d + "Z") | fromdateiso8601) - $off) * 1000000 + ((($c.f // "") + "000000")[0:6] | tonumber)) | floor)"' |
+    tr '\n' ' '
 }
 
 # fixture_rows <html>: the inventory rows (and the collection time) of this
@@ -896,7 +912,7 @@ cmd_dash() {
           dash_req "$b" "$h" -H "Cookie: agent_reaper_session=$sid" "$url/s/$prefix/" >/dev/null
           # The row must carry the fixture's own start time, not only its pid.
           local key
-          key=$(fixture_keys "$pid" | tr -d ' ')
+          key=$(live_keys | tr ' ' '\n' | grep "^$pid:" | head -1)
           ref=$(sed -n "s|.*href=\"/s/$prefix/process/\\($pid-[0-9]*\\)\".*|\\1|p" "$b" | while read -r r; do
               n=${r#*-}; [ "$pid:${n%???}" = "$key" ] && { echo "$r"; break; }; done || true)
           [ -n "$ref" ] || die "fixture $label (pid $pid, start $key) is not on the inventory page"
@@ -1024,16 +1040,16 @@ cmd_signals() {
 cmd_cleanup() {
   load_run
   local pid ident label base deadline pass
-  # Coordinate with serve-start: take the claim, so no start can begin; if a
-  # start holds it, wait (up to 30 s) until it has recorded its server or
+  # Coordinate with serve-start: the cleaning marker refuses every new start
+  # until the run is removed; a start already holding the claim is waited for
+  # (up to 30 s) until it has written all its tracking (serve.started) or
   # released the claim.
-  if ! mkdir "$RUN_DIR/serve.claim" 2>/dev/null; then
-    for _ in $(seq 1 300); do
-      [ -s "$RUN_DIR/serve.pid" ] && break
-      mkdir "$RUN_DIR/serve.claim" 2>/dev/null && break
-      sleep 0.1
-    done
-  fi
+  : >"$RUN_DIR/cleaning"
+  for _ in $(seq 1 300); do
+    [ -e "$RUN_DIR/serve.started" ] && break
+    mkdir "$RUN_DIR/serve.claim" 2>/dev/null && break
+    sleep 0.1
+  done
   {
     echo "cleanup of run $RUN at $(date -u +%FT%TZ)"
     # There is no exact process handle in bash on macOS, so a signal goes by
