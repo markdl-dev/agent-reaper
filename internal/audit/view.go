@@ -1,6 +1,9 @@
 package audit
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // View reads the ledger tolerating a concurrent writer. While another
 // command holds the state lock, an inconsistent snapshot (partial tail, or a
@@ -50,7 +53,9 @@ func View(read func() (*Log, error), held func() bool, delay time.Duration) (*Lo
 // it persists, an incomplete final line is shown as possibly in progress.
 // Transient anchor problems while the ledger keeps growing between the
 // re-reads mean a writer is active (in progress); the same problems on an
-// unchanged ledger, and every other problem, are damage.
+// unchanged ledger, and every other problem, are damage. The ledger is
+// append-only, so a read smaller than the one before proves records were
+// removed (truncation or rollback): always damage.
 func ViewWithoutLock(read func() (*Log, error), delay time.Duration) (*Log, []Problem, bool, error) {
 	const attempts = 3
 	var lg *Log
@@ -60,6 +65,12 @@ func ViewWithoutLock(read func() (*Log, error), delay time.Duration) (*Log, []Pr
 		var err error
 		if lg, err = read(); err != nil {
 			return nil, nil, false, err
+		}
+		if prev != nil && lg.size < prev.size {
+			problems := append([]Problem(nil), lg.Problems...)
+			problems = append(problems, Problem{Line: len(lg.Records), Msg: fmt.Sprintf(
+				"the ledger got smaller while it was read (%d to %d bytes): records were removed", prev.size, lg.size)})
+			return lg, problems, false, nil
 		}
 		grew = grew || (prev != nil && lg.size > prev.size)
 		if lg.Intact() {

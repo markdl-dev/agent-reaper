@@ -99,6 +99,18 @@ func TestViewWithoutLockActiveWriter(t *testing.T) {
 	if _, problems, inProgress, _ := ViewWithoutLock(shrinking, time.Millisecond); len(problems) == 0 || inProgress {
 		t.Fatalf("shrinking ledger: problems %v, in progress %v", problems, inProgress)
 	}
+	// Any decrease between reads proves records were removed: damage, even
+	// when the last read is intact or the ledger grew before (review B pass 7).
+	for name, seq := range map[string][]*Log{
+		"up-up-down":  {{Problems: transient, size: 100}, {Problems: transient, size: 200}, {Problems: transient, size: 150}},
+		"down-intact": {{Problems: transient, size: 200}, {size: 100}},
+	} {
+		j := 0
+		read := func() (*Log, error) { lg := seq[j]; j++; return lg, nil }
+		if _, problems, inProgress, _ := ViewWithoutLock(read, time.Millisecond); len(problems) == 0 || inProgress {
+			t.Errorf("%s: problems %v, in progress %v", name, problems, inProgress)
+		}
+	}
 	stable := func() (*Log, error) { return &Log{Problems: transient, size: 500}, nil }
 	_, problems, inProgress, err = ViewWithoutLock(stable, time.Millisecond)
 	if err != nil || len(problems) == 0 || inProgress {
