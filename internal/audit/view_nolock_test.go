@@ -54,6 +54,24 @@ func TestViewWithoutLock(t *testing.T) {
 	}
 }
 
+// Review B pass 1: an anchor problem that persists with no partial tail is
+// damage (as `audit` reports it), not an append in progress.
+func TestViewWithoutLockPersistentAnchorDamage(t *testing.T) {
+	l, sd := newLedger(t)
+	for _, id := range []string{"p1", "p2"} { // a missing anchor is damage from two records on
+		if err := l.Append(mustRead(t, l), created(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(sd.Path + "/" + HeadName); err != nil {
+		t.Fatal(err)
+	}
+	_, problems, inProgress, err := ViewWithoutLock(l.Read, time.Millisecond)
+	if err != nil || len(problems) == 0 || inProgress {
+		t.Fatalf("missing anchor: problems %v, in progress %v, %v", problems, inProgress, err)
+	}
+}
+
 // The view takes no lock probe at all: its signature has none, and its body
 // calls nothing named LockHeld or Lock.
 func TestViewWithoutLockHasNoLockSeam(t *testing.T) {

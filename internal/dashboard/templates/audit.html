@@ -9,15 +9,14 @@
 {{if .Records}}
 <div class="scroll">
 <table>
-<thead><tr><th>Seq</th><th>Time (UTC)</th><th>User</th><th>Type</th><th>Plan</th><th>Details</th></tr></thead>
+<thead><tr><th>Seq</th><th>Time (UTC)</th><th>User</th><th>Type</th><th>Details</th></tr></thead>
 <tbody>
-{{range .Records}}<tr data-seq="{{.Seq}}" data-type="{{.Type}}">
-<td class="seq">{{.Seq}}</td>
-<td class="time">{{timefmt .Time}}</td>
-<td class="user">{{if .User.Name}}{{.User.Name}}{{else}}uid {{.User.UID}}{{end}}</td>
-<td class="type">{{.Type}}</td>
-<td class="plan">{{if .Plan}}<code>{{.Plan}}</code>{{end}}{{if .SourcePlan}} (from <code>{{.SourcePlan}}</code>){{end}}</td>
-<td class="detail">{{with .Member}}pid {{.PID}} {{.Comm}} ({{.Category}}){{end}}{{if .Outcome}} outcome {{.Outcome}}{{end}}{{if .Signal}} signal {{.Signal}}{{end}}{{if .Reason}}: {{.Reason}}{{end}}</td>
+{{range .Records}}<tr data-seq="{{.R.Seq}}" data-type="{{.R.Type}}">
+<td class="seq">{{.R.Seq}}</td>
+<td class="time">{{timefmt .R.Time}}</td>
+<td class="user">{{if .R.User.Name}}{{.R.User.Name}}{{else}}uid {{.R.User.UID}}{{end}}</td>
+<td class="type">{{.R.Type}}</td>
+<td class="detail">{{.Detail}}</td>
 </tr>
 {{end}}</tbody>
 </table>

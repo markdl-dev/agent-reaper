@@ -135,6 +135,11 @@ func userLabel(u audit.User) string {
 	return fmt.Sprintf("uid:%d", u.UID)
 }
 
+// AuditDetail is the detail text `audit` prints for a record (plan,
+// digest and expiry, member and outcome, counts, missing members, reason);
+// the dashboard shows the same text (spec 004).
+func AuditDetail(r audit.Record) string { return auditDetail(r) }
+
 func auditDetail(r audit.Record) string {
 	var parts []string
 	if r.Plan != "" {
@@ -142,14 +147,21 @@ func auditDetail(r audit.Record) string {
 	}
 	switch r.Type {
 	case audit.TypePlanCreated, audit.TypeEscalationCreated:
-		parts = append(parts, "digest "+r.Digest, "expires "+r.Expires.UTC().Format("2006-01-02 15:04:05"))
+		parts = append(parts, "digest "+r.Digest)
+		if r.Expires != nil {
+			parts = append(parts, "expires "+r.Expires.UTC().Format("2006-01-02 15:04:05"))
+		}
 		if r.SourcePlan != "" {
 			parts = append(parts, "source "+r.SourcePlan)
 		}
 	case audit.TypeIntent:
-		parts = append(parts, fmt.Sprintf("%s → %d (%s, %s)", r.Signal, r.Member.PID, r.Member.Comm, r.Member.Category))
+		if r.Member != nil {
+			parts = append(parts, fmt.Sprintf("%s → %d (%s, %s)", r.Signal, r.Member.PID, r.Member.Comm, r.Member.Category))
+		}
 	case audit.TypeOutcome:
-		parts = append(parts, fmt.Sprintf("%d (%s, %s): %s", r.Member.PID, r.Member.Comm, r.Member.Category, r.Outcome))
+		if r.Member != nil {
+			parts = append(parts, fmt.Sprintf("%d (%s, %s): %s", r.Member.PID, r.Member.Comm, r.Member.Category, r.Outcome))
+		}
 	case audit.TypeInterrupted:
 		parts = append(parts, fmt.Sprintf("members without outcome: %v", r.Missing))
 	case audit.TypeApplyEnded:

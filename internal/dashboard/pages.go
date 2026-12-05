@@ -37,6 +37,8 @@ func parsePages() (map[string]*template.Template, error) {
 var templateFuncs = template.FuncMap{
 	"timefmt":   func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
 	"timeexact": func(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) },
+	// present is true for any value but nil, so a numeric 0 is still shown.
+	"present": func(v any) bool { return v != nil },
 }
 
 // view is what every page template receives. CSRF is the session's token
@@ -379,9 +381,14 @@ func collectAudit(read func() (*audit.Log, error)) (*auditData, error) {
 	return &auditData{doc: report.BuildAuditDoc(lg, report.AuditFilter{}, problems, inProgress)}, nil
 }
 
+type auditRow struct {
+	R      audit.Record
+	Detail string // the same detail text as `audit`
+}
+
 type auditView struct {
 	CollectedAt time.Time
-	Records     []audit.Record
+	Records     []auditRow
 	Problems    []audit.Problem
 	InProgress  bool
 	Page, Pages int
@@ -417,7 +424,9 @@ func (s *Server) auditPage(w http.ResponseWriter, r *http.Request, sid string, s
 		v.Pages = 1
 	}
 	if from := (page - 1) * auditPageSize; from < len(recs) {
-		v.Records = recs[from:min(from+auditPageSize, len(recs))]
+		for _, r := range recs[from:min(from+auditPageSize, len(recs))] {
+			v.Records = append(v.Records, auditRow{R: r, Detail: report.AuditDetail(r)})
+		}
 	}
 	if page > 1 {
 		v.Prev = page - 1

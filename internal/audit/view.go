@@ -47,7 +47,8 @@ func View(read func() (*Log, error), held func() bool, delay time.Duration) (*Lo
 // page loads must never make a CLI plan or apply fail with "state lock
 // busy". A state a concurrent append can produce (an incomplete final line,
 // or the ledger one record ahead of its anchor) is re-read briefly and, if
-// it persists, shown as possibly in progress; any other problem is damage.
+// it persists, an incomplete final line is shown as possibly in progress;
+// every other problem, including an anchor problem that persists, is damage.
 func ViewWithoutLock(read func() (*Log, error), delay time.Duration) (*Log, []Problem, bool, error) {
 	const attempts = 3
 	var lg *Log
@@ -66,14 +67,5 @@ func ViewWithoutLock(read func() (*Log, error), delay time.Duration) (*Log, []Pr
 			time.Sleep(delay)
 		}
 	}
-	if lg.OnlyTransient() {
-		return lg, nil, true, nil
-	}
-	var problems []Problem
-	for _, p := range lg.Problems {
-		if !p.Transient {
-			problems = append(problems, p)
-		}
-	}
-	return lg, problems, lg.PartialTail, nil
+	return lg, append([]Problem(nil), lg.Problems...), lg.PartialTail, nil
 }

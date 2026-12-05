@@ -2,8 +2,11 @@ package dashboard
 
 import (
 	"context"
+	"encoding/json"
+	"html"
 	"io/fs"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"regexp"
@@ -16,6 +19,7 @@ import (
 	"github.com/markdl-dev/agent-reaper/internal/classify"
 	"github.com/markdl-dev/agent-reaper/internal/policy"
 	"github.com/markdl-dev/agent-reaper/internal/proc"
+	"github.com/markdl-dev/agent-reaper/internal/report"
 )
 
 const evilName = `<script>alert("x")</script>`
@@ -288,5 +292,52 @@ func TestAuditPaging(t *testing.T) {
 	r := h.do(req{method: "GET", path: at(sc, "/status"), cookies: []*http.Cookie{sc}})
 	if r.StatusCode != http.StatusServiceUnavailable || !strings.Contains(bodyOf(t, r), "unavailable") {
 		t.Fatalf("unconfigured status: %d", r.StatusCode)
+	}
+}
+
+// Review B pass 1: each audit row carries the CLI's own detail text (digest,
+// expiry, counts, missing members, reason).
+func TestAuditDetailMatchesCLI(t *testing.T) {
+	h := &harness{t: t, clock: newClock(), token: mustToken(t)}
+	h.auth = NewAuth(h.token, h.clock.now)
+	exp := h.clock.now().Add(time.Hour)
+	m := &audit.Member{PID: 7, Comm: "node", Category: "orphans"}
+	recs := []audit.Record{
+		{Seq: 1, Time: h.clock.now(), Type: audit.TypePlanCreated, Plan: "p1", Digest: strings.Repeat("a", 64), Kind: audit.KindCleanup, Expires: &exp},
+		{Seq: 2, Time: h.clock.now(), Type: audit.TypeOutcome, Plan: "p1", Member: m, Outcome: audit.OutcomeSkipped, Reason: "busy"},
+		{Seq: 3, Time: h.clock.now(), Type: audit.TypeApplyEnded, Plan: "p1", Counts: map[string]int{audit.OutcomeDone: 2}},
+		{Seq: 4, Time: h.clock.now(), Type: audit.TypeInterrupted, Plan: "p1", Missing: []int{7, 8}},
+	}
+	srv, err := newServer(context.Background(), Config{
+		Listen:    ListenAddress{IP: netip.MustParseAddr("127.0.0.1"), Port: 7341, Kind: KindLoopback},
+		Collect:   func(context.Context) (*classify.Result, error) { return fakeResult(h.clock.now()), nil },
+		ReadAudit: func() (*audit.Log, error) { return &audit.Log{Records: recs}, nil },
+		Now:       h.clock.now,
+	}, h.auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv = srv
+	sc := h.login()
+	body := bodyOf(t, h.do(req{method: "GET", path: at(sc, "/audit"), cookies: []*http.Cookie{sc}}))
+	for _, r := range recs {
+		if want := html.EscapeString(report.AuditDetail(r)); want == "" || !strings.Contains(body, want) {
+			t.Errorf("record %d: detail %q missing", r.Seq, want)
+		}
+	}
+}
+
+// Review B pass 1: a status value or threshold of zero is shown, not hidden.
+func TestStatusShowsZeroValues(t *testing.T) {
+	h := newHarness(t)
+	var doc report.StatusJSON
+	if err := json.Unmarshal([]byte(`{"overall":"ok","states":{"host.metrics":{"state":"ok","tier":"ok","value":0,"threshold":0}}}`), &doc); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	h.srv.render(w, 200, "status", view{Title: "Status", Authed: true, Base: "/s/x", Data: statusView{Doc: doc}})
+	body := w.Body.String()
+	if !strings.Contains(body, `<td class="value">0</td>`) || !strings.Contains(body, `<td class="threshold">0</td>`) {
+		t.Fatalf("zero value or threshold not shown")
 	}
 }

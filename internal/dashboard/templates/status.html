@@ -22,8 +22,8 @@
 <td class="subject"><code>{{$k}}</code></td>
 <td class="state"><span class="state s-{{$v.State}}">{{$v.State}}</span></td>
 <td class="tier">{{$v.Tier}}</td>
-<td class="value">{{if $v.Value}}{{printf "%v" $v.Value}}{{end}}</td>
-<td class="threshold">{{if $v.Threshold}}{{printf "%v" $v.Threshold}}{{end}}</td>
+<td class="value">{{if present $v.Value}}{{printf "%v" $v.Value}}{{end}}</td>
+<td class="threshold">{{if present $v.Threshold}}{{printf "%v" $v.Threshold}}{{end}}</td>
 <td class="reason">{{$v.Reason}}</td>
 </tr>
 {{end}}</tbody>
