@@ -47,11 +47,14 @@ listener.
   processes never reach the evidence). Compare verdicts with `$V cli -- scan --json`.
 - **Explanation.** `$V dash get process <label>` opens the fixture's link from the inventory
   page; status 200, the verdict, reason, protection and environment-name count.
-- **Refusals.** `$V dash probe` sends the six AP-5 requests and prints `ok` for each:
+- **Refusals.** `$V dash probe` sends eight AP-5 requests and prints `ok` for each:
   `no-session 401`, `cookie-outside-prefix 401`, `bad-host 421`, `cross-origin-logout 403`,
-  `missing-csrf-logout 403`, `cross-origin-login 403`; no refused body carries a process row.
+  `missing-csrf-logout 403`, `wrong-csrf-logout 403`, `cross-origin-login 403`,
+  `wrong-csrf-login 403`; no refused body carries a process row.
 - **Logout and stop.** `$V dash logout` prints `303; the old session then gets 401`.
-  `$V serve-stop` prints `exit 0`.
+  `$V serve-stop` prints `stopped after INT: exit 0` (it escalates to TERM, then KILL, only
+  while the recorded pid, start time and command line still match, and keeps tracking until
+  the server is gone).
 - **Read-only.** `$V state before` before `serve-start`, `$V state after` after `serve-stop`:
   the diff adds only `./dashboard-token` and `./lock`. `$V signals`: every fixture alive with
   `signals: none`. `$V cleanup` also stops a server still running.

@@ -128,8 +128,8 @@ implementation, and seen failing:
   audit) with no drift. Added `features/dashboard.md` and helper commands `serve-start`,
   `dash` and `serve-stop` (`cli` refuses `serve`; `cleanup` stops a running server). Live
   pass: start on `127.0.0.1:0`, login 303 to `/s/<prefix>/` with the scoped cookie,
-  inventory rows equal `scan --json` for three fixtures, explanation 200, six AP-5 probes as
-  required, logout then 401, SIGINT exit 0, state diff only `dashboard-token` and `lock`,
+  inventory rows equal `scan --json` for three fixtures, explanation 200, eight AP-5 probes
+  (missing and wrong CSRF included) as required, logout then 401, SIGINT exit 0, state diff only `dashboard-token` and `lock`,
   token absent from evidence, fixtures unsignalled. Two helper bugs found during the pass
   were fixed and re-driven (a start that read stale files, and errexit on a not-yet-written
   log). Increment B extends the entry with the status and audit pages.
