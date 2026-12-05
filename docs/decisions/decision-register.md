@@ -48,9 +48,9 @@ resolution arguments live with each review.
 | DR-016 | 2026-12-02 | F03 increment B | Agent-process view: membership, threshold comparison, alerting and what is recorded | Delegated project choice | verified (PR #28) | n/a |
 | DR-017 | 2026-12-02 | F03 increment C | Growth targets and the loopback probe: what is recorded, when, and how addresses are checked | Delegated project choice (exact loopback spellings: Recommendation approved) | verified (PR #30) | n/a |
 | DR-018 | 2026-12-04 | doctor (F01 code; found in F03 T056) | Bounded macOS privacy-permission check: a child process with a time limit; a timeout reports access unknown | Recommendation approved | verified (PR #32) | n/a |
-| DR-019 | 2026-12-05 | F04 / governance | Narrow private dashboard-authentication write exception (constitution v1.4.0) | Recommendation approved | approved; amendment merged (PR #34); implemented and tested in F04 increment A (review pending) | cleared |
-| DR-020 | 2026-12-05 | F04 increment A | Dashboard request-head limits: 16 KiB parsed in the handler, 68 KiB raw backstop in the Go standard library | Owner choice (review convergence stop) | implemented; review pending | n/a |
-| DR-021 | 2026-12-05 | F04 increment A | Session cookie scoped to a secret per-session path so other local services never receive it | Delegated pre-v1 security-contract choice | implemented; review pending | n/a |
+| DR-019 | 2026-12-05 | F04 / governance | Narrow private dashboard-authentication write exception (constitution v1.4.0) | Recommendation approved | approved; amendment merged (PR #34); implemented in F04 increment A (PR #36) | cleared |
+| DR-020 | 2026-12-05 | F04 increment A | Dashboard request-head limits: 16 KiB parsed in the handler, 68 KiB raw backstop in the Go standard library | Owner choice (review convergence stop) | implemented (PR #36) | n/a |
+| DR-021 | 2026-12-05 | F04 increment A | Session cookie scoped to a secret per-session path so other local services never receive it | Delegated pre-v1 security-contract choice | implemented (PR #36) | n/a |
 
 ## Entries
 
@@ -602,7 +602,8 @@ resolution arguments live with each review.
   that head; post-merge CI on `d768e95` passed. This clears the F04 implementation gate.
   F04 increment A implements the write (`internal/dashboard/auth.go`, `WriteTokenFile`) with
   the hostile-file, busy-lock, flush-failure and read-only proofs recorded in
-  `specs/004-secure-dashboard/verification.md`; it is not merged or released yet.
+  `specs/004-secure-dashboard/verification.md`. It merged in PR #36 (`bcf8c48`); not
+  released. F04 aggregate acceptance (T047) is still required.
 - **Post-merge check (PR #34):**
   - The constitution, product plan (§2, SC-1, SC-2) and roadmap (CC-1, CC-2) were read back
     on `main` and match v1.4.0; no change needed.

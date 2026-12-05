@@ -110,6 +110,27 @@ implementation, and seen failing:
   within 10 s, one collection. The live-host run with at least 700 processes is part of the
   aggregate acceptance (T047).
 
+### Post-merge check (PR #36)
+
+- Merged as `bcf8c48` (squash) from the reviewed head `9a25206`; the merged tree equals that
+  head. PR CI on `9a25206` passed (lint, test on macOS and Ubuntu).
+- Post-merge CI on `bcf8c48`: the first attempt failed one Ubuntu job in an F03 test,
+  `TestGrowthViewScalesWithSubdirectories` (`internal/monitor`), whose 3-second wall-clock
+  limit was exceeded (3.16 s under `-race`); PR #36 does not touch that code. A rerun of the
+  failed job passed. Known gap: that timing check can fail on a slow runner.
+- Documents checked: `README.md` (dashboard section added in the PR, accurate);
+  this feature's spec, plan, research, data model, contract, quickstart and tasks (accurate,
+  T001–T031 checked); `docs/spec-kit-feature-roadmap.md` (F04 status said "planned":
+  corrected); `docs/decisions/decision-register.md` (DR-019, DR-020, DR-021 said "review
+  pending": corrected); the verification skill (`SKILL.md` said "There is no server":
+  corrected; the `features/` map and `scripts/verify-reaper` do not cover `serve`).
+- Verification skill decision: the commands, options, defaults and output it covers did not
+  change, so its existing map stays accurate. The dashboard's feature-map entry and live pass
+  (`/maintain-verification-skill`) are done after increment B, as `plan.md` schedules, so the
+  map covers every dashboard page once.
+- Remaining gaps: increment B (T032–T046), the aggregate acceptance (T047), the verification
+  skill's dashboard entry, and the F03 timing check above.
+
 ### Not covered by increment A
 
 Status and audit pages, the doctor row, `docs/dashboard.md` (Tailscale route), the browser
