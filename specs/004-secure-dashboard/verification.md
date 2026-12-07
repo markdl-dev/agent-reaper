@@ -221,3 +221,26 @@ script. Screenshots stay local (they show this host's processes) and are not com
 The aggregate acceptance (T047): full CI on the merge commit, the quickstart table on macOS,
 SC-001…SC-010 together and SC-007 on a live host with at least 700 processes.
 
+### Post-merge check (PR #38)
+
+- PR #38 squash-merged on 2026-12-07 as `ba5a072` with the exact-head guard `c392dbf`; the
+  merged tree equals the reviewed head (`git diff c392dbf ba5a072` is empty). PR CI on
+  `c392dbf` passed (lint, test on macOS and Ubuntu). Independent full review: 13 passes; pass
+  12 stopped on a convergence conflict resolved by DR-022; pass 13 on the final head was clean.
+- Documents checked: `README.md` (dashboard link, accurate); this feature's spec, plan,
+  research, data model, contract, quickstart and tasks (accurate; data model, research and
+  this file updated in the PR for DR-022; T032–T046 checked); `docs/dashboard.md` (accurate);
+  `docs/spec-kit-feature-roadmap.md` (increment B said "in review": corrected);
+  `docs/decisions/decision-register.md` (DR-022 said "implementing": corrected).
+- Verification skill (DR-015): `/maintain-verification-skill` for the new pages. The map and
+  helper covered only inventory and explanation: added `dash get status` (alert rows reduced
+  to host-wide subjects and this run's fixtures, full report withheld) and
+  `dash get audit [page]`, the status and audit sub-features, the doctor `dashboard` row and
+  gotchas. Live pass (verifier run `20261207T113203Z-7417`, merged `main` plus these docs):
+  doctor `dashboard` available; login 303 with the scoped cookie; inventory 200; status 200
+  with no history recorded and no host agent subject in evidence; audit page equal to
+  `audit` for a plan-created record; `page=0` 400; eight AP-5 probes as required; logout then
+  401; SIGINT exit 0; fixtures unsignalled; no session id, prefix or token in evidence.
+- Product note (not fixed here): the audit page says "1 records" for a single record.
+- Remaining gaps: the aggregate acceptance (T047) and the F03 timing check noted above.
+

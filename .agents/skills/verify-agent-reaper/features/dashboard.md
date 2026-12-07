@@ -3,10 +3,11 @@
 `serve` starts a read-only browser dashboard in the foreground. At each start it writes a new
 one-time login token to `dashboard-token` in the state directory (0600) and prints that file's
 path, never the token. After login the pages live under a secret per-session path
-`/s/<prefix>/`: the process inventory (the same data as `scan`) and one process's explanation
-(the same as `explain`). It offers no actions and refuses unauthenticated, cross-origin and
-rebinding requests (F04 increment A, merged in PR #36; status and audit pages follow in
-increment B).
+`/s/<prefix>/`: the process inventory (the same data as `scan`), one process's explanation
+(the same as `explain`), host status with alert states and history (the same view as
+`status`) and the audit ledger (the same records as `audit`). It offers no actions and refuses
+unauthenticated, cross-origin and rebinding requests (F04 increment A, PR #36; increment B,
+PR #38).
 
 ## Sub-features
 
@@ -18,6 +19,11 @@ increment B).
   works once, for 10 minutes.
 - `inventory` and `explanation`: the `scan` and `explain` documents rendered as pages, with
   the collection time; only inventory rows can be opened.
+- `status`: overall state, gateway check, history summary and alert states from the same
+  `monitor.Status` view as `status`; no history shows "no history recorded yet".
+- `audit`: the run's ledger newest first, 100 per page, details as `audit` prints them;
+  `page` outside digits ≥ 1 is 400. Read without the state lock: an unfinished write shows as
+  possibly in progress, unchanged anchor problems as unconfirmed (DR-022).
 - `refusals` (AP-5): no session 401; the session cookie outside its prefix 401; a foreign
   Host 421; a cross-origin or CSRF-less POST 403.
 - `logout`: ends the session; the old cookie then gets 401.
@@ -47,6 +53,14 @@ listener.
   processes never reach the evidence). Compare verdicts with `$V cli -- scan --json`.
 - **Explanation.** `$V dash get process <label>` opens the fixture's link from the inventory
   page; status 200, the verdict, reason, protection and environment-name count.
+- **Status.** `$V dash get status` prints the overall state, gateway check, history and the
+  alert-state rows. Host-wide rows (memory, swap, load, file systems) stay; `agent:` rows are
+  kept only for this run's live fixtures (full identity) and the embedded full report is
+  withheld (it lists host processes). Compare with `$V cli -- status --json --state-dir @STATE@`.
+- **Audit.** Make a plan first so the ledger has records:
+  `$V cli -- plan --policy @APPLY_POLICY@ --state-dir @STATE@ --only <fixture pid>` (not
+  applied). `$V dash get audit [page]` prints the page's records; compare with
+  `$V cli -- audit --state-dir @STATE@`. `$V dash get audit 0` gives 400 (exit 1).
 - **Refusals.** `$V dash probe` sends eight AP-5 requests and prints `ok` for each:
   `no-session 401`, `cookie-outside-prefix 401`, `bad-host 421`, `cross-origin-logout 403`,
   `missing-csrf-logout 403`, `wrong-csrf-logout 403`, `cross-origin-login 403`,
@@ -70,3 +84,10 @@ listener.
 - The printed token-file path is redacted like all output: a long random-looking path segment
   shows as `[REDACTED]`; the file is always `dashboard-token` in the state directory.
 - Fixtures younger than the default grace period show `in-use`, as in `scan`.
+- Take `$V state before` after any `plan` you make for the audit page; otherwise the diff also
+  shows the plan's own `plans/` and `audit.*` files.
+- Pages reuse a collection for 5 seconds: wait that long after a `plan` before
+  `dash get audit`.
+- The unconfirmed and in-progress audit states need a damaged or half-written ledger; they are
+  covered by the Go tests (`TestAuditUnconfirmedTransientState`,
+  `TestDashboardAuditMatchesCLI`), not driven here.

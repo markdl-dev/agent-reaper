@@ -61,7 +61,7 @@ $V guard-plan <plan-id>       # refuse unless the plan targets only this run's f
 $V signals                    # liveness and received signals of every fixture
 $V state <tag>                # listing of the state directory (diff two tags)
 $V serve-start                # start `serve` on 127.0.0.1:0 with @STATE@ (one per run)
-$V dash login|get inventory|get process <label>|probe|logout  # real HTTP to that server
+$V dash login|get inventory|get process <label>|get status|get audit [page]|probe|logout  # real HTTP to that server
 $V serve-stop                 # SIGINT the server, record its exit code
 $V evidence                   # path of this run's evidence directory
 $V cleanup                    # stop this run's fixtures, delete run scratch, keep evidence

@@ -51,7 +51,7 @@ resolution arguments live with each review.
 | DR-019 | 2026-12-05 | F04 / governance | Narrow private dashboard-authentication write exception (constitution v1.4.0) | Recommendation approved | approved; amendment merged (PR #34); implemented in F04 increment A (PR #36) | cleared |
 | DR-020 | 2026-12-05 | F04 increment A | Dashboard request-head limits: 16 KiB parsed in the handler, 68 KiB raw backstop in the Go standard library | Owner choice (review convergence stop) | implemented (PR #36) | n/a |
 | DR-021 | 2026-12-05 | F04 increment A | Session cookie scoped to a secret per-session path so other local services never receive it | Delegated pre-v1 security-contract choice | implemented (PR #36) | n/a |
-| DR-022 | 2026-12-07 | F04 increment B | Lock-free audit page shows unchanged anchor problems as unconfirmed, every problem listed, with the locked `audit` as the definitive check | Owner choice (review convergence stop) | implementing (increment B branch, in review) | cleared |
+| DR-022 | 2026-12-07 | F04 increment B | Lock-free audit page shows unchanged anchor problems as unconfirmed, every problem listed, with the locked `audit` as the definitive check | Owner choice (review convergence stop) | implemented (PR #38) | cleared |
 
 ## Entries
 
