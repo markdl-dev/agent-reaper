@@ -244,3 +244,47 @@ SC-001…SC-010 together and SC-007 on a live host with at least 700 processes.
 - Product note (not fixed here): the audit page says "1 records" for a single record.
 - Remaining gaps: the aggregate acceptance (T047) and the F03 timing check noted above.
 
+
+## Aggregate whole-feature acceptance (T047)
+
+Date: 2026-12-07. Base: a clean checkout of `main` @ `b95f4dc` (increment A as PR #36,
+increment B as PR #38, post-merge checks as PRs #37 and #39; `git status` empty; the verifier
+build reports `b95f4dc` without `-dirty`). Host: macOS, darwin/arm64.
+
+### Commands and results
+
+| Check | Result |
+| --- | --- |
+| Full CI on the merge commits (push): `ba5a072` run 47809339639, `b95f4dc` run 47818064840 | lint (staticcheck), test (macos-latest), test (ubuntu-latest): all success |
+| `gofmt -l .`; `go vet ./...` (darwin and `GOOS=linux`) | no output; ok |
+| `staticcheck ./...` v0.7.0 (darwin and `GOOS=linux`) | ok |
+| Cross builds darwin/arm64, darwin/amd64, linux/amd64 | ok |
+| `go test -race -count=1 ./...` (the quickstart table on macOS) | every package ok; `test/e2e` 411.7 s |
+
+The live checks ran through the project verifier (`verify-agent-reaper`) on the built merge
+commit with an isolated HOME, a run-owned state directory and only run-owned fixtures
+(verifier run `20261207T123710Z-40979`). Evidence and screenshots are kept locally under
+`.verify/` (git-ignored); the screenshots show this host's processes and are not committed.
+
+### Success-criteria walk
+
+| Criterion | Evidence | Result |
+| --- | --- | --- |
+| SC-001 AP-5 against the built binary; refused bodies carry no host data | e2e `TestServeAP5` (every route, T044) on `b95f4dc`; verifier `dash probe`: eight probes as required (run `20261207T113203Z-7417`, same product code) | met |
+| SC-002 disallowed listen values refused before listening | `TestParseListen`, e2e `TestServeRefusesListenAddresses` | met |
+| SC-003 the token works exactly once | e2e `TestServeTokenOnce`, `TestLoginRandomFailureKeepsToken` | met |
+| SC-004 no signals; only the token file (and new directory and lock) written; no temporary left | e2e `TestServeReadOnly` (with the state lock held, every route), lint `TestDashboardNeverProbesTheStateLock`; live: fixtures `signals: none` | met |
+| SC-005 no planted secret and no token in any page, header, log or output | e2e `TestDashboardRedaction`, `TestServeRedactsTokenPath`; no token, session id or prefix in verifier evidence | met |
+| SC-006 pages show what `scan`, `explain`, `status` and `audit` show | e2e `TestDashboardInventoryMatchesScan`, `TestDashboardExplain`, `TestDashboardStatusMatchesCLI`, `TestDashboardAuditMatchesCLI`; live audit page equal to `audit` | met |
+| SC-007 50 concurrent loads, at most one collection per kind, each page within 10 s on a host with at least 700 processes | Live: 720 processes (191 run-owned `sleep` processes added, then stopped by recorded pid and start time; 0 left). e2e `TestDashboardConcurrentLoads` passed (50 loads, one collection, 1.6 s). Verifier page loads at 724 processes: inventory 1.24 s, explanation 0.28 s, status 1.28 s, audit 0.07 s. `TestCacheSingleFlight` for every kind | met |
+| SC-008 collection time on every page; unavailable and unknown never shown as healthy | `TestPagesShowUnavailableStates`, e2e `TestDashboardStatusNoHistory`, `TestAuditUnconfirmedTransientState`; live status page shows `fs.ttf` unknown (insufficient history) | met |
+| SC-009 security headers on every response; no other-origin reference | `TestGuardHeadersEverywhere`, e2e header checks over every route (T044) | met |
+| SC-010 browser visual check, logged out and in | Installed Chrome, headless, throwaway profile: login, 401, inventory, explanation, status and audit at 1280 px and inventory narrow, from the live loopback server of the run above. All readable and correctly rendered; no console or content-security-policy messages; no script. At 390 px the capture is cropped (desktop Chrome lays out at its minimum window width); at 520 px text wraps and the wide table scrolls inside its container | met |
+
+### Result
+
+T047 passed: all increments are merged, CI is green on the merge commits, and SC-001…SC-010
+hold together on merged `main`. Issue #4 can close.
+
+Known gaps, recorded and not blocking: the audit page says "1 records" for one record; the
+F03 timing check noted above can fail on a slow runner.

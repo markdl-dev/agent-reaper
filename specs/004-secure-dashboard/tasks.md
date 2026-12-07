@@ -146,7 +146,7 @@ refuses everything else.
 
 # Phase 9: Aggregate whole-feature acceptance (after A and B are merged)
 
-- [ ] T047 On a clean checkout of merged `main`: full CI on the merge commit; the quickstart table on macOS; SC-001…SC-010 together, including SC-007 on a live host with at least 700 processes (run-owned fixtures only) and the browser visual check; record in `specs/004-secure-dashboard/verification.md`. Only then close issue #4.
+- [x] T047 On a clean checkout of merged `main`: full CI on the merge commit; the quickstart table on macOS; SC-001…SC-010 together, including SC-007 on a live host with at least 700 processes (run-owned fixtures only) and the browser visual check; record in `specs/004-secure-dashboard/verification.md`. Only then close issue #4.
 
 ---
 

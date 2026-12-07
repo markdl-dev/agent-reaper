@@ -128,10 +128,8 @@ own feature directories; the mapping is recorded below once created.
 - **Source references:** PP D-12, T8, T10, SC-1, SC-8, AP-5; INV U27, §4; G2.
 - **Completion:** AP-5 verified by real HTTP requests against the built binary;
   browser visual check of pages.
-- **Status:** in progress. Spec Kit feature `specs/004-secure-dashboard/` (two increments).
-  Increment A (`serve`, the security envelope, inventory and explanation pages) merged in PR
-  #36; increment B (status and audit pages, doctor row, `docs/dashboard.md`, browser visual
-  check) merged in PR #38; the aggregate acceptance (T047) remains.
+- **Status:** merged (PRs #36 and #38, post-merge checks in #37 and #39); aggregate acceptance
+  (T047) passed on a clean checkout of `b95f4dc` (`specs/004-secure-dashboard/verification.md`).
 
 ### F05 — Disk, cache and temp reclamation
 
