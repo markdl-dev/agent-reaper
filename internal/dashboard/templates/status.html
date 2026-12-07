@@ -1,0 +1,35 @@
+{{define "content"}}
+{{with .Data}}
+<h1>Status</h1>
+<p class="meta">Collected <time class="collected" datetime="{{timeexact .CollectedAt}}">{{timefmt .CollectedAt}}</time>. The same view as <code>agent-reaper status</code>; it records nothing (only <code>watch</code> records history).</p>
+<p class="overall" data-overall="{{.Doc.Overall}}">Overall: <span class="state s-{{.Doc.Overall}}">{{.Doc.Overall}}</span>{{if .Doc.Reason}} ({{.Doc.Reason}}){{end}}</p>
+{{with .Doc.Sample.Probe}}<p class="probe" data-outcome="{{.Outcome}}" data-status="{{.HTTPStatus}}">Gateway check: {{.Outcome}}{{if .HTTPStatus}} (HTTP {{.HTTPStatus}}){{end}}{{if .Reason}}: {{.Reason}}{{end}}</p>{{end}}
+<h2>History</h2>
+<dl class="history" data-available="{{.Doc.History.Available}}" data-records="{{.Doc.History.Records}}">
+<dt>Recorded samples</dt><dd>{{if .Doc.History.Available}}{{.Doc.History.Records}}{{else}}none{{end}}</dd>
+{{with .Doc.History.LastRecorded}}<dt>Last recorded</dt><dd>{{timefmt .}}</dd>{{end}}
+{{if .Doc.History.Damaged}}<dt>Damaged records</dt><dd>{{.Doc.History.Damaged}}</dd>{{end}}
+{{if .Doc.History.InProgress}}<dt>In progress</dt><dd>the newest record is possibly still being written</dd>{{end}}
+{{if .Doc.History.StaleState}}<dt>Alert state</dt><dd>stale</dd>{{end}}
+{{if .Doc.History.Reason}}<dt>Note</dt><dd>{{.Doc.History.Reason}}</dd>{{end}}
+</dl>
+<h2>Alert states</h2>
+<div class="scroll">
+<table>
+<thead><tr><th>Subject</th><th>State</th><th>Tier</th><th>Value</th><th>Threshold</th><th>Reason</th></tr></thead>
+<tbody>
+{{range $k, $v := .Doc.States}}<tr data-subject="{{$k}}" data-state="{{$v.State}}">
+<td class="subject"><code>{{$k}}</code></td>
+<td class="state"><span class="state s-{{$v.State}}">{{$v.State}}</span></td>
+<td class="tier">{{$v.Tier}}</td>
+<td class="value">{{if present $v.Value}}{{printf "%v" $v.Value}}{{end}}</td>
+<td class="threshold">{{if present $v.Threshold}}{{printf "%v" $v.Threshold}}{{end}}</td>
+<td class="reason">{{$v.Reason}}</td>
+</tr>
+{{end}}</tbody>
+</table>
+</div>
+<h2>Full report</h2>
+<pre class="report">{{.Text}}</pre>
+{{end}}
+{{end}}

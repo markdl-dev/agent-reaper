@@ -14,12 +14,16 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
+	"github.com/markdl-dev/agent-reaper/internal/dashboard"
 	"github.com/markdl-dev/agent-reaper/internal/execute"
 	"github.com/markdl-dev/agent-reaper/internal/monitor"
 	"github.com/markdl-dev/agent-reaper/internal/paths"
 	"github.com/markdl-dev/agent-reaper/internal/policy"
 	"github.com/markdl-dev/agent-reaper/internal/proc"
 	"github.com/markdl-dev/agent-reaper/internal/redact"
+	"github.com/markdl-dev/agent-reaper/internal/state"
 )
 
 // Status values.
@@ -158,10 +162,13 @@ func Run(ctx context.Context, pr Probes) []Capability {
 		add("privacy-protected-folders", Available, "no privacy-permission layer on "+pr.GOOS)
 	}
 
+	policyProblem := "" // why serve would stop at start because of its policy
 	switch p, err := policy.Load(pr.PolicyPath, pr.Explicit); {
 	case pr.PolicyPathErr != nil:
-		add("policy-file", Unavailable, "cannot determine the default policy location: "+pr.PolicyPathErr.Error())
+		policyProblem = "cannot determine the default policy location: " + pr.PolicyPathErr.Error()
+		add("policy-file", Unavailable, policyProblem)
 	case err != nil:
+		policyProblem = err.Error()
 		add("policy-file", Unavailable, err.Error())
 	case p.Source == "defaults":
 		add("policy-file", Available, "not present at "+pr.PolicyPath+"; built-in defaults in use")
@@ -183,8 +190,10 @@ func Run(ctx context.Context, pr Probes) []Capability {
 	}
 	if d, err := stateDir, stateErr; err != nil {
 		add("state-dir", Unavailable, err.Error())
+		add("dashboard", Unavailable, "state directory unknown: "+err.Error())
 		monitorCapabilities(ctx, pr, add, "")
 	} else {
+		dashboardCapability(add, d, pr.StateDir != "", policyProblem)
 		if _, err := os.Lstat(d); pr.StateDir != "" && errors.Is(err, fs.ErrNotExist) {
 			// An explicit --state-dir is never created; plan refuses it.
 			add("state-dir", Unavailable, d+" does not exist (explicit --state-dir is never created)")
@@ -251,6 +260,107 @@ func dirCapability(pr Probes, add func(string, string, string), name, dir string
 	default:
 		add(name, Available, dir)
 	}
+}
+
+// dashboardCapability reports whether `serve` could start with these
+// settings (spec 004 FR-061): the policy loads, the state directory is
+// private (or the default
+// location can be created), the token file location is safe, and the default
+// listen address is allowed. It starts nothing and writes nothing.
+func dashboardCapability(add func(string, string, string), d string, explicit bool, policyProblem string) {
+	if policyProblem != "" {
+		add("dashboard", Unavailable, "serve would stop at start: policy: "+policyProblem)
+		return
+	}
+	if _, err := dashboard.ParseListen(dashboard.DefaultListen, nil); err != nil {
+		add("dashboard", Unavailable, "default listen address refused: "+err.Error())
+		return
+	}
+	listen := "default listen " + dashboard.DefaultListen + " allowed; serve not started"
+	if !filepath.IsAbs(d) {
+		add("dashboard", Unavailable, d+" is not an absolute path (serve refuses it)")
+		return
+	}
+	_, err := os.Lstat(d)
+	switch {
+	case errors.Is(err, fs.ErrNotExist) && explicit:
+		add("dashboard", Unavailable, d+" does not exist (serve never creates an explicit --state-dir)")
+	case errors.Is(err, fs.ErrNotExist):
+		if anc, err := creatableFrom(d); err != nil {
+			add("dashboard", Unavailable, d+" cannot be created: "+anc+": "+err.Error())
+		} else {
+			add("dashboard", Available, "the state directory is created privately at the first serve; "+listen)
+		}
+	case err != nil:
+		add("dashboard", Unavailable, d+": "+err.Error())
+	default:
+		if err := state.CheckPrivateDirPath(d); err != nil {
+			add("dashboard", Unavailable, err.Error())
+		} else if err := dashboard.CheckTokenEntries(d); err != nil {
+			add("dashboard", Unavailable, err.Error())
+		} else if err := checkExistingLock(d); err != nil {
+			add("dashboard", Unavailable, "state lock: "+err.Error())
+		} else if err := writable(d); err != nil {
+			add("dashboard", Unavailable, err.Error())
+		} else {
+			add("dashboard", Available, "the token file can be written privately in "+d+"; "+listen)
+		}
+	}
+}
+
+// accessCheck is access(2); a seam for read-only file systems in tests.
+var accessCheck = unix.Access
+
+// creatableFrom finds the nearest existing ancestor of d and checks,
+// read-only (access(2)), that this user can create entries in it; a
+// read-only file system or missing permission fails. It returns that ancestor.
+func creatableFrom(d string) (string, error) {
+	p := d
+	for {
+		fi, err := os.Stat(p)
+		if err == nil {
+			if !fi.IsDir() {
+				return p, errors.New("not a directory")
+			}
+			// Creating the directory also flushes this parent, which opens it
+			// for reading: read access is needed too.
+			return p, accessCheck(p, unix.R_OK|unix.W_OK|unix.X_OK)
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return p, err
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return p, err
+		}
+		p = parent
+	}
+}
+
+// writable checks, read-only (access(2)), that the existing state directory
+// can take new entries and an existing lock can be opened read-write
+// (read-only file system, ACL).
+func writable(d string) error {
+	if err := accessCheck(d, unix.R_OK|unix.W_OK|unix.X_OK); err != nil {
+		return fmt.Errorf("cannot write in %s: %v", d, err)
+	}
+	p := filepath.Join(d, "lock")
+	if _, err := os.Lstat(p); err == nil {
+		if err := accessCheck(p, unix.R_OK|unix.W_OK); err != nil {
+			return fmt.Errorf("cannot open %s for writing: %v", p, err)
+		}
+	}
+	return nil
+}
+
+// checkExistingLock applies the state lock's own rules (private regular file,
+// not a link) to an existing <state>/lock, read-only; an absent lock is fine.
+func checkExistingLock(d string) error {
+	p := filepath.Join(d, "lock")
+	if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return state.CheckPrivateFile(p)
 }
 
 // Write renders capabilities as a table and returns the first write error.

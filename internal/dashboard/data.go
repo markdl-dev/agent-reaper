@@ -2,15 +2,19 @@ package dashboard
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 // Collection bounds (research R8).
-const (
-	reuseWindow     = 5 * time.Second
-	collectionLimit = 20 * time.Second // below the 30 s write timeout
-)
+const reuseWindow = 5 * time.Second
+
+// collectionLimit bounds each collection, below the 30 s write timeout (a
+// variable only so tests can shorten it).
+var collectionLimit = 20 * time.Second
 
 // cache is one data kind's shared collection (FR-053, FR-054): a request
 // reuses a result younger than ttl, joins the collection in flight, or starts
@@ -81,4 +85,31 @@ func (c *cache[T]) run(f *flight[T]) {
 	c.flight = nil
 	c.mu.Unlock()
 	close(f.done)
+}
+
+// runBounded runs f raced against ctx (the collection limit). Some reads
+// (history and ledger files) cannot be cancelled once blocked, so busy keeps
+// at most one call of a kind outstanding: while a timed-out call is still
+// running, the next request fails at once instead of starting another.
+func runBounded[T any](ctx context.Context, busy *atomic.Bool, what string, f func() (T, error)) (T, error) {
+	var zero T
+	if !busy.CompareAndSwap(false, true) {
+		return zero, errors.New("an earlier " + what + " has not finished yet")
+	}
+	type result struct {
+		v   T
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		v, err := f()
+		busy.Store(false)
+		ch <- result{v, err}
+	}()
+	select {
+	case r := <-ch:
+		return r.v, r.err
+	case <-ctx.Done():
+		return zero, fmt.Errorf("the %s did not finish in time (%v)", what, ctx.Err())
+	}
 }

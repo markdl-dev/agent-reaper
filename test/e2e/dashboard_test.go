@@ -450,6 +450,26 @@ func TestServeAP5(t *testing.T) {
 			t.Errorf("%s: refused response carries host data, the token or a session", name)
 		}
 	}
+	// T044: the new routes refuse without a session, and every response,
+	// refused or not, carries the security headers.
+	pfx := strings.TrimSuffix(sc.Path, "/")
+	for _, p := range []string{pfx + "/status", pfx + "/audit", pfx + "/audit?page=2"} {
+		if r := s.do(hreq{path: p}); r.code != 401 || strings.Contains(r.body, hostMarker) {
+			t.Errorf("%s without a session: %d", p, r.code)
+		}
+		if r := s.do(hreq{path: p, host: "evil.example"}); r.code != 421 {
+			t.Errorf("%s with a foreign Host: %d", p, r.code)
+		}
+	}
+	for _, r := range []hreq{{path: "/login"}, {path: "/static/style.css"}, {path: "/"}, {path: pfx + "/", cookies: []*http.Cookie{sc}},
+		{path: pfx + "/status", cookies: []*http.Cookie{sc}}, {path: pfx + "/audit", cookies: []*http.Cookie{sc}},
+		{path: pfx + "/nope", cookies: []*http.Cookie{sc}}, {path: "/", host: "evil.example"}, {method: "PUT", path: "/"}} {
+		resp := s.do(r)
+		if !strings.Contains(resp.header.Get("Content-Security-Policy"), "default-src 'none'") || resp.header.Get("X-Frame-Options") != "DENY" ||
+			resp.header.Get("Cache-Control") != "no-store" || resp.header.Get("Referrer-Policy") != "no-referrer" || resp.header.Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("%s %s (%d): security headers missing", r.method, r.path, resp.code)
+		}
+	}
 	// The refused logouts did not end the session.
 	if r := s.do(hreq{path: under(sc, "/"), cookies: []*http.Cookie{sc}}); r.code != 200 || !strings.Contains(r.body, hostMarker) {
 		t.Errorf("session lost after refused logouts, or fixture not shown: %d", r.code)
@@ -552,6 +572,12 @@ func TestServeReadOnly(t *testing.T) {
 	ref := processRef(t, inv.body, f.PID)
 	if r := s.do(hreq{path: under(sc, "/process/"+ref), cookies: []*http.Cookie{sc}}); r.code != 200 {
 		t.Fatalf("explanation with the lock held: %d", r.code)
+	}
+	// T044: status and audit read the state directory without the lock.
+	for _, p := range []string{"/status", "/audit"} {
+		if r := s.do(hreq{path: under(sc, p), cookies: []*http.Cookie{sc}}); r.code != 200 {
+			t.Fatalf("%s with the lock held: %d", p, r.code)
+		}
 	}
 	if r := s.logout(sc, s.sessionCSRF(sc)); r.code != http.StatusSeeOther {
 		t.Fatalf("logout with the lock held: %d", r.code)
@@ -816,6 +842,9 @@ func TestDashboardRedaction(t *testing.T) {
 	responses := map[string]hresp{
 		"inventory": inv,
 		"process":   s.do(hreq{path: under(sc, "/process/"+ref), cookies: []*http.Cookie{sc}}),
+		"status":    s.do(hreq{path: under(sc, "/status"), cookies: []*http.Cookie{sc}}),
+		"audit":     s.do(hreq{path: under(sc, "/audit"), cookies: []*http.Cookie{sc}}),
+		"audit 400": s.do(hreq{path: under(sc, "/audit?page="+reqMark), cookies: []*http.Cookie{sc}}),
 		"login":     s.do(hreq{path: "/login"}),
 		"static":    s.do(hreq{path: "/static/style.css"}),
 		"404":       s.do(hreq{path: under(sc, "/"+reqMark+"?q="+reqMark), cookies: []*http.Cookie{sc}}),
@@ -893,5 +922,209 @@ func TestDashboardConcurrentLoads(t *testing.T) {
 	}
 	if len(times) != 1 {
 		t.Errorf("50 concurrent loads saw %d different collections: %v", len(times), times)
+	}
+}
+
+var (
+	subjectRow = regexp.MustCompile(`<tr data-subject="([^"]+)" data-state="([^"]*)"`)
+	historyDL  = regexp.MustCompile(`<dl class="history" data-available="(true|false)" data-records="(\d+)"`)
+	auditRow   = regexp.MustCompile(`<tr data-seq="(\d+)" data-type="([^"]+)"`)
+)
+
+// T032 / SC-006, SC-008, FR-042 — the status page shows what `status --json`
+// shows for a recorded-history state directory, which it leaves unchanged.
+func TestDashboardStatusMatchesCLI(t *testing.T) {
+	e := newEnv(t)
+	sd := stateDir(t)
+	pol := e.writePolicy("version = 1\n")
+	if r := e.run("watch", "--count", "1", "--interval", "10s", "--state-dir", sd, "--policy", pol); r.code != 0 {
+		t.Fatalf("seed watch: %d %s", r.code, r.stderr)
+	}
+	before := stateSnapshot(t, sd)
+	s := e.serve(loopbackArgs(sd, pol)...)
+	sc := s.login()
+	page := s.do(hreq{path: under(sc, "/status"), cookies: []*http.Cookie{sc}})
+	cli := e.run("status", "--json", "--state-dir", sd, "--policy", pol)
+	if page.code != 200 || cli.code != 0 {
+		t.Fatalf("status page %d, status --json %d %s", page.code, cli.code, cli.stderr)
+	}
+	d := parseStatus(t, cli.stdout)
+	h := historyDL.FindStringSubmatch(page.body)
+	if h == nil || h[1] != strconv.FormatBool(d.History.Available) || h[2] != strconv.Itoa(d.History.Records) {
+		t.Errorf("history: page %v, cli available=%v records=%d", h, d.History.Available, d.History.Records)
+	}
+	got := map[string]string{}
+	for _, m := range subjectRow.FindAllStringSubmatch(page.body, -1) {
+		got[html.UnescapeString(m[1])] = m[2]
+	}
+	for subj, st := range d.States {
+		if _, ok := got[subj]; !ok && !strings.HasPrefix(subj, "agent:") {
+			t.Errorf("subject %s missing from the page", subj)
+		}
+		// Unknown or unavailable values must read the same (never "ok").
+		if state, _ := st["state"].(string); state == "unknown" && got[subj] != "unknown" && !strings.HasPrefix(subj, "agent:") {
+			t.Errorf("subject %s: page %q, cli unknown", subj, got[subj])
+		}
+	}
+	if collectedAt.FindStringSubmatch(page.body) == nil {
+		t.Error("status page does not state its collection time")
+	}
+	s.stop()
+	after := stateSnapshot(t, sd)
+	for k, v := range before {
+		if after[k] != v && k != "." {
+			t.Errorf("state entry %q changed", k)
+		}
+	}
+	for k := range after {
+		if _, ok := before[k]; !ok && k != "dashboard-token" {
+			t.Errorf("unexpected state entry %q", k)
+		}
+	}
+}
+
+// T033 / FR-042, FR-006 — no history yet; a configured loopback probe gives
+// the same result as `status`, and the page makes no other request.
+func TestDashboardStatusNoHistory(t *testing.T) {
+	e := newEnv(t)
+	f := newProbeFixture(t)
+	pol := e.writePolicy(fmt.Sprintf("version = 1\n[monitor.openclaw]\nhealth_url = %q\ntimeout = \"500ms\"\n", "http://"+f.addr+"/healthz"))
+	sd := stateDir(t)
+	s := e.serve(loopbackArgs(sd, pol)...)
+	sc := s.login()
+	page := s.do(hreq{path: under(sc, "/status"), cookies: []*http.Cookie{sc}})
+	if page.code != 200 {
+		t.Fatalf("status page: %d", page.code)
+	}
+	if !strings.Contains(page.body, "no history recorded") || !strings.Contains(page.body, "insufficient history") {
+		t.Error("an empty state directory is not shown as no history / insufficient history")
+	}
+	m := regexp.MustCompile(`<p class="probe" data-outcome="([^"]+)" data-status="(\d+)"`).FindStringSubmatch(page.body)
+	if m == nil || m[1] != "ok" || m[2] != "200" {
+		t.Errorf("probe on the page: %v", m)
+	}
+	if strings.Contains(page.body, probeSecret) {
+		t.Error("probe body shown")
+	}
+	n := f.requests.Load()
+	if n < 1 || n > 2 {
+		t.Errorf("probe fixture saw %d requests; want one per status collection", n)
+	}
+	var d probeDoc
+	r := e.run("status", "--json", "--state-dir", sd, "--policy", pol)
+	if err := json.Unmarshal([]byte(r.stdout), &d); err != nil || d.Sample.Probe == nil || d.Sample.Probe.Outcome != m[1] {
+		t.Errorf("status --json probe differs: %v %+v", err, d.Sample.Probe)
+	}
+}
+
+// T036 / FR-043, FR-046 — the audit page matches `audit --json`, newest
+// first; an incomplete final line is shown as possibly in progress, a
+// complete invalid line as damage; invalid page numbers give 400.
+func TestDashboardAuditMatchesCLI(t *testing.T) {
+	if !darwin() {
+		t.Skip("orphan-candidate fixtures (needed for plans) are verified on macOS")
+	}
+	e := newEnv(t)
+	_, fx := fixtures(t)
+	orphan := testfixture.Orphan(t, fx, testfixture.CleanEnv("CLAUDECODE=1"), "sleep")
+	waitPastGrace(5 * time.Second)
+	sd := stateDir(t)
+	pol := e.writePolicy(cleanupPolicy("[cleanup.category.orphans]\nmode = \"plan\"\n"))
+	for i := 0; i < 2; i++ {
+		if r := e.run("plan", "--json", "--policy", pol, "--state-dir", sd, "--only", pidList(orphan)); r.code != 0 {
+			t.Fatalf("plan: %d %s", r.code, r.stderr)
+		}
+	}
+	s := e.serve(loopbackArgs(sd, pol)...)
+	sc := s.login()
+	page := s.do(hreq{path: under(sc, "/audit"), cookies: []*http.Cookie{sc}})
+	cli := e.run("audit", "--json", "--state-dir", sd)
+	var doc struct {
+		Records []struct {
+			Seq  int    `json:"seq"`
+			Type string `json:"type"`
+		} `json:"records"`
+	}
+	if err := json.Unmarshal([]byte(cli.stdout), &doc); err != nil || page.code != 200 {
+		t.Fatalf("audit page %d, cli %v", page.code, err)
+	}
+	var want, gotRows []string
+	for i := len(doc.Records) - 1; i >= 0; i-- {
+		want = append(want, fmt.Sprintf("%d %s", doc.Records[i].Seq, doc.Records[i].Type))
+	}
+	for _, m := range auditRow.FindAllStringSubmatch(page.body, -1) {
+		gotRows = append(gotRows, m[1]+" "+m[2])
+	}
+	if len(want) == 0 || strings.Join(gotRows, ",") != strings.Join(want, ",") {
+		t.Errorf("audit rows: page %v, cli newest first %v", gotRows, want)
+	}
+	for _, bad := range []string{"0", "-1", "x", "1.5", "99999999999999999999"} {
+		if r := s.do(hreq{path: under(sc, "/audit?page="+bad), cookies: []*http.Cookie{sc}}); r.code != 400 {
+			t.Errorf("page=%s: %d", bad, r.code)
+		}
+	}
+	// An incomplete final line: possibly in progress, not damage. (Wait out
+	// the 5 s reuse window so the page reads the ledger again.)
+	ledger := filepath.Join(sd, "audit.jsonl")
+	lf, err := os.OpenFile(ledger, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = lf.WriteString(`{"v":1,"seq":99,"ty`)
+	lf.Close()
+	time.Sleep(6 * time.Second)
+	page = s.do(hreq{path: under(sc, "/audit"), cookies: []*http.Cookie{sc}})
+	if !strings.Contains(page.body, "possibly in progress") || strings.Contains(page.body, `class="problem"`) {
+		t.Errorf("incomplete tail not shown as in progress")
+	}
+	// A complete invalid line: damage, reported like `audit`.
+	lf, _ = os.OpenFile(ledger, os.O_APPEND|os.O_WRONLY, 0)
+	_, _ = lf.WriteString("pe\":\"x\"}\n")
+	lf.Close()
+	time.Sleep(6 * time.Second)
+	page = s.do(hreq{path: under(sc, "/audit"), cookies: []*http.Cookie{sc}})
+	if !strings.Contains(page.body, `class="problem"`) {
+		t.Error("damaged ledger line not reported on the page")
+	}
+	if r := e.run("audit", "--json", "--state-dir", sd); !strings.Contains(r.stdout, `"problems": [`) || strings.Contains(r.stdout, `"problems": []`) {
+		t.Error("audit --json does not report the damage either (fixture problem)")
+	}
+}
+
+// T041 / data-model AllowedHosts.AllowHost — the tailscale serve route name
+// is accepted with its HTTPS origin; other names still get 421.
+func TestServeAllowHost(t *testing.T) {
+	e := newEnv(t)
+	pol := e.writePolicy("version = 1\n")
+	s := e.serve(loopbackArgs(stateDir(t), pol, "--allow-host", "box.example.ts.net")...)
+	const name = "box.example.ts.net"
+	r := s.do(hreq{path: "/login", host: name})
+	m := formCSRF.FindStringSubmatch(r.body)
+	lc := r.cookie("agent_reaper_login")
+	if r.code != 200 || m == nil || lc == nil {
+		t.Fatalf("login form via %s: %d", name, r.code)
+	}
+	r = s.do(hreq{method: "POST", path: "/login", host: name, origin: "https://" + name, form: url.Values{"csrf": {m[1]}, "token": {s.token()}}, cookies: []*http.Cookie{lc}})
+	sc := r.cookie("agent_reaper_session")
+	if r.code != http.StatusSeeOther || sc == nil {
+		t.Fatalf("login via %s: %d", name, r.code)
+	}
+	if r := s.do(hreq{path: under(sc, "/"), host: name, cookies: []*http.Cookie{sc}}); r.code != 200 {
+		t.Errorf("inventory via %s: %d", name, r.code)
+	}
+	for _, other := range []string{"other.example.ts.net", "evil.box.example.ts.net", name + ":8443"} {
+		if r := s.do(hreq{path: "/login", host: other}); r.code != http.StatusMisdirectedRequest {
+			t.Errorf("Host %s: %d", other, r.code)
+		}
+	}
+	// The HTTPS origin is required for that name; plain http is cross-origin.
+	_, lc2 := s.loginForm()
+	if r := s.do(hreq{method: "POST", path: "/login", host: name, origin: "http://" + name, form: url.Values{"csrf": {"x"}, "token": {"x"}}, cookies: []*http.Cookie{lc2}}); r.code != http.StatusForbidden {
+		t.Errorf("http origin for %s: %d", name, r.code)
+	}
+	for _, bad := range []string{"*.ts.net", "100.101.102.103", "localhost", "BAD_NAME.ts.net"} {
+		if r := e.run("serve", "--listen", "127.0.0.1:0", "--allow-host", bad, "--policy", pol); r.code != 2 {
+			t.Errorf("--allow-host %q: exit %d", bad, r.code)
+		}
 	}
 }

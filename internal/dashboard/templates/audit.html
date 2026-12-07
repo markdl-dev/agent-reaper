@@ -1,0 +1,28 @@
+{{define "content"}}
+{{with .Data}}
+<h1>Audit</h1>
+<p class="meta">Read <time class="collected" datetime="{{timeexact .CollectedAt}}">{{timefmt .CollectedAt}}</time>. The same records as <code>agent-reaper audit</code>, newest first, 100 per page ({{.Total}} records; page {{.Page}} of {{.Pages}}). Read without the state lock.</p>
+{{if .Unconfirmed}}<p class="notice unconfirmed">Unconfirmed: the ledger anchor problems below did not change while the dashboard re-read the ledger. They are possibly damage, or possibly a write that has not finished; the dashboard reads without the state lock and cannot tell which. Run <code>agent-reaper audit</code> for the definitive check.</p>{{end}}
+{{if .InProgress}}<p class="notice">The ledger is being written right now: a write is possibly in progress. This is not damage; reload to see the newest records once it has finished.</p>{{end}}
+{{if .Problems}}<h2>Ledger problems{{if .Unconfirmed}} (unconfirmed){{end}}</h2>
+<ul>{{range .Problems}}<li class="problem">line {{.Line}}: {{.Msg}}</li>
+{{end}}</ul>{{end}}
+{{if .Records}}
+<div class="scroll">
+<table>
+<thead><tr><th>Seq</th><th>Time (UTC)</th><th>User</th><th>Type</th><th>Details</th></tr></thead>
+<tbody>
+{{range .Records}}<tr data-seq="{{.R.Seq}}" data-type="{{.R.Type}}">
+<td class="seq">{{.R.Seq}}</td>
+<td class="time">{{audittime .R.Time}}</td>
+<td class="user">{{if .R.User.Name}}{{.R.User.Name}}{{else}}uid {{.R.User.UID}}{{end}}</td>
+<td class="type">{{.R.Type}}</td>
+<td class="detail">{{.Detail}}</td>
+</tr>
+{{end}}</tbody>
+</table>
+</div>
+{{else}}<p>No audit records{{if gt .Page 1}} on this page{{end}}.</p>{{end}}
+<p class="pager">{{if .Prev}}<a href="{{$.Base}}/audit?page={{.Prev}}">← newer</a>{{end}} {{if .Next}}<a href="{{$.Base}}/audit?page={{.Next}}">older →</a>{{end}}</p>
+{{end}}
+{{end}}

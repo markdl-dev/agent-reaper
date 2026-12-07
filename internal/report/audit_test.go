@@ -170,3 +170,40 @@ func TestAuditFilterInterrupted(t *testing.T) {
 		t.Fatalf("records = %+v %v", d.Records, err)
 	}
 }
+
+// Spec 004 T037: the exported audit document builder is exactly what
+// `audit --json` writes, so the dashboard shows the same data (CLI output
+// unchanged).
+func TestBuildAuditDocMatchesWriteAudit(t *testing.T) {
+	lg := auditLog()
+	probs := []audit.Problem{{Line: 9, Msg: "damaged --token=abcdefghijklmnop1234"}}
+	for _, c := range []struct {
+		f    AuditFilter
+		p    []audit.Problem
+		prog bool
+	}{{AuditFilter{}, nil, false}, {AuditFilter{Plan: "p1"}, probs, true}} {
+		var b bytes.Buffer
+		if err := WriteAudit(&b, lg, c.f, c.p, c.prog, true); err != nil {
+			t.Fatal(err)
+		}
+		want, err := json.MarshalIndent(BuildAuditDoc(lg, c.f, c.p, c.prog), "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b.String() != string(want)+"\n" {
+			t.Fatalf("builder differs from audit --json:\n%s\nvs\n%s", want, b.String())
+		}
+	}
+	if strings.Contains(string(mustJSON(t, BuildAuditDoc(lg, AuditFilter{}, probs, false))), "abcdefghijklmnop1234") {
+		t.Fatal("problem text not redacted")
+	}
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}

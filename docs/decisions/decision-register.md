@@ -51,6 +51,7 @@ resolution arguments live with each review.
 | DR-019 | 2026-12-05 | F04 / governance | Narrow private dashboard-authentication write exception (constitution v1.4.0) | Recommendation approved | approved; amendment merged (PR #34); implemented in F04 increment A (PR #36) | cleared |
 | DR-020 | 2026-12-05 | F04 increment A | Dashboard request-head limits: 16 KiB parsed in the handler, 68 KiB raw backstop in the Go standard library | Owner choice (review convergence stop) | implemented (PR #36) | n/a |
 | DR-021 | 2026-12-05 | F04 increment A | Session cookie scoped to a secret per-session path so other local services never receive it | Delegated pre-v1 security-contract choice | implemented (PR #36) | n/a |
+| DR-022 | 2026-12-07 | F04 increment B | Lock-free audit page shows unchanged anchor problems as unconfirmed, every problem listed, with the locked `audit` as the definitive check | Owner choice (review convergence stop) | implementing (increment B branch, in review) | cleared |
 
 ## Entries
 
@@ -676,3 +677,30 @@ resolution arguments live with each review.
   exact-head CI before merge.
 - **Revisit if:** the dashboard gains TLS on loopback (then `__Host-` with `Secure` is
   possible), or browsers start scoping cookies by port.
+
+### DR-022 — Unconfirmed anchor problems on the lock-free audit page
+
+- **Trigger:** F04 increment B review pass 12 stopped on a conflict. Earlier passes required
+  anchor problems that persist on an unchanged ledger to be reported, never hidden; pass 12
+  showed that the same state could be a write that has not yet updated its anchor. The
+  dashboard must not take or probe the state lock (FR-021, FR-046), and without the lock the
+  two cannot be told apart.
+- **Decision:** the dashboard re-reads the ledger briefly. Anchor problems of the kind a
+  concurrent append can cause (a missing or stale anchor) that do not change across the
+  re-reads are shown as unconfirmed: every problem stays listed, the page says they are
+  possibly damage or possibly an unfinished write, and it points to `agent-reaper audit`,
+  which takes the lock, for the definitive check. Growth between re-reads still means a write
+  in progress; a ledger that gets smaller, and every other problem, remain damage.
+- **Alternatives:** report the state as damage (false alarm while a write stalls before its
+  anchor update); retry for longer before deciding (narrows the window, still a guess, and
+  holds page requests longer); probe the lock (rejected: page loads could make a CLI `plan` or
+  `apply` fail with "state lock busy").
+- **Implications:** nothing is hidden and nothing is claimed beyond what a lock-free read can
+  show. The CLI `audit` output and its JSON are unchanged; the flag exists only on the
+  dashboard page. No exposure, permission, dependency or resource change.
+- **Authority:** owner choice after the review convergence stop; recorded here.
+- **Verification:** `TestViewWithoutLockStableTransientUnconfirmed`,
+  `TestViewWithoutLockPersistentAnchorDamage`, `TestAuditUnconfirmedTransientState`; fresh
+  independent full review and exact-head CI before merge.
+- **Revisit if:** the dashboard gains a lock-free way to see whether a writer is active, or
+  the ledger format records an append's progress.

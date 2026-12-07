@@ -2,19 +2,26 @@ package dashboard
 
 import (
 	"context"
+	"encoding/json"
+	"html"
 	"io/fs"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/markdl-dev/agent-reaper/internal/audit"
 	"github.com/markdl-dev/agent-reaper/internal/classify"
+	"github.com/markdl-dev/agent-reaper/internal/monitor"
 	"github.com/markdl-dev/agent-reaper/internal/policy"
 	"github.com/markdl-dev/agent-reaper/internal/proc"
+	"github.com/markdl-dev/agent-reaper/internal/report"
 )
 
 const evilName = `<script>alert("x")</script>`
@@ -239,3 +246,235 @@ func TestProcessPageProtectionAndRSS(t *testing.T) {
 type errorString string
 
 func (e errorString) Error() string { return string(e) }
+
+// T036 (paging; data-model AuditPage): 100 records per page, newest first;
+// a page past the end is empty; an invalid page number is 400.
+func TestAuditPaging(t *testing.T) {
+	h := &harness{t: t, clock: newClock(), token: mustToken(t)}
+	h.auth = NewAuth(h.token, h.clock.now)
+	var recs []audit.Record
+	for i := 1; i <= 250; i++ {
+		recs = append(recs, audit.Record{Seq: int64(i), Time: h.clock.now(), Type: audit.TypePlanCreated, Plan: "p"})
+	}
+	srv, err := newServer(context.Background(), Config{
+		Listen:    ListenAddress{IP: netip.MustParseAddr("127.0.0.1"), Port: 7341, Kind: KindLoopback},
+		Collect:   func(context.Context) (*classify.Result, error) { return fakeResult(h.clock.now()), nil },
+		ReadAudit: func() (*audit.Log, error) { return &audit.Log{Records: recs}, nil },
+		Now:       h.clock.now,
+	}, h.auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv = srv
+	sc := h.login()
+	seqs := func(page string) (int, []string) {
+		r := h.do(req{method: "GET", path: at(sc, "/audit"+page), cookies: []*http.Cookie{sc}})
+		var out []string
+		for _, m := range regexp.MustCompile(`data-seq="(\d+)"`).FindAllStringSubmatch(bodyOf(t, r), -1) {
+			out = append(out, m[1])
+		}
+		return r.StatusCode, out
+	}
+	code, p1 := seqs("")
+	if code != 200 || len(p1) != 100 || p1[0] != "250" || p1[99] != "151" {
+		t.Fatalf("page 1: %d, %d rows, %v…", code, len(p1), p1[:min(3, len(p1))])
+	}
+	if _, p3 := seqs("?page=3"); len(p3) != 50 || p3[0] != "50" || p3[49] != "1" {
+		t.Fatalf("page 3: %d rows", len(p3))
+	}
+	if code, p4 := seqs("?page=4"); code != 200 || len(p4) != 0 {
+		t.Fatalf("page 4: %d, %d rows", code, len(p4))
+	}
+	for _, bad := range []string{"?page=0", "?page=-1", "?page=x", "?page=1&page=2", "?page=", "?page=12345678", "?page=%ZZ", "?x=%ZZ&page=1"} {
+		if code, _ := seqs(bad); code != 400 {
+			t.Errorf("%s: %d", bad, code)
+		}
+	}
+	// Status not configured: shown as unavailable, never as healthy.
+	r := h.do(req{method: "GET", path: at(sc, "/status"), cookies: []*http.Cookie{sc}})
+	if r.StatusCode != http.StatusServiceUnavailable || !strings.Contains(bodyOf(t, r), "unavailable") {
+		t.Fatalf("unconfigured status: %d", r.StatusCode)
+	}
+}
+
+// Review B pass 1: each audit row carries the CLI's own detail text (digest,
+// expiry, counts, missing members, reason).
+func TestAuditDetailMatchesCLI(t *testing.T) {
+	h := &harness{t: t, clock: newClock(), token: mustToken(t)}
+	h.auth = NewAuth(h.token, h.clock.now)
+	exp := h.clock.now().Add(time.Hour)
+	m := &audit.Member{PID: 7, Comm: "node", Category: "orphans"}
+	recs := []audit.Record{
+		{Seq: 1, Time: h.clock.now().Add(123 * time.Millisecond), Type: audit.TypePlanCreated, Plan: "p1", Digest: strings.Repeat("a", 64), Kind: audit.KindCleanup, Expires: &exp},
+		{Seq: 2, Time: h.clock.now(), Type: audit.TypeOutcome, Plan: "p1", Member: m, Outcome: audit.OutcomeSkipped, Reason: "busy"},
+		{Seq: 3, Time: h.clock.now(), Type: audit.TypeApplyEnded, Plan: "p1", Counts: map[string]int{audit.OutcomeDone: 2}},
+		{Seq: 4, Time: h.clock.now(), Type: audit.TypeInterrupted, Plan: "p1", Missing: []int{7, 8}},
+	}
+	srv, err := newServer(context.Background(), Config{
+		Listen:    ListenAddress{IP: netip.MustParseAddr("127.0.0.1"), Port: 7341, Kind: KindLoopback},
+		Collect:   func(context.Context) (*classify.Result, error) { return fakeResult(h.clock.now()), nil },
+		ReadAudit: func() (*audit.Log, error) { return &audit.Log{Records: recs}, nil },
+		Now:       h.clock.now,
+	}, h.auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv = srv
+	sc := h.login()
+	body := bodyOf(t, h.do(req{method: "GET", path: at(sc, "/audit"), cookies: []*http.Cookie{sc}}))
+	// Times keep audit's millisecond precision (review B pass 3).
+	if !strings.Contains(body, "2026-12-05 12:00:00.123") {
+		t.Error("audit time shown without milliseconds")
+	}
+	for _, r := range recs {
+		if want := html.EscapeString(report.AuditDetail(r)); want == "" || !strings.Contains(body, want) {
+			t.Errorf("record %d: detail %q missing", r.Seq, want)
+		}
+	}
+}
+
+// Review B pass 1: a status value or threshold of zero is shown, not hidden.
+func TestStatusShowsZeroValues(t *testing.T) {
+	h := newHarness(t)
+	var doc report.StatusJSON
+	if err := json.Unmarshal([]byte(`{"overall":"ok","states":{"host.metrics":{"state":"ok","tier":"ok","value":0,"threshold":0}}}`), &doc); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	h.srv.render(w, 200, "status", view{Title: "Status", Authed: true, Base: "/s/x", Data: statusView{Doc: doc}})
+	body := w.Body.String()
+	if !strings.Contains(body, `<td class="value">0</td>`) || !strings.Contains(body, `<td class="threshold">0</td>`) {
+		t.Fatalf("zero value or threshold not shown")
+	}
+}
+
+// Review B pass 2: a ledger read that blocks is bounded by the collection
+// limit, and while it is still stuck no second read is started.
+func TestAuditReadBoundedByLimit(t *testing.T) {
+	old := collectionLimit
+	collectionLimit = 200 * time.Millisecond
+	defer func() { collectionLimit = old }()
+	release := make(chan struct{})
+	var reads atomic.Int32
+	h := &harness{t: t, clock: newClock(), token: mustToken(t)}
+	h.auth = NewAuth(h.token, h.clock.now)
+	srv, err := newServer(context.Background(), Config{
+		Listen:  ListenAddress{IP: netip.MustParseAddr("127.0.0.1"), Port: 7341, Kind: KindLoopback},
+		Collect: func(context.Context) (*classify.Result, error) { return fakeResult(h.clock.now()), nil },
+		ReadAudit: func() (*audit.Log, error) {
+			reads.Add(1)
+			<-release
+			return &audit.Log{}, nil
+		},
+		Now: h.clock.now,
+	}, h.auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv = srv
+	sc := h.login()
+	start := time.Now()
+	r := h.do(req{method: "GET", path: at(sc, "/audit"), cookies: []*http.Cookie{sc}})
+	if r.StatusCode != http.StatusServiceUnavailable || time.Since(start) > 2*time.Second {
+		t.Fatalf("blocked read: %d after %v", r.StatusCode, time.Since(start))
+	}
+	r = h.do(req{method: "GET", path: at(sc, "/audit"), cookies: []*http.Cookie{sc}})
+	if r.StatusCode != http.StatusServiceUnavailable || reads.Load() != 1 {
+		t.Fatalf("second request: %d, %d reads started", r.StatusCode, reads.Load())
+	}
+	close(release)
+	time.Sleep(50 * time.Millisecond)
+	if r := h.do(req{method: "GET", path: at(sc, "/audit"), cookies: []*http.Cookie{sc}}); r.StatusCode != 200 {
+		t.Fatalf("after the read finished: %d", r.StatusCode)
+	}
+}
+
+// Review B pass 4: a status collection that blocks (for example on hung
+// history storage) is bounded by the collection limit; no second call starts
+// while it is stuck.
+func TestStatusBoundedByLimit(t *testing.T) {
+	old := collectionLimit
+	collectionLimit = 200 * time.Millisecond
+	defer func() { collectionLimit = old }()
+	release := make(chan struct{})
+	var calls atomic.Int32
+	h := &harness{t: t, clock: newClock(), token: mustToken(t)}
+	h.auth = NewAuth(h.token, h.clock.now)
+	srv, err := newServer(context.Background(), Config{
+		Listen:  ListenAddress{IP: netip.MustParseAddr("127.0.0.1"), Port: 7341, Kind: KindLoopback},
+		Collect: func(context.Context) (*classify.Result, error) { return fakeResult(h.clock.now()), nil },
+		Status: func(context.Context) monitor.View {
+			calls.Add(1)
+			<-release
+			return monitor.View{}
+		},
+		Now: h.clock.now,
+	}, h.auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv = srv
+	sc := h.login()
+	start := time.Now()
+	if r := h.do(req{method: "GET", path: at(sc, "/status"), cookies: []*http.Cookie{sc}}); r.StatusCode != http.StatusServiceUnavailable || time.Since(start) > 2*time.Second {
+		t.Fatalf("blocked status: %d after %v", r.StatusCode, time.Since(start))
+	}
+	if r := h.do(req{method: "GET", path: at(sc, "/status"), cookies: []*http.Cookie{sc}}); r.StatusCode != http.StatusServiceUnavailable || calls.Load() != 1 {
+		t.Fatalf("second request: %d, %d calls", r.StatusCode, calls.Load())
+	}
+	close(release)
+}
+
+// Review B pass 5: the in-progress note does not claim an incomplete line
+// (an active writer can be detected without one).
+func TestAuditInProgressWording(t *testing.T) {
+	h := newHarness(t)
+	w := httptest.NewRecorder()
+	h.srv.render(w, 200, "audit", view{Title: "Audit", Authed: true, Base: "/s/x", Data: auditView{InProgress: true, Page: 1, Pages: 1}})
+	body := w.Body.String()
+	if !strings.Contains(body, "possibly in progress") || strings.Contains(body, "incomplete") {
+		t.Fatalf("in-progress wording: %q", body)
+	}
+}
+
+// Review B pass 12 (DR-022): transient anchor problems that stay unchanged
+// across the lock-free re-reads are shown as unconfirmed: every problem is
+// listed, the page neither claims damage nor a write in progress as fact,
+// and it points to the locked `agent-reaper audit` for the definitive check.
+func TestAuditUnconfirmedTransientState(t *testing.T) {
+	h := &harness{t: t, clock: newClock(), token: mustToken(t)}
+	h.auth = NewAuth(h.token, h.clock.now)
+	problems := []audit.Problem{
+		{Line: 5, Msg: "ledger anchor is stale (2 of 5 records); the anchor was rolled back", Transient: true},
+		{Line: 5, Msg: "ledger anchor missing (audit.head); trailing records may have been removed", Transient: true},
+	}
+	srv, err := newServer(context.Background(), Config{
+		Listen:    ListenAddress{IP: netip.MustParseAddr("127.0.0.1"), Port: 7341, Kind: KindLoopback},
+		Collect:   func(context.Context) (*classify.Result, error) { return fakeResult(h.clock.now()), nil },
+		ReadAudit: func() (*audit.Log, error) { return &audit.Log{Problems: problems}, nil },
+		Now:       h.clock.now,
+	}, h.auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv = srv
+	sc := h.login()
+	r := h.do(req{method: "GET", path: at(sc, "/audit"), cookies: []*http.Cookie{sc}})
+	body := bodyOf(t, r)
+	if r.StatusCode != 200 {
+		t.Fatalf("status %d", r.StatusCode)
+	}
+	for _, p := range problems {
+		if !strings.Contains(body, html.EscapeString(p.Msg)) {
+			t.Errorf("problem not shown: %q", p.Msg)
+		}
+	}
+	for _, want := range []string{`class="notice unconfirmed"`, "unconfirmed", "possibly", "<code>agent-reaper audit</code>"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("unconfirmed page lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "This is not damage") || strings.Contains(body, "being written right now") {
+		t.Errorf("unconfirmed state presented as a write in progress: %q", body)
+	}
+}

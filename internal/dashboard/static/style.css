@@ -41,9 +41,9 @@ td.command { min-width: 260px; }
 .v-not-agent { color: var(--v-notagent); }
 table.summary-row th, table.summary-row td { display: block; border: 0; padding: 2px 0; }
 table.summary-row td { padding-bottom: 8px; }
-dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; }
-dl.facts dt { color: var(--muted); }
-dl.facts dd { margin: 0; }
+dl.facts, dl.history { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; }
+dl.facts dt, dl.history dt { color: var(--muted); }
+dl.facts dd, dl.history dd { margin: 0; }
 .source { color: var(--muted); }
 section.login { max-width: 420px; }
 label { display: block; margin: 12px 0 4px; font-weight: 600; }
@@ -51,6 +51,13 @@ input[type="password"] { width: 100%; padding: 8px; font: inherit; border: 1px s
 button { margin-top: 12px; padding: 6px 14px; font: inherit; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); cursor: pointer; }
 form.logout button { margin: 0; }
 @media (max-width: 640px) {
-  dl.facts { grid-template-columns: 1fr; }
+  dl.facts, dl.history { grid-template-columns: 1fr; }
   main { padding: 12px; }
 }
+.state { font-weight: 600; }
+.s-ok { color: var(--v-protected); }
+.s-warning { color: var(--v-unknown); }
+.s-critical { color: var(--v-orphan); }
+.s-unknown { color: var(--v-notagent); }
+pre.report { font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--note-bg); padding: 12px; border-radius: 6px; overflow-x: auto; white-space: pre; }
+.pager a { margin-right: 16px; }

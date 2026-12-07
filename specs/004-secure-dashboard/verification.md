@@ -140,3 +140,84 @@ implementation, and seen failing:
 
 Status and audit pages, the doctor row, `docs/dashboard.md` (Tailscale route), the browser
 visual check (increment B), and the aggregate acceptance (T047).
+
+## Increment B — status and audit pages, doctor row, documentation, visual check (T032–T046)
+
+Date: 2026-12-06. Base: `main` @ `9123243` (increment A merged as PR #36, `bcf8c48`; its
+post-merge check and verifier coverage as PR #37, `9123243`).
+
+### Commands and results
+
+| Check | Result |
+| --- | --- |
+| `gofmt -l .` | no output |
+| `go vet ./...` (native and `GOOS=linux`) | ok |
+| `staticcheck ./...` (v0.7.0; darwin and `GOOS=linux`) | ok |
+| `go test -race -count=1 ./...` | every package ok; `test/e2e` 405.3 s |
+| Cross builds darwin/arm64, darwin/amd64, linux/amd64 | ok |
+
+### Test-first evidence (Principle IX)
+
+- T037 `TestBuildAuditDocMatchesWriteAudit` and T035 `TestViewWithoutLock` failed against stub
+  builders before `report.BuildAuditDoc` and `audit.ViewWithoutLock` existed.
+- T032, T033 and T036 failed (status and audit pages 404) before the pages existed. T041
+  `TestServeAllowHost` passed from the start: increment A implemented `--allow-host`; the test
+  now guards it.
+- T043 `TestDoctorDashboardRow` failed (no row) before the row existed.
+- The new lint `TestDashboardNeverProbesTheStateLock` caught a planted `LockHeld` probe and a
+  planted `Lock` call in a dashboard file.
+
+### Safety and equivalence evidence
+
+- **Status page** (FR-042, SC-006, SC-008): e2e `TestDashboardStatusMatchesCLI` with a
+  recorded-history state directory: the history availability and record count equal
+  `status --json`; every non-agent alert subject of `status --json` is on the page and unknown
+  states read the same; the collection time is shown; the state directory is unchanged except
+  `dashboard-token`. The page also embeds the CLI's own `status` text report.
+  `TestDashboardStatusNoHistory`: an empty state directory shows "no history recorded" and
+  "insufficient history"; a configured loopback probe fixture gives the same outcome as
+  `status --json` (ok, 200), its body is not shown, and it received one request per status
+  collection.
+- **Audit page** (FR-043, FR-046): e2e `TestDashboardAuditMatchesCLI`: records equal
+  `audit --json` newest first; invalid page numbers (`0`, `-1`, `x`, `1.5`, 20 digits) give
+  400; an incomplete final line is shown as possibly in progress, not damage; a complete
+  invalid line is reported as damage, as `audit --json` reports it. Anchor problems that stay
+  unchanged across the lock-free re-reads are listed as unconfirmed with a pointer to the
+  locked `audit` (DR-022; `TestViewWithoutLockStableTransientUnconfirmed`,
+  `TestAuditUnconfirmedTransientState`). `TestAuditPaging`: 100
+  records per page newest first, a page past the end is empty, a repeated or empty `page` is
+  400. The ledger is read with `audit.ViewWithoutLock`, which takes no lock probe (unit test
+  with the lock held, AST check, and the dashboard-wide lint).
+- **Doctor row** (FR-061): `TestDoctorDashboardRow`: available for a private or not-yet-created
+  default state directory, with the default listen address; unavailable for a missing explicit
+  directory, a mode-0755 or symlinked directory, and a symlinked `dashboard-token` or
+  `dashboard-token.tmp`; nothing written.
+- **Over every route** (T044; SC-001, SC-004, SC-005, SC-009): AP-5 adds `/status` and `/audit`
+  without a session (401, no host data) and with a foreign Host (421), and checks the security
+  headers on responses of every route, refused or not. The held-lock read-only session now also
+  loads `/status` and `/audit` while the test holds the state lock. Redaction covers the status,
+  audit and audit-400 responses.
+- **Remote route** (T041, FR-060): `--allow-host box.example.ts.net` accepts that Host with
+  Origin `https://box.example.ts.net` (login and pages); other names and a non-listen port get
+  421; an `http://` Origin for that name is cross-origin (403); invalid names exit 2.
+  `docs/dashboard.md` documents the `tailscale serve` route, the direct tailnet bind, refused
+  exposures (Funnel, LAN, wildcard), the CGNAT-range limitation and the cookie's missing
+  `Secure` flag.
+
+### Browser visual check (T045, SC-010)
+
+Run-owned server from this checkout (verifier run `20261205T184725Z-45873`), the installed
+Chrome in headless mode with a throwaway profile under `.verify/scratch` (git-ignored). The
+login page and the 401 page were captured from the live loopback URL; the inventory,
+explanation, status and audit pages were fetched with the session over loopback and rendered
+with the served stylesheet, at 1280 px (and the inventory at 390 px). All seven pages render
+readably and correctly: navigation, the logout button, verdict and state colours, tables,
+the history summary and the audit table; wide tables scroll inside their container on narrow
+screens. Chrome logged no console or content-security-policy messages; the pages have no
+script. Screenshots stay local (they show this host's processes) and are not committed.
+
+### Not covered by increment B
+
+The aggregate acceptance (T047): full CI on the merge commit, the quickstart table on macOS,
+SC-001…SC-010 together and SC-007 on a live host with at least 700 processes.
+

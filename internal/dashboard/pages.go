@@ -10,14 +10,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/markdl-dev/agent-reaper/internal/audit"
 	"github.com/markdl-dev/agent-reaper/internal/classify"
 	"github.com/markdl-dev/agent-reaper/internal/display"
+	"github.com/markdl-dev/agent-reaper/internal/monitor"
 	"github.com/markdl-dev/agent-reaper/internal/report"
 	"github.com/markdl-dev/agent-reaper/internal/taxonomy"
 )
 
 // pageNames are the templates rendered inside templates/layout.html.
-var pageNames = []string{"login", "notfound", "inventory", "process", "unavailable"}
+var pageNames = []string{"login", "notfound", "inventory", "process", "unavailable", "status", "audit"}
 
 func parsePages() (map[string]*template.Template, error) {
 	out := map[string]*template.Template{}
@@ -34,6 +36,10 @@ func parsePages() (map[string]*template.Template, error) {
 var templateFuncs = template.FuncMap{
 	"timefmt":   func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
 	"timeexact": func(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) },
+	// audittime is the time format `audit` prints (milliseconds, UTC).
+	"audittime": func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05.000") },
+	// present is true for any value but nil, so a numeric 0 is still shown.
+	"present": func(v any) bool { return v != nil },
 }
 
 // view is what every page template receives. CSRF is the session's token
@@ -321,4 +327,120 @@ func (s *Server) processPage(w http.ResponseWriter, r *http.Request, sid string,
 		}
 	}
 	s.render(w, http.StatusOK, "process", view{Title: "Process " + strconv.Itoa(pid), Authed: true, CSRF: sess.CSRF, Base: base(sess), Nav: "inventory", Data: d})
+}
+
+// statusData is one status collection: the same document and text as
+// `status --json` and `status` (FR-042).
+type statusData struct {
+	doc  report.StatusJSON
+	text string
+}
+
+func collectStatus(ctx context.Context, status func(context.Context) monitor.View, home string) (*statusData, error) {
+	if status == nil {
+		return nil, errors.New("status is not configured")
+	}
+	v := status(ctx)
+	var b bytes.Buffer
+	if err := report.WriteStatusText(&b, v, home); err != nil {
+		return nil, err
+	}
+	return &statusData{doc: report.Status(v, home, "status"), text: b.String()}, nil
+}
+
+// statusPage shows host resources, alert states, the agent view, growth, the
+// optional gateway check and the history summary as `status` does.
+func (s *Server) statusPage(w http.ResponseWriter, r *http.Request, sid string, sess Session) {
+	st, at, err := s.st.get(r.Context())
+	if err != nil {
+		s.unavailable(w, sess, "status", "Status", at, err)
+		return
+	}
+	s.render(w, http.StatusOK, "status", view{Title: "Status", Authed: true, CSRF: sess.CSRF, Base: base(sess), Nav: "status",
+		Data: statusView{CollectedAt: st.doc.Time, Doc: st.doc, Text: st.text}})
+}
+
+type statusView struct {
+	CollectedAt time.Time
+	Doc         report.StatusJSON
+	Text        string
+}
+
+// auditData is one ledger read without the state lock (FR-046).
+type auditData struct {
+	doc         report.AuditDoc
+	unconfirmed bool // stable transient anchor problems (DR-022)
+}
+
+const auditPageSize = 100
+
+func collectAudit(read func() (*audit.Log, error)) (*auditData, error) {
+	if read == nil {
+		return nil, errors.New("audit is not configured")
+	}
+	v, err := audit.ViewWithoutLock(read, 100*time.Millisecond)
+	if err != nil {
+		return nil, err
+	}
+	return &auditData{doc: report.BuildAuditDoc(v.Log, report.AuditFilter{}, v.Problems, v.InProgress), unconfirmed: v.Unconfirmed}, nil
+}
+
+type auditRow struct {
+	R      audit.Record
+	Detail string // the same detail text as `audit`
+}
+
+type auditView struct {
+	CollectedAt time.Time
+	Records     []auditRow
+	Problems    []audit.Problem
+	InProgress  bool
+	Unconfirmed bool
+	Page, Pages int
+	Total       int
+	Prev, Next  int
+}
+
+// auditPage shows the audit history as `audit` does, newest first, 100
+// records per page (data-model AuditPage). An invalid page number is 400.
+func (s *Server) auditPage(w http.ResponseWriter, r *http.Request, sid string, sess Session) {
+	page := 1
+	// ParseForm reports a malformed query (for example %ZZ) as an error;
+	// r.URL.Query() would silently drop the pair.
+	if err := r.ParseForm(); err != nil {
+		plain(w, http.StatusBadRequest, "bad request: malformed query")
+		return
+	}
+	if q, ok := r.Form["page"]; ok {
+		if len(q) != 1 || !digits(q[0]) || len(q[0]) > 7 {
+			plain(w, http.StatusBadRequest, "bad request: page must be a whole number from 1")
+			return
+		}
+		page, _ = strconv.Atoi(q[0])
+		if page < 1 {
+			plain(w, http.StatusBadRequest, "bad request: page must be a whole number from 1")
+			return
+		}
+	}
+	ad, at, err := s.au.get(r.Context())
+	if err != nil {
+		s.unavailable(w, sess, "audit", "Audit", at, err)
+		return
+	}
+	// Newest first, touching only this page's records (no copy of the whole
+	// ledger per request).
+	all := ad.doc.Records
+	n := len(all)
+	v := auditView{CollectedAt: at, Problems: ad.doc.Problems, InProgress: ad.doc.InProgress, Unconfirmed: ad.unconfirmed, Page: page, Total: n}
+	v.Pages = max((n+auditPageSize-1)/auditPageSize, 1)
+	for i := n - 1 - (page-1)*auditPageSize; i >= 0 && i > n-1-page*auditPageSize; i-- {
+		v.Records = append(v.Records, auditRow{R: all[i], Detail: report.AuditDetail(all[i])})
+	}
+	if page > 1 {
+		v.Prev = page - 1
+	}
+	if page < v.Pages {
+		v.Next = page + 1
+	}
+	s.render(w, http.StatusOK, "audit", view{Title: "Audit", Authed: true, CSRF: sess.CSRF, Base: base(sess), Nav: "audit", Data: v})
 }

@@ -131,7 +131,7 @@ own feature directories; the mapping is recorded below once created.
 - **Status:** in progress. Spec Kit feature `specs/004-secure-dashboard/` (two increments).
   Increment A (`serve`, the security envelope, inventory and explanation pages) merged in PR
   #36; increment B (status and audit pages, doctor row, `docs/dashboard.md`, browser visual
-  check) and the aggregate acceptance (T047) remain.
+  check) is in review; the aggregate acceptance (T047) remains.
 
 ### F05 — Disk, cache and temp reclamation
 

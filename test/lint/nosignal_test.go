@@ -287,6 +287,41 @@ func TestDashboardHasNoOutboundClientSelfTest(t *testing.T) {
 	}
 }
 
+// Spec 004 FR-021, FR-046, research R9: dashboard page and authentication
+// code never takes or probes the state lock. Only the start-up token write
+// (auth.go) takes it, through state.Dir.Lock.
+func TestDashboardNeverProbesTheStateLock(t *testing.T) {
+	for _, f := range productFiles(t) {
+		if !strings.HasPrefix(f.rel, "internal/dashboard/") {
+			continue
+		}
+		ast.Inspect(f.ast, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			switch {
+			case sel.Sel.Name == "LockHeld":
+				t.Errorf("%s:%d: dashboard code must not probe the state lock", f.rel, f.fset.Position(sel.Pos()).Line)
+			case sel.Sel.Name == "Lock" && f.rel != "internal/dashboard/auth.go" && !isMutex(sel.X):
+				t.Errorf("%s:%d: only the token write (auth.go) may take the state lock", f.rel, f.fset.Position(sel.Pos()).Line)
+			}
+			return true
+		})
+	}
+}
+
+// isMutex reports whether x names an in-memory mutex field ("mu" or "x.mu").
+func isMutex(x ast.Expr) bool {
+	switch v := x.(type) {
+	case *ast.Ident:
+		return v.Name == "mu"
+	case *ast.SelectorExpr:
+		return v.Sel.Name == "mu"
+	}
+	return false
+}
+
 func TestExecOnlyThroughTrustedHelpers(t *testing.T) {
 	for _, f := range productFiles(t) {
 		names := importNames(f.ast)
