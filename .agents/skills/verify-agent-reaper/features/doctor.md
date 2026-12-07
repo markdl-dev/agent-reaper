@@ -14,6 +14,9 @@ capability and monitoring sources. It never writes.
   macOS) and history.
 - `doctor-growth` reports `monitor-growth` (no targets, or how many are measurable now) and one
   `monitor-growth:<label>` row per target, without printing the path or walking the tree.
+- `doctor-dashboard` reports `dashboard`: whether `serve` could start with the current
+  settings (state directory, token files, lock, policy and the default listen address),
+  ending `serve not started`.
 - `doctor-probe` reports `monitor-probe`: `not configured (no network access)`, or the address
   and timeout with `not contacted by doctor`.
 
@@ -28,7 +31,8 @@ Preconditions:
 - A launched run.
 
 - **Text.** Run `$V cli -- doctor --state-dir @STATE@`. Exit 0. Rows include `process-table`,
-  `activity-sampling`, `durable-storage`, `cleanup-state` and `audit-ledger`.
+  `activity-sampling`, `durable-storage`, `cleanup-state`, `audit-ledger` and `dashboard`
+  (`available … serve not started` for the run's private state directory).
 - **JSON.** Run `$V cli -- doctor --json --state-dir @STATE@`. Exit 0; `jq '.capabilities |
   length'` is greater than 0 and `.schema_version` is 1.
 - **After a plan.** After the cleanup flow, run `$V cli -- doctor --state-dir @STATE@`. The

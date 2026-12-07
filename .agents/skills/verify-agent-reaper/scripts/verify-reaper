@@ -871,7 +871,7 @@ fixture_rows() {
     inrow && /<\/tr>/ { if (keep) printf "%s", buf; inrow = 0 }' "$1"
 }
 
-# dash login | get inventory | get process <label> | probe | logout
+# dash login | get inventory | get process <label> | get status | get audit [page] | probe | logout
 cmd_dash() {
   load_run
   command -v curl >/dev/null || die "curl is required for dash"
@@ -950,7 +950,31 @@ cmd_dash() {
               match($0, /<li data-pid="[0-9]+"/) { id = substr($0, RSTART + 14, RLENGTH - 15)
                 if (!(id in k)) { print "<li>[ancestor outside this run withheld]</li>"; next } }
               { print }'; } >"$o" ;;
-        *) die "dash get inventory | get process <label>" ;;
+        status)
+          # The status page lists every agent process on the host (alert
+          # subjects agent:<pid>:<start>) and embeds the full text report.
+          # Keep only the overall state, gateway check, history and alert rows
+          # that are host-wide or belong to this run's live fixtures (full
+          # identity); the full report is withheld.
+          code=$(dash_req "$b" "$h" -H "Cookie: agent_reaper_session=$sid" "$url/s/$prefix/status")
+          o=$EVIDENCE/$seq-dash-status.out
+          { echo "GET /s/<prefix>/status $code"; hidden "$b" | awk -v keys="$(live_keys)" '
+              BEGIN { n = split(keys, a, " "); for (i = 1; i <= n; i++) k["agent:" a[i]] = 1 }
+              /<h1>Status<\/h1>/ { on = 1 }
+              /<h2>Full report<\/h2>/ { if (on) print "[full report withheld: it lists host processes]"; on = 0 }
+              !on { next }
+              match($0, /<tr data-subject="[^"]*"/) { subj = substr($0, RSTART + 18, RLENGTH - 19); inrow = 1; buf = ""
+                keep = (subj !~ /^agent:/) || (subj in k) }
+              inrow { buf = buf $0 "\n"; if (/<\/tr>/) { if (keep) printf "%s", buf; inrow = 0 }; next }
+              { print }'; } >"$o" ;;
+        audit)
+          # The audit page shows the run's own ledger (its state directory).
+          local pg=${3:-1}
+          [[ $pg =~ ^[0-9]{1,7}$ ]] || die "dash get audit [page]: page must be digits"
+          code=$(dash_req "$b" "$h" -H "Cookie: agent_reaper_session=$sid" "$url/s/$prefix/audit?page=$pg")
+          o=$EVIDENCE/$seq-dash-audit.out
+          { echo "GET /s/<prefix>/audit?page=$pg $code"; hidden "$b" | awk '/<h1>Audit<\/h1>/ { on = 1 } on { print } /class="pager"/ { on = 0 }'; } >"$o" ;;
+        *) die "dash get inventory | get process <label> | get status | get audit [page]" ;;
       esac
       echo "dash get $page${3:+ $3} (GET over HTTP; rows reduced to this run's fixtures)" >"${o%.out}.cmd"
       echo "$code" >"${o%.out}.exit"
@@ -1011,7 +1035,7 @@ PROBES
       rm -f "$RUN_DIR/dash.session"
       [ "$code" = 303 ] && [ "$after" = 401 ]
       ;;
-    *) die "dash login | get inventory | get process <label> | probe | logout" ;;
+    *) die "dash login | get inventory | get process <label> | get status | get audit [page] | probe | logout" ;;
   esac
 }
 
