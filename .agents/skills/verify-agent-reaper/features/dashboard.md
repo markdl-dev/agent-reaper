@@ -56,7 +56,7 @@ listener.
 - **Status.** `$V dash get status` prints the overall state, gateway check, history and the
   alert-state rows. Host-wide rows (memory, swap, load, file systems) stay; `agent:` rows are
   kept only for this run's live fixtures (full identity) and the embedded full report is
-  withheld (it lists host processes). Compare with `$V cli -- status --json`.
+  withheld (it lists host processes). Compare with `$V cli -- status --json --state-dir @STATE@`.
 - **Audit.** Make a plan first so the ledger has records:
   `$V cli -- plan --policy @APPLY_POLICY@ --state-dir @STATE@ --only <fixture pid>` (not
   applied). `$V dash get audit [page]` prints the page's records; compare with
