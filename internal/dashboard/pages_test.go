@@ -436,3 +436,45 @@ func TestAuditInProgressWording(t *testing.T) {
 		t.Fatalf("in-progress wording: %q", body)
 	}
 }
+
+// Review B pass 12 (DR-022): transient anchor problems that stay unchanged
+// across the lock-free re-reads are shown as unconfirmed: every problem is
+// listed, the page neither claims damage nor a write in progress as fact,
+// and it points to the locked `agent-reaper audit` for the definitive check.
+func TestAuditUnconfirmedTransientState(t *testing.T) {
+	h := &harness{t: t, clock: newClock(), token: mustToken(t)}
+	h.auth = NewAuth(h.token, h.clock.now)
+	problems := []audit.Problem{
+		{Line: 5, Msg: "ledger anchor is stale (2 of 5 records); the anchor was rolled back", Transient: true},
+		{Line: 5, Msg: "ledger anchor missing (audit.head); trailing records may have been removed", Transient: true},
+	}
+	srv, err := newServer(context.Background(), Config{
+		Listen:    ListenAddress{IP: netip.MustParseAddr("127.0.0.1"), Port: 7341, Kind: KindLoopback},
+		Collect:   func(context.Context) (*classify.Result, error) { return fakeResult(h.clock.now()), nil },
+		ReadAudit: func() (*audit.Log, error) { return &audit.Log{Problems: problems}, nil },
+		Now:       h.clock.now,
+	}, h.auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv = srv
+	sc := h.login()
+	r := h.do(req{method: "GET", path: at(sc, "/audit"), cookies: []*http.Cookie{sc}})
+	body := bodyOf(t, r)
+	if r.StatusCode != 200 {
+		t.Fatalf("status %d", r.StatusCode)
+	}
+	for _, p := range problems {
+		if !strings.Contains(body, html.EscapeString(p.Msg)) {
+			t.Errorf("problem not shown: %q", p.Msg)
+		}
+	}
+	for _, want := range []string{`class="notice unconfirmed"`, "unconfirmed", "possibly", "<code>agent-reaper audit</code>"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("unconfirmed page lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "This is not damage") || strings.Contains(body, "being written right now") {
+		t.Errorf("unconfirmed state presented as a write in progress: %q", body)
+	}
+}

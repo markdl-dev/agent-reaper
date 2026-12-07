@@ -161,7 +161,9 @@ img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
 - **Decision:** history is read through the existing `monitor.Status` view (read-only, no
   lock). The audit ledger is read with the existing ledger reader, but without
   `LockHeld`: an incomplete final line is shown as "possibly in progress", a complete
-  invalid line as damage.
+  invalid line as damage. Anchor problems that a concurrent append could cause are re-read
+  briefly: growth between re-reads means a writer is active; unchanged, they are listed as
+  unconfirmed, with a pointer to the locked `audit` for the definitive check (DR-022).
 - **Rationale:** `LockHeld` takes a brief shared `flock` probe. Repeated page loads could make
   a CLI `apply` or `plan` fail with "state lock busy". Page and authentication requests must
   not take or probe the lock (FR-021); only the start-up token write takes it (R3).

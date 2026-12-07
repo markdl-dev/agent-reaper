@@ -86,5 +86,6 @@ the current inventory gives 404 (FR-045). A reference whose process changed iden
 | --- | --- |
 | `Page` | Integer ≥ 1 from the query string; invalid → 400. |
 | `Size` | 100 records per page, newest first. |
-| `InProgress` | Incomplete final line present (shown as possibly in progress). |
+| `InProgress` | Incomplete final line present, or anchor problems while the ledger grew between re-reads (shown as possibly in progress). |
+| `Unconfirmed` | Only anchor problems that a concurrent append could cause, unchanged across the re-reads: every problem is listed, marked unconfirmed, with a pointer to the locked `audit` (DR-022). |
 | `Problems` | Damage reports as in `audit`. |

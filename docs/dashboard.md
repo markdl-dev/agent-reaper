@@ -38,7 +38,10 @@ when `dashboard-token` or `dashboard-token.tmp` is a symbolic link, not a regula
 by another user or hard-linked; nothing is repaired. If another command (`watch`, `plan`,
 `apply`) holds the state lock for more than 2 seconds at start, `serve` exits 6 without
 writing a token. Page and login requests never take or probe the state lock, so the dashboard
-never blocks the CLI. `agent-reaper doctor` reports in its `dashboard` row whether `serve` could
+never blocks the CLI. Without the lock the audit page cannot always tell a write in
+progress from damage: anchor problems that stay unchanged while it re-reads the ledger are
+listed as unconfirmed, and `agent-reaper audit`, which takes the lock, gives the definitive
+answer. `agent-reaper doctor` reports in its `dashboard` row whether `serve` could
 start with the current settings, without starting it.
 
 ## Where it listens

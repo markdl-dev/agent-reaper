@@ -25,9 +25,9 @@ func TestViewWithoutLock(t *testing.T) {
 	}
 	defer held.Release()
 
-	lg, problems, inProgress, err := ViewWithoutLock(l.Read, time.Millisecond)
-	if err != nil || len(problems) != 0 || inProgress || len(lg.Records) != 2 {
-		t.Fatalf("intact ledger: %d records, %v, %v, %v", len(lg.Records), problems, inProgress, err)
+	v, err := ViewWithoutLock(l.Read, time.Millisecond)
+	if err != nil || len(v.Problems) != 0 || v.InProgress || v.Unconfirmed || len(v.Log.Records) != 2 {
+		t.Fatalf("intact ledger: %+v, %v", v, err)
 	}
 
 	// An append in progress: an incomplete final line.
@@ -39,23 +39,25 @@ func TestViewWithoutLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Close()
-	lg, problems, inProgress, err = ViewWithoutLock(l.Read, time.Millisecond)
-	if err != nil || len(problems) != 0 || !inProgress || len(lg.Records) != 2 {
-		t.Fatalf("partial tail: %d records, problems %v, in progress %v, %v", len(lg.Records), problems, inProgress, err)
+	v, err = ViewWithoutLock(l.Read, time.Millisecond)
+	if err != nil || len(v.Problems) != 0 || !v.InProgress || v.Unconfirmed || len(v.Log.Records) != 2 {
+		t.Fatalf("partial tail: %+v, %v", v, err)
 	}
 
 	// A complete invalid line is damage, not progress.
 	f, _ = os.OpenFile(l.Path, os.O_APPEND|os.O_WRONLY, 0)
 	_, _ = f.WriteString("pe\":\"x\"}\n")
 	f.Close()
-	_, problems, _, err = ViewWithoutLock(l.Read, time.Millisecond)
-	if err != nil || len(problems) == 0 {
-		t.Fatalf("damaged line not reported: %v %v", problems, err)
+	v, err = ViewWithoutLock(l.Read, time.Millisecond)
+	if err != nil || len(v.Problems) == 0 || v.Unconfirmed {
+		t.Fatalf("damaged line not reported as confirmed damage: %+v %v", v, err)
 	}
 }
 
-// Review B pass 1: an anchor problem that persists with no partial tail is
-// damage (as `audit` reports it), not an append in progress.
+// Review B pass 1 and pass 12 (DR-022): an anchor problem that persists with
+// no partial tail is never hidden and never called an append in progress.
+// Without the state lock the dashboard cannot tell it from a stalled writer,
+// so it is shown as unconfirmed with every problem listed.
 func TestViewWithoutLockPersistentAnchorDamage(t *testing.T) {
 	l, sd := newLedger(t)
 	for _, id := range []string{"p1", "p2"} { // a missing anchor is damage from two records on
@@ -66,9 +68,9 @@ func TestViewWithoutLockPersistentAnchorDamage(t *testing.T) {
 	if err := os.Remove(sd.Path + "/" + HeadName); err != nil {
 		t.Fatal(err)
 	}
-	_, problems, inProgress, err := ViewWithoutLock(l.Read, time.Millisecond)
-	if err != nil || len(problems) == 0 || inProgress {
-		t.Fatalf("missing anchor: problems %v, in progress %v, %v", problems, inProgress, err)
+	v, err := ViewWithoutLock(l.Read, time.Millisecond)
+	if err != nil || len(v.Problems) == 0 || v.InProgress || !v.Unconfirmed {
+		t.Fatalf("missing anchor: %+v, %v", v, err)
 	}
 }
 
@@ -82,22 +84,22 @@ func TestViewWithoutLockActiveWriter(t *testing.T) {
 		size += 100
 		return &Log{Problems: transient, size: size}, nil
 	}
-	_, problems, inProgress, err := ViewWithoutLock(growing, time.Millisecond)
-	if err != nil || len(problems) != 0 || !inProgress {
-		t.Fatalf("growing ledger: problems %v, in progress %v, %v", problems, inProgress, err)
+	v, err := ViewWithoutLock(growing, time.Millisecond)
+	if err != nil || len(v.Problems) != 0 || !v.InProgress || v.Unconfirmed {
+		t.Fatalf("growing ledger: %+v, %v", v, err)
 	}
 	// Growth between the first two reads, anchor still pending on the third.
 	sizes := []int64{100, 200, 200}
 	i := 0
 	earlyGrowth := func() (*Log, error) { lg := &Log{Problems: transient, size: sizes[i]}; i++; return lg, nil }
-	if _, problems, inProgress, _ := ViewWithoutLock(earlyGrowth, time.Millisecond); len(problems) != 0 || !inProgress {
-		t.Fatalf("growth then pause: problems %v, in progress %v", problems, inProgress)
+	if v, _ := ViewWithoutLock(earlyGrowth, time.Millisecond); len(v.Problems) != 0 || !v.InProgress || v.Unconfirmed {
+		t.Fatalf("growth then pause: %+v", v)
 	}
 	// A shrinking (truncated) ledger is damage, never an active writer.
 	size = 1000
 	shrinking := func() (*Log, error) { size -= 100; return &Log{Problems: transient, size: size}, nil }
-	if _, problems, inProgress, _ := ViewWithoutLock(shrinking, time.Millisecond); len(problems) == 0 || inProgress {
-		t.Fatalf("shrinking ledger: problems %v, in progress %v", problems, inProgress)
+	if v, _ := ViewWithoutLock(shrinking, time.Millisecond); len(v.Problems) == 0 || v.InProgress || v.Unconfirmed {
+		t.Fatalf("shrinking ledger: %+v", v)
 	}
 	// Any decrease between reads proves records were removed: damage, even
 	// when the last read is intact or the ledger grew before (review B pass 7).
@@ -107,21 +109,53 @@ func TestViewWithoutLockActiveWriter(t *testing.T) {
 	} {
 		j := 0
 		read := func() (*Log, error) { lg := seq[j]; j++; return lg, nil }
-		if _, problems, inProgress, _ := ViewWithoutLock(read, time.Millisecond); len(problems) == 0 || inProgress {
-			t.Errorf("%s: problems %v, in progress %v", name, problems, inProgress)
+		if v, _ := ViewWithoutLock(read, time.Millisecond); len(v.Problems) == 0 || v.InProgress || v.Unconfirmed {
+			t.Errorf("%s: %+v", name, v)
 		}
 	}
 	// A smaller read that also ends in an incomplete line keeps the in-progress
 	// flag next to the damage (review B pass 10).
 	k := 0
 	partial := []*Log{{Problems: transient, size: 300}, {PartialTail: true, size: 200}}
-	if _, problems, inProgress, _ := ViewWithoutLock(func() (*Log, error) { lg := partial[k]; k++; return lg, nil }, time.Millisecond); len(problems) == 0 || !inProgress {
-		t.Errorf("shrink with partial tail: problems %v, in progress %v", problems, inProgress)
+	if v, _ := ViewWithoutLock(func() (*Log, error) { lg := partial[k]; k++; return lg, nil }, time.Millisecond); len(v.Problems) == 0 || !v.InProgress || v.Unconfirmed {
+		t.Errorf("shrink with partial tail: %+v", v)
 	}
-	stable := func() (*Log, error) { return &Log{Problems: transient, size: 500}, nil }
-	_, problems, inProgress, err = ViewWithoutLock(stable, time.Millisecond)
-	if err != nil || len(problems) == 0 || inProgress {
-		t.Fatalf("unchanged ledger: problems %v, in progress %v, %v", problems, inProgress, err)
+}
+
+// Review B pass 12 (DR-022): transient anchor problems on an unchanged ledger
+// may be damage or a writer stalled before its anchor update; without the
+// lock the dashboard cannot tell. The state is unconfirmed: every problem is
+// returned (never hidden), it is not claimed as an append in progress, and
+// it is not claimed as confirmed damage. Any non-transient problem next to
+// it is confirmed damage.
+func TestViewWithoutLockStableTransientUnconfirmed(t *testing.T) {
+	transient := []Problem{
+		{Line: 5, Msg: "ledger anchor is stale (2 of 5 records); the anchor was rolled back", Transient: true},
+		{Line: 5, Msg: "second transient detail", Transient: true},
+	}
+	reads := 0
+	stable := func() (*Log, error) { reads++; return &Log{Problems: transient, size: 500}, nil }
+	v, err := ViewWithoutLock(stable, time.Millisecond)
+	if err != nil || !v.Unconfirmed || v.InProgress || len(v.Problems) != len(transient) {
+		t.Fatalf("stable transient: %+v, %v", v, err)
+	}
+	for i, p := range transient {
+		if v.Problems[i] != p {
+			t.Errorf("problem %d = %+v; want %+v", i, v.Problems[i], p)
+		}
+	}
+	if reads < 2 {
+		t.Errorf("stable transient classified after %d read(s); want re-reads first", reads)
+	}
+	// A stable transient state with an incomplete final line keeps both flags.
+	withTail := func() (*Log, error) { return &Log{Problems: transient, PartialTail: true, size: 500}, nil }
+	if v, _ := ViewWithoutLock(withTail, time.Millisecond); !v.Unconfirmed || !v.InProgress || len(v.Problems) != len(transient) {
+		t.Errorf("stable transient with partial tail: %+v", v)
+	}
+	mixed := append([]Problem{{Line: 2, Msg: "ledger record differs from its anchor (record edited)"}}, transient...)
+	confirmed := func() (*Log, error) { return &Log{Problems: mixed, size: 500}, nil }
+	if v, _ := ViewWithoutLock(confirmed, time.Millisecond); v.Unconfirmed || v.InProgress || len(v.Problems) != len(mixed) {
+		t.Errorf("non-transient problem: %+v", v)
 	}
 }
 

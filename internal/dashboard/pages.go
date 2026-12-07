@@ -367,7 +367,10 @@ type statusView struct {
 }
 
 // auditData is one ledger read without the state lock (FR-046).
-type auditData struct{ doc report.AuditDoc }
+type auditData struct {
+	doc         report.AuditDoc
+	unconfirmed bool // stable transient anchor problems (DR-022)
+}
 
 const auditPageSize = 100
 
@@ -375,11 +378,11 @@ func collectAudit(read func() (*audit.Log, error)) (*auditData, error) {
 	if read == nil {
 		return nil, errors.New("audit is not configured")
 	}
-	lg, problems, inProgress, err := audit.ViewWithoutLock(read, 100*time.Millisecond)
+	v, err := audit.ViewWithoutLock(read, 100*time.Millisecond)
 	if err != nil {
 		return nil, err
 	}
-	return &auditData{doc: report.BuildAuditDoc(lg, report.AuditFilter{}, problems, inProgress)}, nil
+	return &auditData{doc: report.BuildAuditDoc(v.Log, report.AuditFilter{}, v.Problems, v.InProgress), unconfirmed: v.Unconfirmed}, nil
 }
 
 type auditRow struct {
@@ -392,6 +395,7 @@ type auditView struct {
 	Records     []auditRow
 	Problems    []audit.Problem
 	InProgress  bool
+	Unconfirmed bool
 	Page, Pages int
 	Total       int
 	Prev, Next  int
@@ -427,7 +431,7 @@ func (s *Server) auditPage(w http.ResponseWriter, r *http.Request, sid string, s
 	// ledger per request).
 	all := ad.doc.Records
 	n := len(all)
-	v := auditView{CollectedAt: at, Problems: ad.doc.Problems, InProgress: ad.doc.InProgress, Page: page, Total: n}
+	v := auditView{CollectedAt: at, Problems: ad.doc.Problems, InProgress: ad.doc.InProgress, Unconfirmed: ad.unconfirmed, Page: page, Total: n}
 	v.Pages = max((n+auditPageSize-1)/auditPageSize, 1)
 	for i := n - 1 - (page-1)*auditPageSize; i >= 0 && i > n-1-page*auditPageSize; i-- {
 		v.Records = append(v.Records, auditRow{R: all[i], Detail: report.AuditDetail(all[i])})

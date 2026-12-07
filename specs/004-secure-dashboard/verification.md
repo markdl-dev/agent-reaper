@@ -181,7 +181,10 @@ post-merge check and verifier coverage as PR #37, `9123243`).
 - **Audit page** (FR-043, FR-046): e2e `TestDashboardAuditMatchesCLI`: records equal
   `audit --json` newest first; invalid page numbers (`0`, `-1`, `x`, `1.5`, 20 digits) give
   400; an incomplete final line is shown as possibly in progress, not damage; a complete
-  invalid line is reported as damage, as `audit --json` reports it. `TestAuditPaging`: 100
+  invalid line is reported as damage, as `audit --json` reports it. Anchor problems that stay
+  unchanged across the lock-free re-reads are listed as unconfirmed with a pointer to the
+  locked `audit` (DR-022; `TestViewWithoutLockStableTransientUnconfirmed`,
+  `TestAuditUnconfirmedTransientState`). `TestAuditPaging`: 100
   records per page newest first, a page past the end is empty, a repeated or empty `page` is
   400. The ledger is read with `audit.ViewWithoutLock`, which takes no lock probe (unit test
   with the lock held, AST check, and the dashboard-wide lint).
