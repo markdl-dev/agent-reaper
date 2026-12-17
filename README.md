@@ -1,20 +1,29 @@
 # agent-reaper
 
-Safe observation and cleanup for always-on hosts that run many AI agent
-harnesses (OpenClaw, Hermes, Claude Code, Codex, MCP servers, headless
-browsers, dev servers, Docker/Colima).
-
-Agent Reaper is **read-only by default**. It explains what is running and why it
-is (or is not) safe to reclaim. Any cleanup is the execution of a previewed,
-explicitly authorized plan whose targets are revalidated immediately before
-each action and recorded in an append-only audit ledger.
-
-> Status: under development and not production-ready. See `docs/spec-kit-feature-roadmap.md`.
+> **Experimental alpha. Keep it off production hosts.** Try Agent Reaper in a
+> disposable environment. Linux process observation is partial, and disk
+> cleanup is still [planned](docs/spec-kit-feature-roadmap.md).
 >
-> **Safety:** `apply` sends SIGTERM, and an authorized escalation plan sends SIGKILL, to
-> real processes on the host where it runs. Try it first in a disposable environment, review
-> every plan before applying it, and keep the default report-only policy unless you accept
-> that risk. The software is provided "AS IS" under Apache-2.0, without warranty.
+> Cleanup defaults to report-only. Keep that setting unless you accept the
+> risk of stopping real processes. Review every plan before authorizing it.
+> `apply` sends SIGTERM to eligible targets. Applying a separately authorized
+> escalation plan sends SIGKILL.
+>
+> The software is provided "AS IS" under Apache-2.0, without warranty.
+
+Source version [0.1.0-alpha.1](VERSION) · [Changelog](CHANGELOG.md).
+This version identifies the development source. No binary release has been tagged.
+
+Agent Reaper helps you inspect and clean up processes on hosts that run AI
+agent harnesses such as OpenClaw, Hermes, Claude Code and Codex, alongside
+MCP servers, headless browsers, development servers and Docker/Colima.
+
+Scans are read-only. Some commands write local state even with cleanup disabled.
+For example, `watch` records history and `serve` writes a login token.
+
+Cleanup requires a previewed, explicitly authorized plan. Agent Reaper
+revalidates each target immediately before acting and records actions in
+an append-only audit ledger.
 
 ## Build
 
