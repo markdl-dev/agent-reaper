@@ -1,5 +1,49 @@
 # Spec Kit Feature Roadmap
 
+Agent Reaper is [experimental alpha](../README.md). F01 through F04 are merged;
+F05 is next in the planned sequence. Feature acceptance is not whole-product
+verification, a release or approval to run cleanup on production hosts.
+
+## Native Feature Mapping
+
+Evidence baseline: through [PR #41](https://github.com/markdl-dev/agent-reaper/pull/41)
+(`cf2670e`), 18 December 2026. Roadmap IDs (`F01`...) are stable backlog identities;
+native Spec Kit directories are listed only after they exist.
+
+| Feature | Parent | Native directory | Delivery state | Evidence |
+| --- | --- | --- | --- | --- |
+| F01 Process inventory | [#1](https://github.com/markdl-dev/agent-reaper/issues/1) | [001-process-inventory](../specs/001-process-inventory/) | Merged | [#12](https://github.com/markdl-dev/agent-reaper/pull/12); historical T034/T035/T037 [checks](../specs/001-process-inventory/verification.md), no separate aggregate receipt |
+| F02 Process cleanup | [#2](https://github.com/markdl-dev/agent-reaper/issues/2) | [002-process-cleanup](../specs/002-process-cleanup/) | Merged; aggregate acceptance recorded | [#16](https://github.com/markdl-dev/agent-reaper/pull/16), [#17](https://github.com/markdl-dev/agent-reaper/pull/17), [#18](https://github.com/markdl-dev/agent-reaper/pull/18); T066/T067 on `51f7ccf` in [#19](https://github.com/markdl-dev/agent-reaper/pull/19) and [verification](../specs/002-process-cleanup/verification.md) |
+| F03 Resource monitoring | [#3](https://github.com/markdl-dev/agent-reaper/issues/3) | [003-resource-monitoring](../specs/003-resource-monitoring/) | Merged; aggregate acceptance passed | [#22](https://github.com/markdl-dev/agent-reaper/pull/22), [#28](https://github.com/markdl-dev/agent-reaper/pull/28), [#30](https://github.com/markdl-dev/agent-reaper/pull/30), fix [#32](https://github.com/markdl-dev/agent-reaper/pull/32); clean T056 on `b6a5119` in [#33](https://github.com/markdl-dev/agent-reaper/pull/33) and [verification](../specs/003-resource-monitoring/verification.md) |
+| F04 Read-only dashboard | [#4](https://github.com/markdl-dev/agent-reaper/issues/4) | [004-secure-dashboard](../specs/004-secure-dashboard/) | Merged; aggregate acceptance passed | [#36](https://github.com/markdl-dev/agent-reaper/pull/36), [#38](https://github.com/markdl-dev/agent-reaper/pull/38), checks [#37](https://github.com/markdl-dev/agent-reaper/pull/37)/[#39](https://github.com/markdl-dev/agent-reaper/pull/39); T047 on `b95f4dc` in [#40](https://github.com/markdl-dev/agent-reaper/pull/40) and [verification](../specs/004-secure-dashboard/verification.md) |
+| F05 Disk, cache and temp reclamation | [#5](https://github.com/markdl-dev/agent-reaper/issues/5) | Not created | Planned; next in sequence | Not implemented |
+| F06 Worktree lifecycle and work preservation | [#6](https://github.com/markdl-dev/agent-reaper/issues/6) | Not created | Planned | Not implemented |
+| F07 Dashboard-authorized operations | [#7](https://github.com/markdl-dev/agent-reaper/issues/7) | Not created | Planned | Not implemented |
+| F08 Scheduled monitoring and notifications | [#8](https://github.com/markdl-dev/agent-reaper/issues/8) | Not created | Planned | Not implemented |
+| F09 Harness integrations: session evidence and session reporting | [#9](https://github.com/markdl-dev/agent-reaper/issues/9) | Not created | Planned | Not implemented |
+| F10 Remote and cloud monitoring providers | [#10](https://github.com/markdl-dev/agent-reaper/issues/10) | Not created | Planned | Not implemented |
+| F11 Distribution, operator docs and whole-product verification | [#11](https://github.com/markdl-dev/agent-reaper/issues/11) | Not created | Planned | Not implemented |
+
+Open follow-ups remain for F01 title-rewrite evidence
+([#13](https://github.com/markdl-dev/agent-reaper/issues/13)), stdout write errors
+([#14](https://github.com/markdl-dev/agent-reaper/issues/14)) and a VM-isolation spike
+([#20](https://github.com/markdl-dev/agent-reaper/issues/20)). DR-010 and DR-011 in the
+[decision register](decisions/decision-register.md) remain non-blocking proposals.
+The F03 and F04 verification records retain their platform limits and unverified
+cases. Earlier failed F03 checks remain history; the table points to the clean
+T056 rerun. Native spec documents still labelled Draft and decision-specific
+statuses such as DR-007 are not merge-status records; reconcile those labels in
+their own review rather than treating aggregate acceptance as proof of every decision.
+
+### Next planned work
+
+F05 ([#5](https://github.com/markdl-dev/agent-reaper/issues/5)) depends on F01 and
+F02. It must reuse the preview, authorization, revalidation and audit engine.
+Disposable fixtures must prove protected, busy and uncertain paths remain
+untouched before reclamation is accepted. This sequence is not an instruction
+to start work or enable cleanup. G3 governs cloud live-verification wording;
+G4 separately governs real-host rollout.
+
 Sources:
 
 - `docs/plans/agent-reaper-product-plan.md` (PP) — §1 users, §2 value loop,
@@ -7,9 +51,6 @@ Sources:
   §7 safety contracts SC-1…SC-9, §8 acceptance predicates AP-1…AP-10.
 - `docs/research/upstream-inventory.md` (INV) — categories U01…U31, hazards
   H01…H27, §3 harness gaps, §4 OpenClaw capabilities.
-
-Roadmap IDs (`F01`…) are stable backlog identities. Native Spec Kit chooses its
-own feature directories; the mapping is recorded below once created.
 
 ## Sequencing Principles
 
@@ -55,8 +96,8 @@ own feature directories; the mapping is recorded below once created.
   process identity (pid + start time + uid + exe); harness recognition for Claude
   Code, Codex, OpenClaw gateway + descendants + managed Chrome, Hermes, Herdr,
   tmux, MCP servers, headless browsers (Chrome/Puppeteer/Playwright), dev
-  servers, Docker/Colima/VMs; classification states (protected / active /
-  idle / orphan-candidate / unknown) with evidence lists; built-in protected
+  servers, Docker/Colima/VMs; classification verdicts (protected / in-use /
+  orphan-candidate / unknown / not-agent) with evidence lists; built-in protected
   classes + one TOML policy file; redaction; table + JSON output; `doctor`
   capability checks (procargs access, Full Disk Access readability, tool
   availability); fixture harness for tests.
@@ -69,7 +110,7 @@ own feature directories; the mapping is recorded below once created.
 - **Completion:** live read-only scan of a real host completes; fixture tests show
   live-parent MCP, gateway-like daemon, decoy argv text and multiplexer are never
   `orphan-candidate`; redaction tests pass; CI green.
-- **Status:** merged (PR #12).
+- **Status:** see [Native Feature Mapping](#native-feature-mapping).
 
 ### F02 — Process cleanup plans with revalidated execution and audit
 
@@ -79,8 +120,10 @@ own feature directories; the mapping is recorded below once created.
   outcome in an append-only audit ledger.
 - **Includes:** plan model + persistence + expiry + digest; per-category modes
   (`off`/`report`/`plan`/`apply`); authorization; state-dir lock; identity
-  revalidation; signal executor (single process; group only if every member
-  eligible; TERM → bounded wait → KILL only if identity unchanged and allowed);
+  revalidation; individual-process signal executor (SIGTERM for an authorized
+  cleanup plan; SIGKILL only through a separately authorized escalation plan,
+  never automatic escalation or a group signal; see the [native signal contract](../specs/002-process-cleanup/spec.md)
+  and [operator instructions](../README.md#applying-a-plan));
   audit ledger + `audit` command; runaway (RSS/CPU/FD) detection surfaced as
   plan candidates requiring explicit selection; disposable fixture processes for
   e2e (orphan, decoys, PID-reuse simulation).
@@ -91,8 +134,7 @@ own feature directories; the mapping is recorded below once created.
   H06, H23, H24.
 - **Completion:** AP-2 and AP-3 pass against the built binary with fixtures;
   protected/ambiguous fixtures untouched; audit records every action/skip.
-- **Status:** merged (PRs #16, #17, #18; aggregate acceptance recorded in
-  `specs/002-process-cleanup/verification.md`).
+- **Status:** see [Native Feature Mapping](#native-feature-mapping).
 
 ### F03 — Host resource and growth monitoring
 
@@ -110,8 +152,7 @@ own feature directories; the mapping is recorded below once created.
   (detection), U19, U20, U22, U28 (state), H16, H25, H26, §4.
 - **Completion:** real host status renders; growth fixture detects growth; probes
   never mutate; CI green.
-- **Status:** merged (PRs #22, #28, #30, fixes in #32); aggregate acceptance (T056) passed on a
-  clean checkout of `b6a5119` (`specs/003-resource-monitoring/verification.md`).
+- **Status:** see [Native Feature Mapping](#native-feature-mapping).
 
 ### F04 — Secure read-only dashboard
 
@@ -128,8 +169,7 @@ own feature directories; the mapping is recorded below once created.
 - **Source references:** PP D-12, T8, T10, SC-1, SC-8, AP-5; INV U27, §4; G2.
 - **Completion:** AP-5 verified by real HTTP requests against the built binary;
   browser visual check of pages.
-- **Status:** merged (PRs #36 and #38, post-merge checks in #37 and #39); aggregate acceptance
-  (T047) passed on a clean checkout of `b95f4dc` (`specs/004-secure-dashboard/verification.md`).
+- **Status:** see [Native Feature Mapping](#native-feature-mapping).
 
 ### F05 — Disk, cache and temp reclamation
 
@@ -149,7 +189,7 @@ own feature directories; the mapping is recorded below once created.
   U12, U16, U17, U18, U23, H14, H15, H16, H17, H21.
 - **Completion:** disposable cache/temp fixtures reclaimed only when unused and
   planned; in-use and protected fixtures untouched; TM snapshot never deleted.
-- **Status:** planned.
+- **Status:** see [Native Feature Mapping](#native-feature-mapping).
 
 ### F06 — Worktree lifecycle and work preservation
 
@@ -169,7 +209,7 @@ own feature directories; the mapping is recorded below once created.
   H10, H11, H12, H13, H18, H19.
 - **Completion:** AP-4 passes on disposable repos; no network during report;
   secret fixture blocks push.
-- **Status:** planned.
+- **Status:** see [Native Feature Mapping](#native-feature-mapping).
 
 ### F07 — Dashboard-authorized operations
 
@@ -184,7 +224,7 @@ own feature directories; the mapping is recorded below once created.
 - **Source references:** PP D-7, D-12, T8, T12, SC-2, SC-3, SC-6, AP-6; INV
   U27, H23.
 - **Completion:** AP-6 verified by real requests and browser run against fixtures.
-- **Status:** planned.
+- **Status:** see [Native Feature Mapping](#native-feature-mapping).
 
 ### F08 — Scheduled monitoring and notifications
 
@@ -204,7 +244,7 @@ own feature directories; the mapping is recorded below once created.
 - **Completion:** render/install/uninstall golden tests in temp dirs; scheduled
   run in report mode provably non-mutating; notifier fixture receives redacted
   payload.
-- **Status:** planned.
+- **Status:** see [Native Feature Mapping](#native-feature-mapping).
 
 ### F09 — Harness integrations: session evidence and session reporting
 
@@ -223,7 +263,7 @@ own feature directories; the mapping is recorded below once created.
   H02, H07, H09, §4.
 - **Completion:** settings fixture round-trip (install → readback → uninstall →
   byte-identical restore); session-end evidence changes classification in tests.
-- **Status:** planned.
+- **Status:** see [Native Feature Mapping](#native-feature-mapping).
 
 ### F10 — Remote and cloud monitoring providers
 
@@ -238,7 +278,7 @@ own feature directories; the mapping is recorded below once created.
 - **Source references:** PP D-15, SC-7, T13; INV U21, U31, H08, H20; G3.
 - **Completion:** fake-runner tests; no network without config; unverified label
   shown.
-- **Status:** planned.
+- **Status:** see [Native Feature Mapping](#native-feature-mapping).
 
 ### F11 — Distribution, operator docs and whole-product verification
 
@@ -255,7 +295,7 @@ own feature directories; the mapping is recorded below once created.
 - **Source references:** PP §8 AP-1…AP-10, D-1; INV header (license), H01…H27
   traceability; G4.
 - **Completion:** all AP verified with evidence; traceability complete.
-- **Status:** planned.
+- **Status:** see [Native Feature Mapping](#native-feature-mapping).
 
 ## Dependency View
 
@@ -420,17 +460,3 @@ dependency references an earlier slice; F01 has no prerequisites.
 - Keystroke injection, issue comments, mode self-promotion.
 - Telemetry.
 - Production installation on the real host (G4, separate approval).
-
-## Native Feature Mapping
-
-| Roadmap ID | Native directory | Parent issue | PRs (increments) |
-| --- | --- | --- | --- |
-| F01 | `specs/001-process-inventory` | #1 | #12 (single PR) |
-| F02 | `specs/002-process-cleanup` | #2 | #16 (A), #17 (B), #18 (C); #19 (acceptance) |
-| F03 | `specs/003-resource-monitoring` | #3 | #22 (A); B and C pending |
-
-## Recommended Starting Invocation
-
-```text
-/start-spec-feat docs/spec-kit-feature-roadmap.md F03 — Host resource and growth monitoring. Respect its outcome, inclusions, exclusions, dependency on F01 (merged), the cross-cutting constraints CC-1…CC-12 and the cited PP/INV source items; it takes no action on workloads; only `watch` keeps bounded monitoring history under the constitution v1.2.0 Principle I exception; if delivered in several PRs, plan the increments in plan.md/tasks.md per constitution v1.2.0.
-```
