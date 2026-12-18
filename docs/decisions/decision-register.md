@@ -52,6 +52,7 @@ resolution arguments live with each review.
 | DR-020 | 2026-12-05 | F04 increment A | Dashboard request-head limits: 16 KiB parsed in the handler, 68 KiB raw backstop in the Go standard library | Owner choice (review convergence stop) | implemented (PR #36) | n/a |
 | DR-021 | 2026-12-05 | F04 increment A | Session cookie scoped to a secret per-session path so other local services never receive it | Delegated pre-v1 security-contract choice | implemented (PR #36) | n/a |
 | DR-022 | 2026-12-07 | F04 increment B | Lock-free audit page shows unchanged anchor problems as unconfirmed, every problem listed, with the locked `audit` as the definitive check | Owner choice (review convergence stop) | implemented (PR #38) | cleared |
+| DR-023 | 2026-12-18 | roadmap documentation | Keep one roadmap and link it from the README | Recommendation approved | approved | n/a |
 
 ## Entries
 
@@ -704,3 +705,33 @@ resolution arguments live with each review.
   independent full review and exact-head CI before merge.
 - **Revisit if:** the dashboard gains a lock-free way to see whether a writer is active, or
   the ledger format records an append's progress.
+
+### DR-023 — Keep one roadmap and link it from the README
+
+- **Trigger and evidence:** after PR #41, the roadmap's closing table still marked F03
+  increments pending and its starting invocation pointed to F03. The feature records already
+  recorded F03 and F04 aggregate acceptance. The README linked the roadmap only through the
+  word "planned" in the disk-cleanup warning.
+- **Decision and rationale:** keep `docs/spec-kit-feature-roadmap.md` as the canonical roadmap.
+  Put its single feature-status table first, link each created feature to its native
+  verification record, identify F05 as next in sequence and add a named README link. Keep
+  detailed scope, ordering, dependencies and safety gates in that document.
+- **Alternatives:** rename the README link only (leaves stale roadmap instructions); add
+  `ROADMAP.md` (a duplicate can drift and a pointer adds a hop); create a project board or
+  external tracker (no demonstrated coordination need justifies another maintained view).
+- **Implications:** documentation only. No commands, configuration, permissions, feature
+  scope, implementation order, runtime actions or release state change. Roadmap delivery
+  status does not change historical spec or decision status. G3 remains a cloud
+  live-verification condition; G4 remains separate real-host rollout approval.
+- **Authority:** Recommendation approved (2026-12-18).
+- **Status:** approved. Implementation must pass independent full current-head review and
+  required exact-head CI before merge. This entry records the decision, not a CI receipt.
+- **Verification and maintenance:** check feature rows against merged PRs and native
+  verification records, resolve relative links and preserve the alpha warning. The PR author
+  includes status changes with the relevant feature; after every merge the delivery reviewer
+  checks the actual merged diff under DR-014 and `CLAUDE.md`, updating the row for new
+  increments, acceptance, failed reruns, blockers, scope or release evidence. Record the
+  post-merge check in existing delivery evidence or a private handoff, not a receipt-only PR.
+- **Revisit if:** readers still cannot find the roadmap, a consumer requires `ROADMAP.md`, or
+  parallel delivery repeatedly obscures ownership or blockers. Any future board should derive
+  its view from issues rather than replace the repository's evidence-backed roadmap.

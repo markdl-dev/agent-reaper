@@ -2,7 +2,7 @@
 
 > **Experimental alpha. Keep it off production hosts.** Try Agent Reaper in a
 > disposable environment. Linux process observation is partial, and disk
-> cleanup is still [planned](docs/spec-kit-feature-roadmap.md).
+> cleanup is still planned.
 >
 > Cleanup defaults to report-only. Keep that setting unless you accept the
 > risk of stopping real processes. Review every plan before authorizing it.
@@ -24,6 +24,11 @@ For example, `watch` records history and `serve` writes a login token.
 Cleanup requires a previewed, explicitly authorized plan. Agent Reaper
 revalidates each target immediately before acting and records actions in
 an append-only audit ledger.
+
+Agent Reaper can inspect processes, apply authorized process cleanup plans,
+monitor resources and show a read-only dashboard. See the
+[roadmap](docs/spec-kit-feature-roadmap.md) for the next planned feature and
+verification records.
 
 ## Build
 
