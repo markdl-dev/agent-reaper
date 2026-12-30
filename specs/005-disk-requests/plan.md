@@ -73,3 +73,19 @@ Run mixed-tree, budget, evidence, response and rescan fixtures plus project gate
 Revert E independently. Include SC-004 in D after C, with the same review and CI.
 I–II and VII allow only in-memory observation here. III–VI keep uncertain evidence
 local and private. VIII–X remain as above. No exception or provider activation.
+
+## F after E, independent of C
+
+Base 7cd8f1d. T020–022 cover FR-015–017 and SC-005. Use a rotating share
+of entry attempts and a stack of directory pages in internal/hygiene.
+Verify hashed components on restart. Recheck files on each fresh pass
+and separate historical totals from current observations. Directory
+timestamps alone miss file edits.
+Bound stalled workers and discard late results. internal/cli handles JSON
+and operator input. Test SC-005 before review and exact-head CI. Revert F
+alone and discard tokens. Include SC-005 in D with SC-001–004.
+
+I–II and VII allow observation without state or audit writes. III–VI require
+fresh descriptor checks, redaction and bounded opt-in work. VIII has no
+dashboard change. IX uses disposable negative tests. X needs no dependency.
+No deviation or provider change.

@@ -1,7 +1,7 @@
 # Issue 43 verification
 
 Local development evidence, 2026-12-30. The current sweep source is
-0.1.0-alpha.3. Neither source version is a release.
+0.1.0-alpha.4. These source versions are unreleased.
 
 ## Historical preview verification (0.1.0-alpha.2)
 
@@ -50,7 +50,7 @@ fields from a peer. No production send, pending incident store or deletion path 
 - Native convergence found two missing and two partial areas. See T012–015.
   These refine the existing integration and verification tasks, without adding scope.
 
-## Current sweep verification (0.1.0-alpha.3)
+## Increment E verification (0.1.0-alpha.3)
 
 ### Controller evidence
 
@@ -117,3 +117,47 @@ go test -mod=readonly -race -count=1 ./internal/hygiene ./internal/cli -run '^Te
 
 Full gates for these changes remain with the controller. The focused run
 did not exercise Linux kernel mount enforcement.
+
+## Increment F verification (0.1.0-alpha.4)
+
+Local work on 7cd8f1d, 2026-12-30. The full feature selector and
+`SPECIFY_FEATURE_NO_PERSIST=1` resolved this directory for analysis and
+implementation. Both prerequisite checks passed. Requirements had 16
+checked items and safety had eight, with none open. FR-015–017 map to
+T020–022 and SC-005. T020 and T021 reference Checkpoint.cursor. The
+constitution check found no new exception or missing F dependency.
+
+Focused race tests passed on darwin/arm64 with a temporary Go build
+cache and module downloads disabled. Formatting, go vet ./..., Staticcheck
+v0.7.0 and CGO-disabled CLI builds for darwin/arm64, darwin/amd64 and
+linux/amd64 passed.
+
+```sh
+go test -race -mod=readonly -count=1 ./internal/hygiene ./internal/cli -run '^Test(Incremental|Sweep|Disk(Sweep|Periodic|Review)|Reply)'
+```
+
+- TestIncrementalFlat reached 100,003 files and 100,003 logical bytes in
+  11 calls. It counted at most 10,000 file metadata lookups per call.
+  DirectoryPages crossed several pages of nested directories and checked
+  metadata counts with five-entry turns after the initial page.
+- TestDiskSweepIncrementalProcess passed a token between CLI processes
+  and checked the disposable tree for changes. CLI fixtures also covered
+  blocked input, usage errors, oversized tokens and home and state isolation.
+- HistoricalEdit kept earlier bytes out of the current slice. The next
+  pass detected the nested edit and measured the new size. Move counted
+  a renamed inode once. Restart checked hard links and symlinks.
+- QueuedProtection checked decoded tokens for names and substituted a
+  symlink, a different directory and a simulated mount. Replace covered
+  a swapped root. HostileRecords rejected malformed checksummed records.
+- Churn changed a disposable parent during a system-mode turn. The next
+  call reached the stable child and the second root. TinySharesFinish
+  reached EOF across three roots with one entry per call.
+- Gaps injected permission failures, I/O errors and a blocked directory.
+  StallChargesEntry checked sibling progress. WorkerLimit checked
+  saturation and release. FinalTimeout checked retry after a stalled
+  root check. Pacing checked read delays.
+
+No live system scan or Linux kernel mount test ran. The full race suite
+includes live collectors outside this fixture scope. T022 remains open
+for the full gate. Independent review, CI and aggregate acceptance remain
+pending. F does not clear earlier tasks.

@@ -23,3 +23,8 @@ pattern contract. E needs explicit gaps, shared entry accounting, ranked
 files and root identity checks, so it uses a separate metadata walker.
 The 1.4.5 prerequisite helper persists selection outside paths-only mode.
 Direct reconciliation used paths-only plus artifact inspection to avoid it.
+
+F uses the checked-in Bash helper with `SPECIFY_FEATURE_NO_PERSIST=1` and
+the full directory selector. This runs the prerequisite checks without
+writing the feature pointer. DR-028 explains why the walker rechecks file
+metadata on later passes. Directory timestamps miss in-place edits.

@@ -116,3 +116,21 @@ and verified. No new credentials. Transport requiring an account needs separate 
 SC-004 Disposable mixed trees, hostile links, exhausted budgets, pressure traces,
 wrong approvals and false claims show coverage and unresolved outcomes with zero
 writes, sends or workload actions.
+
+## Increment F for US1
+
+- FR-015 Let operators opt into a bounded foreground slice and carry progress
+  between invocations. Share new work fairly across explicit or system roots.
+  Limit directory waits and let operators slow traversal. Preserve E defaults.
+- FR-016 Keep historical observations separate from this call. Remeasure
+  files on later passes, including nested edits. Reject stale continuations.
+  Count each file at most once per root per pass. Preserve exclusions on
+  restart. Distinguish pending work, skips, permission failures, other
+  errors and timeouts. Never present a gap as full coverage.
+- FR-017 Bound and validate operator input. Keep paths private. Never save
+  progress implicitly or accept a checkpoint for review or cleanup.
+
+SC-005 Resume a flat disposable tree beyond 100,000 files to exact pass
+totals. Bound metadata work on every call.
+Exercise one-entry turns, changed descendants, blocked and denied directories,
+links, mount changes and hostile input. Prove isolation and progress elsewhere.

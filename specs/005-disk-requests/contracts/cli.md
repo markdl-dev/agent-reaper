@@ -120,3 +120,79 @@ exits 1 without attempting another write. No transport or store.
 comparison.verified stays false. The free-space tier is a fresh observation
 without history. Exit 0 for a report or completed comparison, 1 on timeout
 or output failure, 2 on usage error, 5 on refused or incomparable review.
+
+## Increment F
+
+`disk-sweep (--system | --root PATH ...) --incremental --json [--resume]
+[--dir-timeout D] [--throttle D] [--depth N] [--entries N] [--budget D]`
+
+One foreground slice. E's scope, protections and numeric rules apply.
+No pressure or byte trigger, interval, repeated scan or review. Without
+`--resume` the command ignores stdin. With it, read one checkpoint string
+without JSON quotes, optionally followed by LF, then EOF. Limit input to
+13 MiB including LF. Reject malformed, damaged or mismatched input with
+fixed help and exit 2. Keep tokens private and accept only your own.
+Checksums cannot authenticate input. Supply the same scope mode, ordered
+roots and depth. Other limits can change.
+
+The single JSON object has stage `incremental`, `roots` in argument order,
+`timed_out`, `checkpoint` and `action`. Never sum reports or overlapping
+roots. Each root's inventory, groups and ranking cover this call alone.
+Only a gap-free walk started and finished in one call can set `complete`.
+Capacity requires a fresh reading. Check `capacity_known`.
+
+- `attempted` counts charged entry reads, including abandoned pages.
+  `entries` counts retained observations. An exact fit needs another
+  turn to check EOF.
+- `pending` counts unfinished directories and queued children. It cannot
+  count undiscovered descendants. `skipped` counts gap events other than
+  pending. One event can hide a subtree. `permission`, `errors` and
+  `timeouts` count subsets of these events. See `gaps` for reasons.
+- `historical_pass` holds cumulative entries, files, logical and allocated
+  bytes and skipped events since `started_at`. These figures may be stale.
+  `exhausted` means no work remains in this pass, even if some reads failed.
+  The next funded turn for that root starts new totals. At exhaustion,
+  `compared` indicates a prior digest was available. When true,
+  `changed_since_previous_pass` reports a difference in the sequence of
+  metadata observations. Changes in order, page sizes or gaps can also
+  cause differences. Matching digests cannot prove freshness.
+
+The starting root rotates. Each turn shares remaining time and entry
+attempts among remaining roots. Each page reads up to the remaining
+share or 32 subdirectories. Visit children before continuing the parent.
+A root gets at most 512 pages or its share plus one, whichever is smaller.
+Opening a page also checks the root and up to 63 descendant components.
+These checks and name-only reads are separate from the entry allowance.
+A restart finds hashed components in pinned parents and verifies opened
+inodes and mounts. Continuing a page skips names in that directory and
+checks their order and the directory timestamps. It never stats a prefix
+of previously measured files.
+
+A changed root identity clears its pass. A stalled final root check
+discards the slice and keeps the prior position for retry.
+A changed directory loses the
+unverified page and remaining tail. Already discovered children still
+require fresh checks. F excludes all multiply linked files. It counts
+each file inode once per root per pass, so a move or inode reuse can
+undercount. The next pass remeasures files even if directory times match.
+
+The per-page deadline defaults to 2s, maximum 60s. A short turn can cut
+it further. Optional positive `--throttle` up to 1s delays each new entry
+lookup. A timeout discards the page. Other directories can proceed.
+Eight blocked workers exhaust the process allowance and cause a
+`workers_busy` gap. Retry when storage responds.
+
+Each directory stops at two million entries. Each root gets four million
+extra name reads per call to locate ancestors and check page positions.
+When that allowance runs out, resume with the next token. The checkpoint
+holds up to 524,288 inode ranges divided evenly among roots. Each new
+file reserves one slot until adjacent numbers merge at slice end. A
+`limit` gap means the walker skipped a directory tail, an overlong
+lookup or a file it could no longer track. Narrow the scope and restart.
+
+Input, traversal and output each get a separate `--budget`. Bounded
+checkpoint conversion adds CPU time outside traversal. Exit 0 for a
+report including local gaps. Global expiry or I/O timeout exits 1.
+A scan that exhausts the global budget can still emit partial results.
+Never reuse partial JSON. The CLI writes no checkpoint file and grants
+no authority to contact owners, remove files or close incidents.

@@ -788,3 +788,25 @@ mistaking a local statement for an owner reply. Restart loses the review.
 A measured gain can coexist with unrelated writes or moves. Revisit storage,
 delivery and verification when F05, F06, F08 and F09 and the C safety gates
 are accepted. See [fixture evidence](../../specs/005-disk-requests/verification.md).
+
+## DR-028. Operator custody of incremental sweeps
+
+2026-12-30. The owner requested read-only resumption for #43. The CLI and
+limits are delegated choices under review. A private on-disk cache would
+require write authority. Instead the operator carries a bounded token via
+JSON output and stdin. A checksum detects damage. It cannot prove origin.
+The token contains hashed components, inode ranges and historical totals.
+It supplies no path to open and cannot authorize review or cleanup.
+
+Rechecking every earlier file made later calls too expensive. F resumes
+one directory page at a time and bounds the stack by depth. A restart
+may reread names in a wide directory. It checks component identities and
+mounts under the supplied root. The next pass measures files again because
+a nested edit need not change any directory timestamp. Keep prior bytes
+out of current observations even when no change is visible.
+
+Rotate root shares and cap stalled workers at eight. Limit the token to
+13 MiB and skip untrackable files when the inode table fills. Revisit
+directory offsets and storage costs if name reads or sparse inode numbers
+regularly exhaust these limits. See the [contract](../../specs/005-disk-requests/contracts/cli.md#increment-f)
+and [fixture evidence](../../specs/005-disk-requests/verification.md).

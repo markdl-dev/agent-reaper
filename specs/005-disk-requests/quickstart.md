@@ -43,3 +43,20 @@ Expect 12 logical bytes across two groups, then incomplete coverage.
 Follow the prompts using the full ID. Leave files untouched. Check zero
 allocation change and an unresolved claim. Try a different ID on a new
 review and expect refusal. Do not run system scope during fixture checks.
+
+## Exercise F
+
+Run the following inside the disposable example above after creating both
+files. Use a shell with tracing off and an existing copy of `jq`.
+
+```sh
+first=$(agent-reaper disk-sweep --root "$dir" --incremental --entries 2 --json) || exit 1
+printf '%s\n' "$first" | jq -er '.checkpoint' |
+  agent-reaper disk-sweep --root "$dir" --incremental --entries 2 --json --resume |
+  jq '.roots'
+```
+
+Expect two entries and pending work first. The second report should show
+one new entry, three historical entries and 12 historical logical bytes.
+Check `historical_pass.exhausted`. The resumed walk leaves `complete` false.
+Discard the private token.

@@ -939,3 +939,94 @@ func TestDiskReviewCancelDuringPartialReply(t *testing.T) {
 		}
 	})
 }
+
+func TestDiskSweepIncremental(t *testing.T) {
+	d := sweepFixture(t)
+	defer checkSweepTree(t, filepath.Dir(d))()
+	args := []string{"--root", d, "--json", "--incremental", "--entries", "2", "--dir-timeout", "1s", "--throttle", "1ms"}
+	run := func(input string, code int, extra ...string) hygiene.SliceReport {
+		t.Helper()
+		var b bytes.Buffer
+		got := sweepCommand(t.Context(), append(args, extra...), strings.NewReader(input), &b, &b, nil)
+		if got != code || strings.Contains(b.String(), d) || strings.Contains(b.String(), "private-name") {
+			t.Fatalf("%d %s", got, b.String())
+		}
+		var s hygiene.SliceReport
+		if got == 0 && json.Unmarshal(b.Bytes(), &s) != nil {
+			t.Fatal(b.String())
+		}
+		return s
+	}
+	a := run("", 0)
+	if a.Roots[0].Complete || a.Checkpoint == "" {
+		t.Fatal(a)
+	}
+	b := run(a.Checkpoint+"\n", 0, "--resume")
+	if b.Roots[0].Complete || !b.Roots[0].History.Exhausted || b.Roots[0].History.Logical != 12 {
+		t.Fatal(b)
+	}
+	for _, input := range []string{"", "private-name", a.Checkpoint + "x", strings.Repeat("x", hygiene.MaxCheckpoint+1)} {
+		run(input, 2, "--resume")
+	}
+	run(a.Checkpoint, 2, "--resume", "--depth", "5")
+	run("", 2, "--review")
+	run("", 2, "--dir-timeout", "0s")
+	run("", 2, "--pressure", "warning")
+}
+
+func TestDiskSweepIncrementalInput(t *testing.T) {
+	d := sweepFixture(t)
+	defer checkSweepTree(t, filepath.Dir(d))()
+	args := []string{"--root", d, "--incremental", "--resume", "--json", "--budget=100ms"}
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	defer writer.Close()
+	var out bytes.Buffer
+	if code := sweepCommand(t.Context(), args, reader, &out, io.Discard, nil); code != ExitRuntime || out.Len() != 0 {
+		t.Fatalf("blocked input returned %d", code)
+	}
+	for _, flags := range [][]string{
+		{"--resume", "--json"}, {"--incremental"}, {"--dir-timeout=1s"}, {"--throttle=1ms"},
+		{"--incremental", "--json", "--throttle=2s", "--throttle=1ms"},
+		{"--incremental", "--json", "--dir-timeout=61s"},
+		{"--incremental", "--json", "--count=2", "--interval=1m"},
+	} {
+		if code := sweepCommand(t.Context(), append([]string{"--root", d}, flags...), strings.NewReader(""), &out, io.Discard, nil); code != ExitUsage || out.Len() != 0 {
+			t.Fatalf("accepted %v", flags)
+		}
+	}
+}
+
+func TestDiskSweepIncrementalProcess(t *testing.T) {
+	if len(os.Args) == 5 && os.Args[2] == "--" {
+		args := []string{"--json", "disk-sweep", "--incremental", "--root", os.Args[3], "--entries=2"}
+		if os.Args[4] == "resume" {
+			args = append(args, "--resume")
+		}
+		os.Exit(Main(args, os.Stdout, os.Stderr))
+	}
+	root := sweepFixture(t)
+	defer checkSweepTree(t, filepath.Dir(root))()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := ""
+	for _, mode := range []string{"start", "resume"} {
+		cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestDiskSweepIncrementalProcess$", "--", root, mode)
+		cmd.Stdin = strings.NewReader(token + "\n")
+		data, err := cmd.CombinedOutput()
+		if err != nil || bytes.Contains(data, []byte(root)) || bytes.Contains(data, []byte("private-name")) {
+			t.Fatalf("unexpected process output or exit %v", err)
+		}
+		var s hygiene.SliceReport
+		if err := json.Unmarshal(data, &s); err != nil || len(s.Roots) != 1 || s.Checkpoint == "" {
+			t.Fatal("missing checkpoint report", err)
+		}
+		token = s.Checkpoint
+		r := s.Roots[0]
+		if mode == "start" && (r.Pending == 0 || r.Entries != 2) || mode == "resume" && (r.Complete || r.History.Logical != 12 || !r.History.Exhausted || r.Entries != 1) {
+			t.Fatal(r)
+		}
+	}
+}
