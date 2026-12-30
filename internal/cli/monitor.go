@@ -2,12 +2,14 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/markdl-dev/agent-reaper/internal/hygiene"
 	"github.com/markdl-dev/agent-reaper/internal/monitor"
 	"github.com/markdl-dev/agent-reaper/internal/policy"
 	"github.com/markdl-dev/agent-reaper/internal/proc"
@@ -56,6 +58,19 @@ func runStatus(o *options, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	if o.cmd == "disk-preview" {
+		c.Agents = nil
+		c.Probe = nil
+		report := hygiene.Preview(pol, monitor.Status(ctx, pol, c, stateDir))
+		if o.json {
+			return writeJSON(stdout, stderr, report)
+		}
+		if _, err := fmt.Fprintln(stdout, report); err != nil {
+			errOut(stderr, err)
+			return ExitRuntime
+		}
+		return ExitOK
+	}
 	v := monitor.Status(ctx, pol, c, stateDir)
 	if err != nil {
 		v.History.Reason = "state directory unusable: " + err.Error()

@@ -75,6 +75,7 @@ Usage:
   agent-reaper explain <pid> [--sample <dur>] [--json]
   agent-reaper doctor [--json]
   agent-reaper status [--json]
+  agent-reaper disk-preview [--json]
   agent-reaper watch [--interval <dur>] [--count <n>] [--json]
   agent-reaper plan [--only <pid>[,<pid>...]] [--runaway <pid>[,<pid>...]] [--json]
   agent-reaper plan --escalate <plan-id> [--json]
@@ -96,7 +97,7 @@ Only apply signals processes, and only the revalidated members of one previewed 
 authorized by its id and full digest: a cleanup plan gets graceful stop requests (SIGTERM);
 forced termination (SIGKILL) happens only when applying a separately created and authorized
 escalation plan (plan --escalate) for survivors. scan,
-explain, doctor, status, plan list, plan show and audit change nothing; plan writes only its own
+explain, doctor, status, disk-preview, plan list, plan show and audit change nothing; plan writes only its own
 plan file and audit records; watch (foreground) only appends its own monitoring history and
 prunes its own expired history segments in the state directory. Cleanup categories default to report mode (see the [cleanup] policy).
 serve (foreground) starts a read-only dashboard on loopback (default 127.0.0.1:7341) or this
@@ -138,17 +139,18 @@ type options struct {
 
 // commandFlags lists the flags each command accepts besides --help.
 var commandFlags = map[string]map[string]bool{
-	"scan":    {"policy": true, "json": true, "no-color": true, "all": true, "sample": true, "verdict": true},
-	"explain": {"policy": true, "json": true, "no-color": true, "sample": true},
-	"doctor":  {"policy": true, "json": true, "no-color": true, "state-dir": true},
-	"plan":    {"policy": true, "json": true, "no-color": true, "only": true, "runaway": true, "state-dir": true, "escalate": true},
-	"audit":   {"json": true, "no-color": true, "plan": true, "since": true, "until": true, "outcome": true, "state-dir": true},
-	"apply":   {"policy": true, "json": true, "no-color": true, "digest": true, "state-dir": true},
-	"status":  {"policy": true, "json": true, "no-color": true, "state-dir": true},
-	"watch":   {"policy": true, "json": true, "no-color": true, "state-dir": true, "interval": true, "count": true},
-	"serve":   {"policy": true, "no-color": true, "state-dir": true, "listen": true, "allow-host": true},
-	"version": {},
-	"help":    {},
+	"scan":         {"policy": true, "json": true, "no-color": true, "all": true, "sample": true, "verdict": true},
+	"explain":      {"policy": true, "json": true, "no-color": true, "sample": true},
+	"doctor":       {"policy": true, "json": true, "no-color": true, "state-dir": true},
+	"plan":         {"policy": true, "json": true, "no-color": true, "only": true, "runaway": true, "state-dir": true, "escalate": true},
+	"audit":        {"json": true, "no-color": true, "plan": true, "since": true, "until": true, "outcome": true, "state-dir": true},
+	"apply":        {"policy": true, "json": true, "no-color": true, "digest": true, "state-dir": true},
+	"disk-preview": {"policy": true, "json": true, "no-color": true, "state-dir": true},
+	"status":       {"policy": true, "json": true, "no-color": true, "state-dir": true},
+	"watch":        {"policy": true, "json": true, "no-color": true, "state-dir": true, "interval": true, "count": true},
+	"serve":        {"policy": true, "no-color": true, "state-dir": true, "listen": true, "allow-host": true},
+	"version":      {},
+	"help":         {},
 }
 
 var valueFlags = map[string]bool{"policy": true, "sample": true, "verdict": true, "only": true, "runaway": true,
@@ -335,7 +337,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	// when the default policy path cannot be resolved.
 	pid := 0
 	switch o.cmd {
-	case "scan", "doctor", "status", "watch", "serve":
+	case "scan", "doctor", "status", "disk-preview", "watch", "serve":
 		if len(o.positional) > 0 {
 			return usageErr(stderr, o.cmd+" takes no arguments")
 		}
@@ -409,7 +411,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		return runAudit(o, stdout, stderr)
 	case "apply":
 		return runApply(o, o.positional[0], stdout, stderr)
-	case "status":
+	case "status", "disk-preview":
 		return runStatus(o, stdout, stderr)
 	case "watch":
 		return runWatch(o, stdout, stderr)

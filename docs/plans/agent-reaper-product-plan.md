@@ -39,14 +39,13 @@ observe  ->  explain  ->  preview plan  ->  authorize  ->  revalidate + act  -> 
 
 Every path through the product starts read-only. Mutation of workloads and user data is only
 ever the execution of a previously previewed, explicitly authorized, server-side plan whose
-targets are revalidated immediately before each action. Three kinds of write are not plan
-executions:
+targets are revalidated immediately before each action. The following operations have separate rules.
 
 - the plan workflow's own bookkeeping (plans, audit records and their integrity metadata);
 - `watch`'s bounded maintenance of its own monitoring history (§7 SC-1);
 - `serve`'s bounded write of its own owner-only dashboard login token (§7 SC-1).
-
-See constitution v1.4.0, Principles I and II.
+- Explicit foreground disk requests may maintain bounded private records and send only
+  authorized review requests under constitution v1.5.0, Principles I and II.
 
 ## 3. Product boundary
 
@@ -134,7 +133,7 @@ slice, redesign or limitation is part of `docs/spec-kit-feature-roadmap.md`.
 
 - SC-1 Read-only by default: `scan`, `explain`, `report`, `status`, `serve` without
   `--allow-actions`, scheduler `report` jobs never signal, delete, fetch or push.
-  There are two exceptions (constitution v1.4.0, Principle I). The first is `watch` (ADR
+  There are three exceptions (constitution v1.5.0, Principle I). The first is `watch` (ADR
   0002). It is an explicit, foreground monitoring command. It may:
   - open, and when absent create, the private state directory and its lock under the same
     state-directory rules as the plan workflow;
@@ -149,11 +148,15 @@ slice, redesign or limitation is part of `docs/spec-kit-feature-roadmap.md`.
   replace only its owner-only `dashboard-token` file through one atomic write serialized by
   the lock. It never prints, logs or renders the token, never deletes the token file, and
   touches nothing else.
-- SC-2 Every mutation executes a persisted plan; the plan lists exact targets,
+
+  The third is the explicit disk request workflow. Only bounded private records and
+  configured, authorized review requests are permitted under Principle I. Previews
+  remain read-only. No request grants cleanup authority.
+- SC-2 Every change to workloads or user data requires a persisted plan listing exact targets,
   identity snapshots, reasons, evidence, and the policy hash.
   The plan workflow's own bookkeeping (plans and audit records), the bounded
-  monitoring-history maintenance and the dashboard token write in SC-1 are not plan
-  executions (constitution v1.4.0, Principle II).
+  monitoring history, dashboard token and disk request exceptions in SC-1 are outside
+  plan execution (constitution v1.5.0, Principle II).
 - SC-3 Revalidation immediately before each action; mismatch ⇒ skip with audit
   record; never broaden scope during execution.
 - SC-4 Ambiguous ownership, missing evidence, permission errors or helper failure ⇒

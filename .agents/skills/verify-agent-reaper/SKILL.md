@@ -1,6 +1,6 @@
 ---
 name: verify-agent-reaper
-description: Verify Agent Reaper (the agent-reaper Go CLI) by building it from a chosen checkout and driving its real commands (scan, explain, doctor, status, watch, plan, apply, audit, and the serve dashboard) against disposable, run-owned fixture processes with an isolated HOME, policy and state directory. Use it to prove a CLI behavior end to end, collect evidence for a PR or acceptance check, or confirm which checkout and head a result came from.
+description: Verify Agent Reaper (the agent-reaper Go CLI) by building it from a chosen checkout and driving its real commands (scan, explain, doctor, status, disk-preview, watch, plan, apply, audit, and the serve dashboard) against disposable, run-owned fixture processes with an isolated HOME, policy and state directory. Use it to prove a CLI behavior end to end, collect evidence for a PR or acceptance check, or confirm which checkout and head a result came from.
 ---
 
 # Verify Agent Reaper
@@ -27,7 +27,7 @@ before driving a feature.
   fixture of the run. `explain` accepts only fixture pids or a pid that does
   not exist.
 - Always pass `--state-dir @STATE@`. `cli` refuses `doctor`, `plan`, `audit`,
-  `apply`, `status` and `watch` without it, refuses any other `--state-dir`,
+  `apply`, `status`, `disk-preview` and `watch` without it, refuses any other `--state-dir`,
   and any `--policy` outside the run directory (use `@APPLY_POLICY@`,
   `@ESCALATE_POLICY@`, or a file you write under `@RUN_DIR@`). Never use real
   harness settings, real worktrees, caches or backups.
@@ -205,7 +205,7 @@ Proof standards:
 - Capture the action and the resulting state: for an apply, the plan, the
   guard result, the apply outcome, the signal logs of every fixture, and the
   audit ledger.
-- Check side effects, not only output. `status`, `scan`, `explain`, `doctor`,
+- Check side effects, not only output. `disk-preview`, `status`, `scan`, `explain`, `doctor`,
   `plan list`, `plan show` and `audit` must leave the state directory
   unchanged: run `$V state before`, the command, `$V state after`, then
   `diff "$($V evidence)/state-before.txt" "$($V evidence)/state-after.txt"`.

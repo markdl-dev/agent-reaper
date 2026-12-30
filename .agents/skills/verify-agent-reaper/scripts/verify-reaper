@@ -364,7 +364,7 @@ cmd_cli() {
   # Commands that use a state directory must name this run's, so state,
   # guard-plan and the evidence all look at the same place.
   case $PARSED_CMD in
-    doctor | plan | audit | apply | status | watch)
+    doctor | plan | audit | apply | status | disk-preview | watch)
       [ -n "$(flag_values state-dir)" ] || die "refused: $PARSED_CMD needs --state-dir @STATE@; nothing was run" ;;
     serve) die "refused: serve runs until interrupted; use 'serve-start', 'dash' and 'serve-stop'; nothing was run" ;;
   esac

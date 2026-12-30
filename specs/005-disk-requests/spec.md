@@ -1,0 +1,99 @@
+# Feature Specification: Accountable disk requests
+
+**Feature** F12 · **Created** 2026-12-30 · **Status** Draft
+[Issue 43](https://github.com/markdl-dev/agent-reaper/issues/43), outcome, recommended scope,
+dependencies and acceptance bullets 1–10 map in order to FR-001–010 here.
+The delivery note advises preview before effects. Roadmap CC-1 through CC-12 apply.
+
+## User Scenarios & Testing
+
+### User Story 1 - Inspect pressure (Priority: P1)
+
+An operator needs to know which filesystem needs attention even without any installed route.
+Independent test given a recorded warning and missing inventory, when previewed, then show
+pressure, unavailable evidence and manual follow-up without writing or contacting anyone.
+Given unreadable history, show uncertainty. This is the safe entry point.
+
+### User Story 2 - Ask the right owner (Priority: P1)
+
+Given sustained pressure and an eligible artifact, when the operator reviews and authorizes
+a request, only its verified owner receives a request to review, preserve work and propose
+cleanup. Independent test with two sessions under one account must select the proven owner
+or withhold the request. A repeated invocation must show the existing request.
+This avoids losing work or disclosing another project's details.
+
+### User Story 3 - Verify the outcome (Priority: P1)
+
+Given an outstanding request, when the owner claims completion, independently measure both
+the candidate and filesystem. Test separately with a claimed deletion and no space gain.
+Show the discrepancy and escalate persistent pressure. This prevents false closure.
+
+### Edge Cases
+
+Clock rollback, interrupted writes, changed mounts, reused identities, partial scans,
+unavailable helpers and spoofed or late replies leave uncertainty visible to the operator.
+A worsening tier must reach the operator even during a reminder cooldown.
+
+## Requirements
+
+### Functional Requirements
+
+- FR-001 Use F03 warning, critical and recovery events, current tiers, thresholds, persistence
+  interval, recovery margin, clear samples and cooldown. Require continuous fresh pressure over
+  persistence for contact. Missing or stale evidence cannot clear an incident or permit contact.
+- FR-002 Bound observation and storage by time, entries and size. Retain closed records for
+  14 days and at least the cooldown. At capacity or on storage error report degraded state,
+  preserve unresolved records and halt delivery without repair.
+- FR-003 Show confidence and supporting evidence. Require unique fresh project/session records
+  corroborated by process identity and working-directory or handle history. Shared, stale,
+  absent or conflicting evidence means unknown and operator only. UID alone never qualifies.
+- FR-004 Recheck ownership, identity, quiet period, use and protection before every proposal
+  and send. Exclude active sessions/builds, open handles, links, foreign ownership, protected
+  roots, backups, volumes, Git metadata and dirty, untracked, unpushed, locked or unintegrated
+  work. Age, name and urgency never suffice. Refuse unreadable evidence.
+- FR-005 Require explicit authorization of the exact preview and authenticated configured owner
+  destination. Send only bounded redacted evidence and a request to review and preserve work.
+  No route means operator report. No commands, terminal input, issue comments, automatic harness
+  actions, scheduler installation or deletion. Any later cleanup requires its own persisted
+  exact plan, operator approval and fresh revalidation.
+- FR-006 Persist correlation, cooldown and reservation before dispatch. Deduplicate by incident,
+  filesystem, candidate identity and owner across retries, concurrent runs and restarts.
+  Uncertain sends require operator review. Never resend automatically.
+- FR-007 Record times, reason, deadline and delivered, acknowledged, deferred, refused,
+  completion-claimed, verified or unresolved state. Authenticate recipient and correlation.
+  Reject duplicate, stale, spoofed and out-of-order replies. Neither receipt nor reply grants
+  authority. Escalate refusal and expiry. Deferral cannot extend the deadline.
+- FR-008 Timestamp independent before/after measurements of allocated and available bytes on
+  the same filesystem. Separate estimate, confirmed removals, quarantine and signed free-space
+  change. Credit no same-volume move. Report uncertainty from open-deleted files, snapshots,
+  hardlinks, shared extents and concurrent writers. Never infer causality from a change.
+- FR-009 Only fresh F03 recovery after pressure can close the incident. Verify a request only
+  with independent evidence of target reduction and space gain. Claims alone prove neither.
+  Report ongoing pressure, insufficient recovery, failed delivery, expired attribution or
+  missing evidence with a concrete operator action. Keep unresolved requests visible even
+  when pressure clears.
+- FR-010 Prove all scenarios on disposable fixtures including threshold boundaries, flapping,
+  restart, replacement and symlink races, full disk and the negative cases above. Previews
+  must leave files, processes and delivery counts unchanged.
+
+### Key Entities
+
+A filesystem incident groups requests. Each request links one owner and candidate to a
+deadline, evidence, responses and measurements. Operator reports include withheld reasons.
+
+## Success Criteria
+
+### Measurable Outcomes
+
+- SC-001 All pressure traces match F03 and every unavailable source is visible (US1).
+- SC-002 Zero unauthorized sends or workload changes and at most one delivery per request
+  across the entire retry and failure matrix (US2).
+- SC-003 Every false claim stays unverified. Every timeout and refusal yields operator
+  follow-up. All closures have fresh recovery evidence (US3).
+
+## Assumptions
+
+Use a one-hour response deadline and operator-visible escalation on the next explicit check.
+No background guarantee. F05 supplies candidate safety, F06 gates worktrees and builds,
+F09 supplies attribution and F08 supplies delivery. Each remains unavailable until accepted
+and verified. No new credentials. Transport requiring an account needs separate approval.

@@ -23,6 +23,7 @@ native Spec Kit directories are listed only after they exist.
 | F09 Harness integrations: session evidence and session reporting | [#9](https://github.com/markdl-dev/agent-reaper/issues/9) | Not created | Planned | Not implemented |
 | F10 Remote and cloud monitoring providers | [#10](https://github.com/markdl-dev/agent-reaper/issues/10) | Not created | Planned | Not implemented |
 | F11 Distribution, operator docs and whole-product verification | [#11](https://github.com/markdl-dev/agent-reaper/issues/11) | Not created | Planned | Not implemented |
+| F12 Accountable disk requests | [#43](https://github.com/markdl-dev/agent-reaper/issues/43) | [005-disk-requests](../specs/005-disk-requests/) | Preview in development. Delivery depends on F05, F08 and F09, with F06 required for Git work. | Pending |
 
 Open follow-ups remain for F01 title-rewrite evidence
 ([#13](https://github.com/markdl-dev/agent-reaper/issues/13)), stdout write errors
@@ -317,13 +318,15 @@ F05, F06, F07, F08, F09, F10, F11.
 
 Apply to every slice; high-risk slices (F02, F04–F09) must include explicit tests.
 
-- CC-1 (SC-1) read-only defaults; report paths never signal, delete, fetch or push. The two
+- CC-1 (SC-1) read-only defaults; report paths never signal, delete, fetch or push. The observation
   exceptions are `watch`'s bounded maintenance of its own monitoring history (ADR 0002) and
   `serve`'s bounded write of its own owner-only dashboard token (DR-019), both under
-  constitution v1.4.0 Principle I.
-- CC-2 (SC-2/SC-3) mutation only by executing a persisted, previewed, authorized
+  constitution v1.5.0 Principle I. The separate foreground disk request exception
+  covers bounded private records and explicitly authorized review requests only.
+  Previews never send messages or write state.
+- CC-2 (SC-2/SC-3) changes to workloads or user data only by executing a persisted, previewed, authorized
   plan with revalidation; never broaden at execution.
-  The plan workflow's own bookkeeping and the two CC-1 exceptions are not plan executions
+  The plan workflow's own bookkeeping and the CC-1 exceptions are not plan executions
   (Principle II).
 - CC-3 (SC-4/T11) missing evidence or helper failure ⇒ unknown ⇒ not actionable.
 - CC-4 (SC-5) protected classes cannot be targeted; overrides named and shown.
