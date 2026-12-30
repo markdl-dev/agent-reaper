@@ -117,7 +117,9 @@ agent-reaper disk-sweep --root "$dir" --review
 ```
 
 For broader coverage, `--system` selects the root filesystem and, on macOS,
-the Data volume first. Other mounts require explicit roots. Repeat `--root`
+the Data volume first. Other mounts require explicit roots. Linux skips bind
+mounts of files and directories even on the same device. If the kernel cannot
+check mount boundaries, coverage is incomplete. Repeat `--root`
 up to 16 times in place of `--system`. Results follow argument order.
 Roots share a 10,000-entry and 10-second default budget, with depth 16.
 Avoid overlapping roots and never add volume totals across roots.
@@ -137,13 +139,16 @@ Snapshots, shared storage and open deleted files complicate accounting.
 The first check runs immediately. Repeats wait at least one minute after
 each check. Choose either `--below-bytes N` for strictly less than N available
 bytes or `--pressure warning` (includes critical) or `--pressure critical`.
+N must be positive.
 These use current capacity and built-in F03 defaults without history or
 local policy overrides. The command stays in the foreground. `watch` is unchanged.
 
 For one complete root, `--review` displays an exact report ID. Type
 `approve ID`, then `ack ID`, then `claim ID`, using the printed ID each time.
 Use `refuse ID` to stop. The local request lasts at most one hour in memory.
-The claim triggers a fresh scan even if pressure has fallen. Compare signed
+Review keeps the original directory open. A claim triggers a fresh scan even
+if pressure has fallen. If the path no longer identifies the original root,
+review stops before scanning the replacement. Compare signed
 allocation and available-space changes and the provisional free-space tier.
 A gain cannot prove removal or incident recovery. Check `disk-preview` again.
 The review stays unresolved. Nothing is sent, persisted or deleted.

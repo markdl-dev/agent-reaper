@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func tree(t *testing.T) string {
@@ -16,7 +18,9 @@ func tree(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Mkdir(d+"/.claude", 0700); err != nil {
+	// Give both groups explicit hints, independent of the host's TMPDIR.
+	d = filepath.Join(d, "build")
+	if err = os.MkdirAll(d+"/.claude", 0700); err != nil {
 		t.Fatal(err)
 	}
 	for p, data := range map[string]string{"private-name": "ordinary", ".claude/private-name": "tool"} {
@@ -107,6 +111,77 @@ func TestSweepAttributionJoin(t *testing.T) {
 	id := r.Largest[0].ID
 	r.Attribute([]Observation{{Target: id, Agent: "a", Project: "b", Session: "c", RecordProcess: "p", LiveProcess: "p", HandleTarget: id, At: r.At}})
 	if r.Largest[0].Attribution.Confidence != "corroborated" || r.Largest[1].Attribution.Confidence != "unknown" {
+		t.Fatal(r)
+	}
+}
+
+func TestSweepMountBoundary(t *testing.T) {
+	d := tree(t)
+	f, err := os.Open(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var base unix.Stat_t
+	if err := unix.Fstat(int(f.Fd()), &base); err != nil {
+		t.Fatal(err)
+	}
+	r := Inventory{Complete: true, Groups: make(map[string]int64)}
+	left := 10
+	w := walk{ctx: t.Context(), left: &left, seen: make(map[string]bool), report: &r,
+		statChild: func(fd int, name string, st *unix.Stat_t) error {
+			// Model RESOLVE_NO_XDEV on both the file and directory in tree.
+			if err := unix.Fstatat(fd, name, st, unix.AT_SYMLINK_NOFOLLOW); err != nil || st.Dev != base.Dev {
+				t.Fatalf("expected same-device fixture: %v", err)
+			}
+			return unix.EXDEV
+		},
+	}
+	w.dir(f, base, 3, "ordinary-or-unknown")
+	if r.Complete || r.Gaps["mount"] != 2 || r.Entries != 2 || r.Files != 0 || len(r.Largest) != 0 {
+		t.Fatal(r)
+	}
+}
+
+func TestSweepReviewPin(t *testing.T) {
+	d := tree(t)
+	before, pin := BeginReview(t.Context(), d, Limits{Entries: 10, Depth: 3, Budget: time.Second})
+	if pin == nil {
+		t.Fatal(before)
+	}
+	defer pin.Close()
+	var st unix.Stat_t
+	if unix.Fstat(int(pin.file.Fd()), &st) != nil || identity(st) != before.Roots[0].Identity {
+		t.Fatal("preview inode must remain open through review")
+	}
+}
+
+func TestSweepClosedReview(t *testing.T) {
+	l := Limits{Entries: 10, Depth: 3, Budget: time.Second}
+	_, pin := BeginReview(t.Context(), tree(t), l)
+	if pin == nil {
+		t.Fatal("missing pin")
+	}
+	if err := pin.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if r := pin.Remeasure(t.Context(), l).Roots[0]; r.Entries != 0 || r.Gaps["changed"] == 0 {
+		t.Fatal(r)
+	}
+}
+
+func TestSweepReviewMountReplacement(t *testing.T) {
+	l := Limits{Entries: 10, Depth: 3, Budget: time.Second}
+	_, pin := BeginReview(t.Context(), tree(t), l)
+	if pin == nil {
+		t.Fatal("missing pin")
+	}
+	defer pin.Close()
+	// Model a bind mount of the original directory at the same path.
+	// Only the mount ID differs. Device and inode still match.
+	pin.key.mount++
+	r := pin.Remeasure(t.Context(), l).Roots[0]
+	if r.Gaps["changed"] == 0 || r.CapacityKnown || r.Entries != 0 {
 		t.Fatal(r)
 	}
 }

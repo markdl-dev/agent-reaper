@@ -35,12 +35,15 @@ never hide that F03 discarded stale state.
 [--review] [--json]`
 
 Use physical absolute paths. System scope starts at / on Linux and at
-/System/Volumes/Data then / on macOS. Stay on each root device. Skip
-symlinks, special files, reserved trees and device crossings. Scope limits
+/System/Volumes/Data then / on macOS. Stay within each root mount. Skip
+symlinks, special files, reserved trees and nested mounts, including Linux
+bind mounts of files and directories. Linux requires statx mount IDs and
+openat2 with RESOLVE_NO_XDEV. Missing support makes coverage incomplete. Scope limits
 follow data-model.md Sweep.bounds. Default depth 16, budget 10s, entries
 10000. The first sample runs immediately. Wait at least 1m between samples,
 up to 1440 total. Triggers check current available bytes or default F03 free
-tier before walking. A skipped walk has incomplete coverage.
+tier before walking. An explicit --below-bytes must be positive. Zero is a
+usage error. A skipped walk has incomplete coverage.
 
 Text is default. JSON emits one object per line. Inventory events carry
 report.roots in input order. Check capacity_known before interpreting
@@ -51,6 +54,9 @@ Review requires one explicit root and one complete scan. The preview prints
 the SHA-256 ID of the timestamped report. Enter one newline-terminated verb,
 space and full ID per prompt. approve → requested, ack → acknowledged,
 claim → completion-claimed → unresolved with independent comparison.
+Keep the preview directory open through review to prevent inode reuse.
+Check the reopened directory against the original mount, device and inode
+before reading capacity or entries. Refuse a replacement without scanning it.
 refuse ends the review. Input expires after one hour. No transport or store.
 comparison.verified stays false. The free-space tier is a fresh observation
 without history. Exit 0 for a report or completed comparison, 1 on timeout

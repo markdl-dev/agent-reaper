@@ -21,7 +21,16 @@ func TestDiskSweep(t *testing.T) {
 	if err = os.WriteFile(d+"/private-name", []byte("fixture"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{}, {"--root", d, "--entries", "10001"}, {"--root", d, "--interval", "1ms"}, {"--root", "private-name"}, {"--system", "--root", d}, {"--root", d, "--approve"}} {
+	for _, args := range [][]string{
+		{},
+		{"--root", d, "--below-bytes", "0"},
+		{"--root", d, "--below-bytes=0", "--pressure", "warning"},
+		{"--root", d, "--entries", "10001"},
+		{"--root", d, "--interval", "1ms"},
+		{"--root", "private-name"},
+		{"--system", "--root", d},
+		{"--root", d, "--approve"},
+	} {
 		var b bytes.Buffer
 		if Main(append([]string{"disk-sweep"}, args...), &b, &b) != ExitUsage || strings.Contains(b.String(), "private-name") {
 			t.Fatal(b.String())
@@ -42,7 +51,11 @@ func TestDiskReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, reply := range []string{"approve", "wrong", "claim"} {
+	d = filepath.Join(d, "root")
+	if err := os.Mkdir(d, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, reply := range []string{"approve", "wrong", "claim", "replace"} {
 		in, send := io.Pipe()
 		out, read := io.Pipe()
 		done := make(chan int, 1)
@@ -55,7 +68,20 @@ func TestDiskReview(t *testing.T) {
 		if err := dec.Decode(&m); err != nil || m.ID == "" {
 			t.Fatal(m, err)
 		}
-		go func() { defer send.Close(); fmt.Fprintf(send, "%s %s\nack %s\nclaim %s\n", reply, m.ID, m.ID, m.ID) }()
+		verb := reply
+		if reply == "replace" {
+			verb = "approve"
+			if err := os.Rename(d, d+".original"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(d, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(d+"/outside", []byte("outside"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		go func() { defer send.Close(); fmt.Fprintf(send, "%s %s\nack %s\nclaim %s\n", verb, m.ID, m.ID, m.ID) }()
 		var states []string
 		for {
 			var s sweepEvent
@@ -65,12 +91,22 @@ func TestDiskReview(t *testing.T) {
 			if s.Stage == "unresolved" && reply == "approve" && (s.Comparison == nil || s.Comparison.Verified || !s.Comparison.Comparable || s.Report == nil) {
 				t.Fatal("false claim")
 			}
+			if reply == "replace" && s.Stage == "unresolved" {
+				r := s.Report.Roots[0]
+				if s.Comparison.Comparable || r.Complete || r.Entries != 0 || r.CapacityKnown || r.Identity != "" || r.Gaps["changed"] == 0 {
+					t.Errorf("replacement observed: %+v", r)
+				}
+			}
 			states = append(states, s.Stage)
 		}
 		code := <-done
 		in.Close()
-		if reply == "approve" {
-			if code != 0 || strings.Join(states, ",") != "requested,acknowledged,completion-claimed,unresolved" {
+		if reply == "approve" || reply == "replace" {
+			want := ExitOK
+			if reply == "replace" {
+				want = ExitRefused
+			}
+			if code != want || strings.Join(states, ",") != "requested,acknowledged,completion-claimed,unresolved" {
 				t.Fatal(code, states)
 			}
 		} else if code != ExitRefused {

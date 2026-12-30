@@ -68,31 +68,83 @@ func (r *Inventory) gap(reason string) {
 // Sweep returns on budget expiry even if a filesystem syscall stalls.
 // A timed-out caller must stop polling, so workers never pile up.
 func Sweep(parent context.Context, roots []string, l Limits) Snapshot {
+	s, _ := sweep(parent, roots, l, nil, false)
+	return s
+}
+
+type rootKey struct {
+	id    string
+	mount uint64
+}
+
+// ReviewRoot keeps the preview inode allocated until the caller closes it.
+type ReviewRoot struct {
+	file *os.File
+	path string
+	key  rootKey
+}
+
+func (p *ReviewRoot) Close() error { return p.file.Close() }
+
+// BeginReview returns a pin only for a complete preview. The caller must close it.
+func BeginReview(ctx context.Context, path string, l Limits) (Snapshot, *ReviewRoot) {
+	return sweep(ctx, []string{path}, l, nil, true)
+}
+
+func (p *ReviewRoot) Remeasure(ctx context.Context, l Limits) Snapshot {
+	l.Pressure = ""
+	l.BelowBytes = 0
+	s, _ := sweep(ctx, []string{p.path}, l, p, false)
+	return s
+}
+
+func sweep(parent context.Context, roots []string, l Limits, expected *ReviewRoot, review bool) (Snapshot, *ReviewRoot) {
 	if !l.Valid() || len(roots) == 0 || len(roots) > 16 {
-		return Snapshot{Roots: []Inventory{{Gaps: map[string]int{"invalid_scope": 1}}}}
+		return Snapshot{Roots: []Inventory{{Gaps: map[string]int{"invalid_scope": 1}}}}, nil
 	}
 	ctx, cancel := context.WithTimeout(parent, l.Budget)
 	defer cancel()
-	done := make(chan Snapshot, 1)
+	// Transfer ownership only if the caller is still waiting.
+	type result struct {
+		s   Snapshot
+		pin *ReviewRoot
+	}
+	done := make(chan result)
 	go func() {
 		var s Snapshot
+		var pin *ReviewRoot
+		if review {
+			pin = &ReviewRoot{path: roots[0]}
+		}
 		left := l.Entries
 		for _, root := range roots {
 			if ctx.Err() != nil {
 				return
 			}
-			r := inventory(ctx, root, l, &left)
+			r := inventory(ctx, root, l, &left, expected, pin)
 			r.At = time.Now().UTC()
 			r.Attribute(nil)
 			r.Advice = recommend(r)
 			s.Roots = append(s.Roots, r)
 		}
-		done <- s
+		if pin != nil && pin.file == nil {
+			pin = nil
+		}
+		select {
+		case done <- result{s, pin}:
+		case <-ctx.Done():
+			if pin != nil {
+				pin.Close()
+			}
+		}
 	}()
 	select {
-	case s := <-done:
+	case res := <-done:
 		if ctx.Err() == nil {
-			return s
+			return res.s, res.pin
+		}
+		if res.pin != nil {
+			res.pin.Close()
 		}
 	case <-ctx.Done():
 	}
@@ -100,7 +152,7 @@ func Sweep(parent context.Context, roots []string, l Limits) Snapshot {
 	for range roots {
 		s.Roots = append(s.Roots, Inventory{Gaps: map[string]int{"timeout_or_cancel": 1}, Advice: "stop and retry with narrower scope"})
 	}
-	return s
+	return s, nil
 }
 
 const directoryFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC | unix.O_NONBLOCK
@@ -127,7 +179,7 @@ func openRoot(path string) (int, error) {
 
 func identity(st unix.Stat_t) string { return fmt.Sprintf("%x-%x", uint64(st.Dev), st.Ino) }
 
-func inventory(ctx context.Context, path string, l Limits, left *int) Inventory {
+func inventory(ctx context.Context, path string, l Limits, left *int, expected, pin *ReviewRoot) Inventory {
 	var r Inventory
 	kind := "ordinary-or-unknown"
 	for _, part := range strings.Split(path, "/") {
@@ -143,14 +195,32 @@ func inventory(ctx context.Context, path string, l Limits, left *int) Inventory 
 		return r
 	}
 	f := os.NewFile(uintptr(fd), "root")
-	defer f.Close()
+	defer func() {
+		if pin == nil || pin.file == nil {
+			f.Close()
+		}
+	}()
 	var st unix.Stat_t
 	var fs unix.Statfs_t
 	if unix.Fstat(fd, &st) != nil {
 		r.gap("identity")
 		return r
 	}
-	r.Identity = identity(st)
+	mount, err := mountID(fd, st)
+	if err != nil {
+		r.gap("mount")
+		return r
+	}
+	key := rootKey{identity(st), mount}
+	if expected != nil {
+		// The preview descriptor must still be live after reopening the
+		// path. From here the new descriptor pins the validated object.
+		if _, err := expected.file.Stat(); err != nil || key != expected.key {
+			r.gap("changed")
+			return r
+		}
+	}
+	r.Identity = key.id
 	if unix.Fstatfs(fd, &fs) != nil || fs.Bsize <= 0 || fs.Blocks == 0 || fs.Bfree > fs.Blocks || fs.Bavail > fs.Bfree || uint64(fs.Blocks) > math.MaxInt64/uint64(fs.Bsize) {
 		r.gap("capacity")
 		return r
@@ -165,7 +235,7 @@ func inventory(ctx context.Context, path string, l Limits, left *int) Inventory 
 	}
 	r.Complete = true
 	r.Groups = make(map[string]int64)
-	w := walk{ctx: ctx, left: left, seen: make(map[string]bool), report: &r}
+	w := walk{statChild: statChild, ctx: ctx, left: left, seen: make(map[string]bool), report: &r}
 	w.dir(f, st, l.Depth, kind)
 	// A rename or replacement must invalidate comparisons.
 	check, err := openRoot(path)
@@ -175,16 +245,30 @@ func inventory(ctx context.Context, path string, l Limits, left *int) Inventory 
 		defer unix.Close(check)
 		if unix.Fstat(check, &st) != nil || identity(st) != r.Identity {
 			r.gap("changed")
+		} else if m, err := mountID(check, st); err != nil || m != key.mount {
+			r.gap("changed")
 		}
+	}
+	if pin != nil && r.Complete {
+		pin.file, pin.key = f, key
 	}
 	return r
 }
 
+func (r *Inventory) childError(err error) {
+	if err == unix.EXDEV {
+		r.gap("mount")
+	} else {
+		r.gap("unreadable")
+	}
+}
+
 type walk struct {
-	ctx    context.Context
-	left   *int
-	seen   map[string]bool
-	report *Inventory
+	statChild func(int, string, *unix.Stat_t) error
+	ctx       context.Context
+	left      *int
+	seen      map[string]bool
+	report    *Inventory
 }
 
 func group(parent, name string) string {
@@ -225,8 +309,8 @@ func (w *walk) dir(f *os.File, base unix.Stat_t, depth int, kind string) {
 		r.Entries++
 		name := names[0]
 		var st unix.Stat_t
-		if unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
-			r.gap("unreadable")
+		if err := w.statChild(fd, name, &st); err != nil {
+			r.childError(err)
 			continue
 		}
 		if st.Dev != base.Dev {
@@ -247,9 +331,9 @@ func (w *walk) dir(f *os.File, base unix.Stat_t, depth int, kind string) {
 				r.gap("depth")
 				continue
 			}
-			child, e := unix.Openat(fd, name, directoryFlags, 0)
+			child, e := openChild(fd, name, directoryFlags)
 			if e != nil {
-				r.gap("unreadable")
+				r.childError(e)
 				continue
 			}
 			var actual unix.Stat_t

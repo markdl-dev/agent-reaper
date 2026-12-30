@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -24,7 +25,7 @@ const sweepHelp = `disk-sweep (--root ABSOLUTE_DIRECTORY ... | --system) [--json
   --depth 16        maximum depth (1..64)
   --budget 10s      time per scan (maximum 60s)
   --pressure LEVEL  walk on F03 default warning or critical pressure
-  --below-bytes N   walk only where available bytes are below N
+  --below-bytes N   walk only where available bytes are below N (N > 0)
   --interval 1h --count 2   repeat in foreground (minimum 1m, maximum 1440 checks)
   --review          interactive local review of one root, once
 No owner contact, deletion, authenticated replies or incident closure.
@@ -97,7 +98,14 @@ func sweepCommand(args []string, in io.Reader, out, errOut io.Writer, wait func(
 	fs.IntVar(&limits.Depth, "depth", 16, "")
 	fs.IntVar(&limits.Entries, "entries", 10000, "")
 	fs.DurationVar(&limits.Budget, "budget", 10*time.Second, "")
-	fs.Int64Var(&limits.BelowBytes, "below-bytes", 0, "")
+	fs.Func("below-bytes", "", func(s string) error {
+		n, err := strconv.ParseInt(s, 0, 64)
+		if err != nil || n <= 0 {
+			return fmt.Errorf("expected positive bytes")
+		}
+		limits.BelowBytes = n
+		return nil
+	})
 	system := fs.Bool("system", false, "")
 	machine := fs.Bool("json", false, "")
 	review := fs.Bool("review", false, "")
@@ -133,10 +141,17 @@ func sweepCommand(args []string, in io.Reader, out, errOut io.Writer, wait func(
 		if i > 0 && !wait(ctx, *interval) {
 			return ExitOK
 		}
-		s := hygiene.Sweep(ctx, roots, limits)
+		var s hygiene.Snapshot
+		var pin *hygiene.ReviewRoot
+		if *review {
+			s, pin = hygiene.BeginReview(ctx, roots[0], limits)
+		} else {
+			s = hygiene.Sweep(ctx, roots, limits)
+		}
 		e := sweepEvent{Stage: "inventory", Report: &s, Action: "Operator only. F05/F06 safety, F09 attribution and F08 delivery unavailable. No cleanup authorized."}
-		if *review && s.Roots[0].Complete {
-			return localReview(ctx, in, emit, e, roots, limits)
+		if pin != nil {
+			defer pin.Close()
+			return localReview(ctx, in, emit, e, pin, limits)
 		}
 		if !emit(e) {
 			return ExitRuntime
@@ -153,7 +168,7 @@ func sweepCommand(args []string, in io.Reader, out, errOut io.Writer, wait func(
 
 // localReview has no transport. Its input belongs to the local operator and
 // never enters the authenticated Request.Accept state machine.
-func localReview(ctx context.Context, in io.Reader, emit func(sweepEvent) bool, e sweepEvent, roots []string, l hygiene.Limits) int {
+func localReview(ctx context.Context, in io.Reader, emit func(sweepEvent) bool, e sweepEvent, pin *hygiene.ReviewRoot, l hygiene.Limits) int {
 	before := e.Report.Roots[0]
 	deadline := before.At.Add(time.Hour)
 	ctx, cancel := context.WithDeadline(ctx, deadline)
@@ -208,9 +223,7 @@ func localReview(ctx context.Context, in io.Reader, emit func(sweepEvent) bool, 
 			return ExitRuntime
 		}
 	}
-	l.Pressure = ""
-	l.BelowBytes = 0
-	after := hygiene.Sweep(ctx, roots, l)
+	after := pin.Remeasure(ctx, l)
 	comparison := hygiene.Compare(before, after.Roots[0])
 	event.Report = &after
 	event.Comparison = &comparison

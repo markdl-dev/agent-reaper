@@ -48,100 +48,26 @@ fields from a peer. No production send, pending incident store or deletion path 
 
 ## Controller evidence
 
-The controller reported a full native pass of `go test -race -count=1 ./...`
-including the corrected state fixture (DR-025) and the 386-second end-to-end
-package. This pass preceded the third review changes. Native rerun of the
-affected race tests for hygiene, CLI, monitor and state passed on the revised tree.
-Formatting, native vet, Staticcheck and all three cross builds and cross-vet passed.
-Exact-head CI remains pending. The worker did not repeat
-the full suite.
+Vet, staticcheck and all three cross-builds passed. The full race suite failed
+in TestSweepCoverage. The fixture fix is described below.
 
-The controller applied the canonical helper changes and verified doctor, text and
-JSON preview, unchanged state and rejection of missing state-directory arguments.
-Evidence survived helper cleanup. This run preceded the second review fixes.
+## Independent review fixes
 
-## Delivery correction and regression evidence
-
-Critical-to-warning recovery resets the F03 tier start time. Following that
-timestamp can miss the original volume even if every available reading since
-the downgrade agrees. DR-026 moves persistence and device lineage verification
-to C. Earlier window, boundary and device inference tests concerned a retired
-evaluator. The native and helper results above predate this change.
-
-TestPreviewNeverVerifiesPressure failed against the earlier preview. It now
-checks both output formats on missing history, uninterrupted pressure, a healthy
-remount and a replacement at 16% free. The last trace preserves the downgrade
-and subsequent warning while reporting current available bytes. No trace
-emits a sustained flag or per-volume history verdict. All explicitly mark tiers
-provisional and persistence and lineage checks unavailable.
-
-TestPreviewTrace and TestPreviewRestartAndRecovery retain threshold, cooldown,
-hysteresis, time-to-full and recovery coverage. TestPreviewSimultaneousTransitions
-and TestPreviewSuppressedTierAcrossAvailability check event order and independent
-suppression. TestDiskPreview checks both CLI formats and unchanged fixture home.
-
-Focused race tests passed for internal/hygiene, internal/alert, test/lint, CLI
-TestDiskPreview and monitor tests matching Test(Observe|Recorder|FillRate|NotFilling|FSTargets|FutureDated).
-Formatting, go vet ./..., git diff --check and CGO-disabled builds for darwin/arm64,
-darwin/amd64 and linux/amd64 passed. No new full sandbox suite was run.
-
-## Increment gate
-
-The revised verification recipe needs application and live verification against
-the provisional schema. No provider, transport, incident store or cleanup is
-enabled. T008–T015 retain integration and aggregate acceptance. Keep issue 43 open.
-
-## Combined history degradation
-
-TestPreviewCombinedHistoryDegradation covers stale history together with skipped,
-damaged and in-progress records. Text and JSON retain both degradation flags;
-the summary prioritizes staleness. These flags describe sample quality only,
-not device lineage or incident continuity. Full native race verification passed
-before this small display change; affected race tests must pass on the final head,
-and the PR must supply the independent full review and exact-head CI receipts.
-
-## E — Local extension evidence, 2026-12-30
-
-Source version 0.1.0-alpha.3 on feat/43-system-sweep, unstaged.
-Used the installed Claude 1.4.5 phase instructions in direct mode without
-runs or hooks. Used paths-only resolution and manual prerequisite checks
-to avoid writing feature.json or replacing existing artifacts. The two
-checklists still pass 16/16 and 8/8. Analysis covered FR-001–014, with
-Sweep.bounds, Attribution.sources and Review.id mapped to T016–018.
-T012–015 track existing gaps in T008–011. Local acknowledgement is separate
-from authenticated recipient evidence. No new authority or dependency.
-
-- TestSweepCoverage, TestSweepProtectedAndBounded and TestSweepTriggers
-  cover mixed usage, privacy, hard links, ancestor links, protected trees,
-  shared budgets, cancellation, timeout and F03 warning and critical tiers.
-- TestSweepEvidence and TestSweepAttributionJoin exercise corroboration and
-  ambiguity. TestSweepReviewDecisions links fixture observations to the existing
-  authorization, ordered acknowledgement, claim and independent assessment
-  decisions. Only synthetic evidence exercises the positive owner path.
-- TestDiskSweep, TestDiskPeriodic and TestDiskReview cover CLI validation,
-  skipped traversal, repeats, refusal, claims and rescan. TestSweepComparison
-  and TestSweepPressureRecheck cover changed identities, gaps, signed deltas,
-  partial recovery and unconfirmed gains.
-- Built the CLI with make build and VERSION from this tree. Used only a fresh
-  disposable directory with two regular files. Text and JSON hid names and
-  paths. JSON showed two groups and 12 logical bytes. One entry forced partial
-  coverage. A wrong approval ID exited 5. Exact approval, acknowledgement and
-  claim produced a second observation with zero allocation change and an
-  unresolved result. File listing, inode, size and modification times matched.
-
-Formatting, git diff --check, go vet ./..., staticcheck v0.7.0 ./... built
-from the cached module, and CGO-disabled builds for darwin/arm64, darwin/amd64
-and linux/amd64 passed. Used disposable build and analysis caches offline.
-Race tests passed for internal alert, audit, classify, history, hygiene, paths,
-plan, policy, redact, report, state and test/lint. CLI and monitor race tests
-passed with the following filter.
+Focused race tests passed on darwin/arm64 with disposable fixtures.
 
 ```sh
-go test -race -count=1 ./internal/cli ./internal/monitor -run '^Test(Disk|Observe|Recorder|FillRate|NotFilling|FSTargets|FutureDated)'
+go test -mod=readonly -race -count=1 ./internal/hygiene ./internal/cli -run '^Test(Sweep|Disk(Sweep|Periodic|Review))'
 ```
 
-Full go test -race ./... was excluded because the collector integration tests,
-testfixture and e2e paths enumerate real processes and TestCollectRealHostSmoke
-samples the host. No live system sweep, provider integration, durable workflow,
-incident closure, independent review or CI evidence. SC-004 has local fixture
-evidence only. Keep T019, C and D open.
+- TestSweepMountBoundary simulates EXDEV for a same-device directory and file.
+  Neither contributes file data. No live mounts were created or scanned.
+- TestSweepReviewPin, TestSweepClosedReview and TestSweepReviewMountReplacement
+  cover descriptor lifetime and a simulated mount change with matching device
+  and inode. TestDiskReview replaces the directory after preview and checks
+  that the claim exposes no replacement capacity, identity or entries.
+- TestDiskSweep rejects explicit zero with and without a pressure trigger.
+  The coverage fixture supplies its own category hints so a temporary
+  directory under an agent directory cannot merge both groups.
+
+Full gates for these changes remain with the controller. The focused run
+did not exercise Linux kernel mount enforcement.
