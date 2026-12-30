@@ -76,8 +76,7 @@ Usage:
   agent-reaper doctor [--json]
   agent-reaper status [--json]
   agent-reaper disk-preview [--json]
-  agent-reaper disk-sweep (--root <absolute-dir> ... | --system) [--json] [--review]
-      [--entries <n>] [--depth <n>] [--budget <dur>] [--below-bytes <n>] [--interval <dur> --count <n>]
+  agent-reaper ` + sweepUsage + `
   agent-reaper watch [--interval <dur>] [--count <n>] [--json]
   agent-reaper plan [--only <pid>[,<pid>...]] [--runaway <pid>[,<pid>...]] [--json]
   agent-reaper plan --escalate <plan-id> [--json]
@@ -99,7 +98,7 @@ Only apply signals processes, and only the revalidated members of one previewed 
 authorized by its id and full digest: a cleanup plan gets graceful stop requests (SIGTERM);
 forced termination (SIGKILL) happens only when applying a separately created and authorized
 escalation plan (plan --escalate) for survivors. scan,
-explain, doctor, status, disk-preview, plan list, plan show and audit change nothing; plan writes only its own
+explain, doctor, status, disk-preview, disk-sweep, plan list, plan show and audit change nothing; plan writes only its own
 plan file and audit records; watch (foreground) only appends its own monitoring history and
 prunes its own expired history segments in the state directory. Cleanup categories default to report mode (see the [cleanup] policy).
 serve (foreground) starts a read-only dashboard on loopback (default 127.0.0.1:7341) or this

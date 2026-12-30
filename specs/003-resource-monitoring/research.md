@@ -74,7 +74,8 @@ column.
 **Decision**:
 
 - `unix.Statfs` on each monitored path:
-  - total = `Blocks × Bsize`, free = `Bfree × Bsize`, available = `Bavail × Bsize`;
+  - multiply `Blocks`, `Bfree` and `Bavail` by `Frsize` on Linux or `Bsize` on macOS
+    to obtain total, free and available bytes respectively,
   - free share = available / total;
   - the key is fsid plus mount-on name;
   - the default path is the invoking user's home.

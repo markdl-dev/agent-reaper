@@ -143,11 +143,14 @@ Snapshots, shared storage and open deleted files complicate accounting.
 The first check runs immediately. Repeats wait at least one minute after
 each check. Choose either `--below-bytes N` for strictly less than N available
 bytes or `--pressure warning` (includes critical) or `--pressure critical`.
-N must be positive.
-These use current capacity and built-in F03 defaults without history or
-local policy overrides. The command stays in the foreground. `watch` is unchanged.
+N must be positive. Every `--pressure` value must be valid, even if a later
+flag overrides it. Both triggers use current capacity. Pressure uses built-in
+F03 defaults without history or local policy overrides. The command stays in
+the foreground. `watch` is unchanged.
 
-For one complete root, `--review` displays an exact report ID. Type
+Use `--review` with one explicit `--root` and a single scan. It cannot be
+combined with `--system` or repeated scans. After a complete scan, the
+command displays an exact report ID. Type
 `approve ID`, then `ack ID`, then `claim ID`, using the printed ID each time.
 Use `refuse ID` to stop. The local request lasts at most one hour in memory.
 Review keeps the original directory open. A claim triggers a fresh scan even

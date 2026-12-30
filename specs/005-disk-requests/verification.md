@@ -72,8 +72,12 @@ go test -mod=readonly -race -count=1 ./internal/hygiene ./internal/cli -run '^Te
   and inode. TestDiskReview replaces the directory after preview and checks
   that the claim exposes no replacement capacity, identity or entries.
 - TestDiskSweep rejects explicit zero with and without a pressure trigger.
-- TestDiskSweepEmptyPressure checks that `--pressure=` returns a usage error
-  with no inventory output, including after a valid level or with a byte threshold.
+- TestDiskSweepInvalidPressure checks that empty or unknown levels cause a
+  usage error without inventory output, even when followed by a valid level.
+- TestDiskSweepUsage checks both help screens for the trigger choices and
+  the requirement to review one explicit root.
+- On Linux, TestSweepFragmentSize uses different fragment and I/O sizes to
+  check capacity, the byte trigger, missing units and overflow.
 - TestDiskReviewWrongID checks approval, acknowledgment and claim separately.
   A mismatched ID stops review at that step with exit 5 and no remeasurement.
 - TestDiskReviewDeadline uses a virtual clock to expire each prompt exactly

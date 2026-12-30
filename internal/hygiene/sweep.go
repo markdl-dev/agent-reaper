@@ -222,15 +222,10 @@ func inventory(ctx context.Context, path string, l Limits, left *int, expected, 
 		}
 	}
 	r.Identity = key.id
-	if unix.Fstatfs(fd, &fs) != nil || fs.Bsize <= 0 || fs.Blocks == 0 || fs.Bfree > fs.Blocks || fs.Bavail > fs.Bfree || uint64(fs.Blocks) > math.MaxInt64/uint64(fs.Bsize) {
+	if unix.Fstatfs(fd, &fs) != nil || !r.setCapacity(fs) {
 		r.gap("capacity")
 		return r
 	}
-	r.CapacityAt = time.Now().UTC()
-	r.CapacityKnown = true
-	r.Total = int64(fs.Blocks) * int64(fs.Bsize)
-	r.Available = int64(fs.Bavail) * int64(fs.Bsize)
-	r.Used = int64(fs.Blocks-fs.Bfree) * int64(fs.Bsize)
 	if !r.trigger(l) {
 		r.gap("threshold_not_met")
 		return r
@@ -390,6 +385,19 @@ func (w *walk) file(st unix.Stat_t, k string) {
 	if len(r.Largest) > 10 {
 		r.Largest = r.Largest[:10]
 	}
+}
+
+func (r *Inventory) setCapacity(fs unix.Statfs_t) bool {
+	info, err := monitor.StatfsCapacity(fs)
+	if err != nil || info.Total > math.MaxInt64 {
+		return false
+	}
+	r.CapacityAt = time.Now().UTC()
+	r.CapacityKnown = true
+	r.Total = int64(info.Total)
+	r.Available = int64(info.Avail)
+	r.Used = int64(info.Total - info.Free)
+	return true
 }
 
 // Use a fresh F03 observation for scheduling only. Never inherit a prior

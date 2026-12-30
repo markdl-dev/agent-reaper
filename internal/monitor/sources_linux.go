@@ -23,21 +23,18 @@ func DefaultSources() Sources {
 		SysctlUint64: func(string) (uint64, error) { return 0, unsupported },
 		SysctlUint32: func(string) (uint32, error) { return 0, unsupported },
 		Helper:       proc.RunTrustedHelper,
-		Statfs: func(path string) (FSInfo, error) {
-			var st unix.Statfs_t
-			if err := unix.Statfs(path, &st); err != nil {
-				return FSInfo{}, err
-			}
-			bs := uint64(st.Bsize)
-			var ps unix.Stat_t
-			if err := unix.Stat(path, &ps); err != nil {
-				return FSInfo{}, err
-			}
-			return FSInfo{Total: st.Blocks * bs, Free: st.Bfree * bs, Avail: st.Bavail * bs, Dev: uint64(ps.Dev)}, nil
-		},
-		ReadFile: os.ReadFile,
-		Sleep:    sleepCtx,
-		Now:      time.Now,
-		CPUs:     runtime.NumCPU,
+		Statfs:       statfs,
+		ReadFile:     os.ReadFile,
+		Sleep:        sleepCtx,
+		Now:          time.Now,
+		CPUs:         runtime.NumCPU,
 	}
+}
+
+func accountingUnit(fs unix.Statfs_t) uint64 {
+	// Linux counts fragments. Bsize describes preferred I/O size.
+	if fs.Frsize <= 0 {
+		return 0
+	}
+	return uint64(fs.Frsize)
 }

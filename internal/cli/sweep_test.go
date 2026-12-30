@@ -95,15 +95,52 @@ func checkSweepTree(t *testing.T, base string) func() {
 	}
 }
 
-func TestDiskSweepEmptyPressure(t *testing.T) {
+func TestDiskSweepUsage(t *testing.T) {
+	for _, args := range [][]string{{"--help"}, {"disk-sweep", "--help"}} {
+		var out bytes.Buffer
+		if Main(args, &out, io.Discard) != ExitOK {
+			t.Fatalf("help failed for %v", args)
+		}
+		for _, want := range []string{
+			"--below-bytes <n> | --pressure (warning | critical)",
+			"--review requires one explicit --root and cannot be combined with --system",
+		} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("%v missing %q", args, want)
+			}
+		}
+	}
+}
+
+func TestDiskSweepInvalidPressure(t *testing.T) {
 	d := sweepFixture(t)
 	check := checkSweepTree(t, filepath.Dir(d))
 	defer check()
-	for _, flags := range [][]string{{"--pressure="}, {"--pressure=warning", "--pressure="}, {"--pressure=", "--below-bytes=1"}} {
+	for _, flags := range [][]string{
+		{"--pressure="},
+		{"--pressure=warning", "--pressure="},
+		{"--pressure=", "--below-bytes=1"},
+		{"--pressure=unknown", "--pressure=warning"},
+		{"--pressure", "WARNING", "--pressure", "critical"},
+		{"--pressure=warning", "--pressure=bad", "--pressure=critical"},
+		{"--pressure=critical", "--below-bytes=1"},
+	} {
 		var out bytes.Buffer
 		args := append([]string{"--root", d, "--json"}, flags...)
 		if code := runSweep(args, nil, &out, io.Discard); code != ExitUsage || out.Len() != 0 {
 			t.Errorf("%v: exit %d, wrote %d bytes", flags, code, out.Len())
+		}
+	}
+}
+
+func TestDiskSweepValidPressure(t *testing.T) {
+	root := sweepFixture(t)
+	defer checkSweepTree(t, filepath.Dir(root))()
+	for _, level := range []string{"warning", "critical"} {
+		var out bytes.Buffer
+		args := []string{"--root", root, "--json", "--pressure", level}
+		if code := runSweep(args, nil, &out, io.Discard); code != ExitOK || !json.Valid(out.Bytes()) {
+			t.Errorf("%s: exit %d, output %q", level, code, out.String())
 		}
 	}
 }

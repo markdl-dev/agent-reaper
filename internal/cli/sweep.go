@@ -20,11 +20,18 @@ import (
 	"github.com/markdl-dev/agent-reaper/internal/hygiene"
 )
 
-const sweepHelp = `disk-sweep (--root ABSOLUTE_DIRECTORY ... | --system) [--json]
+const sweepUsage = `disk-sweep (--root <absolute-dir> ... | --system) [--json]
+      [--entries <n>] [--depth <n>] [--budget <dur>]
+      [--below-bytes <n> | --pressure (warning | critical)]
+      [--interval <dur> --count <n> | --review]
+      --review requires one explicit --root and cannot be combined with --system.`
+
+const sweepHelp = sweepUsage + `
+
   --entries 10000   total traversal budget (1..10000)
   --depth 16        maximum depth (1..64)
   --budget 10s      time per scan and separately per inventory write (maximum 60s)
-  --pressure LEVEL  walk on F03 default warning or critical pressure
+  --pressure LEVEL  warning includes critical, critical selects only critical
   --below-bytes N   walk only where available bytes are below N (N > 0)
   --interval 1h --count 2   repeat in foreground (minimum 1m, maximum 1440 checks)
   --review          interactive local review of one root, once
@@ -97,8 +104,8 @@ func sweepCommand(ctx context.Context, args []string, in io.Reader, out, errOut 
 	})
 	var limits hygiene.Limits
 	fs.Func("pressure", "", func(s string) error {
-		if s == "" {
-			return fmt.Errorf("expected pressure level")
+		if s != "warning" && s != "critical" {
+			return fmt.Errorf("expected warning or critical")
 		}
 		limits.Pressure = s
 		return nil

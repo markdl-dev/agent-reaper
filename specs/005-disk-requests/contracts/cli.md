@@ -31,8 +31,8 @@ never hide that F03 discarded stale state.
 ## Increment E
 
 `disk-sweep (--system | --root PATH ...) [--entries N] [--depth N] [--budget D]
-[--below-bytes N | --pressure warning|critical] [--interval D --count N]
-[--review] [--json]`
+[--below-bytes N | --pressure (warning | critical)]
+[--interval D --count N | --review] [--json]`
 
 Use physical absolute paths. System scope starts at / on Linux and at
 /System/Volumes/Data then / on macOS. Stay within each root mount. Skip
@@ -42,8 +42,9 @@ openat2 with RESOLVE_NO_XDEV. Missing support makes coverage incomplete. Scope l
 follow data-model.md Sweep.bounds. Default depth 16, budget 10s, entries
 10000. The first sample runs immediately. Wait at least 1m between samples,
 up to 1440 total. Triggers check current available bytes or default F03 free
-tier before walking. An explicit --below-bytes must be positive. Zero is a
-usage error. A skipped walk has incomplete coverage.
+tier before walking. Each `--below-bytes` value must be positive. Each
+`--pressure` value must be `warning` or `critical`. An invalid value causes a
+usage error even if a later value is valid. A skipped walk has incomplete coverage.
 
 Text is default. JSON emits one object per line. Inventory events carry
 report.roots in input order. Check capacity_known before interpreting
@@ -57,7 +58,8 @@ termination stops the wait for output, including the first review prompt.
 A blocked write can leave a partial event. The command starts no further
 writes or scans after output failure.
 
-Review requires one explicit root and one complete scan. The preview prints
+Review requires one explicit `--root` and one complete scan. It cannot be
+combined with `--system` or repeated scans. The preview prints
 the SHA-256 ID of the timestamped report. Enter one newline-terminated verb,
 space and full ID per prompt. approve → requested, ack → acknowledged,
 claim → completion-claimed → unresolved with independent comparison.
