@@ -179,4 +179,11 @@ the 100,003-file walk and CLI restart. All filesystem fixtures were disposable.
   compares against the last completed pass.
 - UnstableErrors checks both permission and I/O errors on a changed page.
 
+TestIncrementalExhaustedRollback reproduced a skip added to a completed
+pass on 688b571, both after a final root timeout and on cancellation
+before the turn. After the fix, both cases report one skip and one
+timeout for the call. The completed pass and single-root checkpoint
+stay unchanged. FinalTimeout also checks that rollback preserves a
+partial checkpoint. The focused race command above passed on darwin/arm64.
+
 The full race suite, CI and independent review remain open.

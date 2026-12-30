@@ -445,7 +445,6 @@ func (r *SliceRoot) finish(c *cursor) {
 		r.Skipped += count
 	}
 	if c.Started != 0 {
-		c.Totals.Skipped += int64(r.Skipped)
 		r.History = Pass{totals: c.Totals, Started: time.Unix(0, c.Started).UTC(), Exhausted: r.Pending == 0}
 		r.History.Compared = r.History.Exhausted && c.Previous != ([32]byte{})
 		r.History.Changed = r.History.Compared && c.Previous != c.Digest
@@ -640,6 +639,10 @@ func (ops sliceOps) scan(ctx context.Context, path string, o SliceOptions, share
 	c.Totals.Files += int64(r.Files)
 	c.Totals.Logical += r.Logical
 	c.Totals.Allocated += r.Allocated
+	// Only committed slices contribute gaps. finish adds pending work later.
+	for _, count := range r.Gaps {
+		c.Totals.Skipped += int64(count)
+	}
 }
 
 type pageAccount struct {

@@ -470,6 +470,21 @@ func TestIncrementalDirectoryPages(t *testing.T) {
 	t.Fatal("failed to exhaust directory pages")
 }
 
+func stallSecondRootOpen(t *testing.T, d string) sliceOps {
+	t.Helper()
+	ops := sliceFS()
+	var visits atomic.Int32
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	ops.openat = func(fd int, name string, flags int, mode uint32) (int, error) {
+		if name == filepath.Base(d) && visits.Add(1) == 2 {
+			<-release
+		}
+		return unix.Openat(fd, name, flags, mode)
+	}
+	return ops
+}
+
 func TestIncrementalFinalTimeout(t *testing.T) {
 	d := tree(t)
 	o := fixtureSlice(2)
@@ -479,23 +494,47 @@ func TestIncrementalFinalTimeout(t *testing.T) {
 	}
 	o.Entries = 1
 	o.DirectoryTimeout = 100 * time.Millisecond
-	ops := sliceFS()
-	var visits atomic.Int32
-	release := make(chan struct{})
-	defer close(release)
-	ops.openat = func(fd int, name string, flags int, mode uint32) (int, error) {
-		if name == filepath.Base(d) && visits.Add(1) == 2 {
-			<-release
-		}
-		return unix.Openat(fd, name, flags, mode)
-	}
-	b, err := ops.run(t.Context(), []string{d}, o, a.Checkpoint)
-	if err != nil || b.Roots[0].Timeouts != 1 || b.Roots[0].Files != 0 || b.Roots[0].History.Files != 1 {
+	b, err := stallSecondRootOpen(t, d).run(t.Context(), []string{d}, o, a.Checkpoint)
+	if err != nil || b.Roots[0].Timeouts != 1 || b.Roots[0].Files != 0 || b.Roots[0].History.Files != 1 || b.Checkpoint != a.Checkpoint {
 		t.Fatal(err, b.Roots)
 	}
 	c, err := Incremental(t.Context(), []string{d}, fixtureSlice(4), b.Checkpoint)
 	if err != nil || !c.Roots[0].History.Exhausted || c.Roots[0].History.Logical != 12 {
 		t.Fatal(err, c.Roots)
+	}
+}
+
+func TestIncrementalExhaustedRollback(t *testing.T) {
+	root := tree(t)
+	roots := []string{root}
+	o := fixtureSlice(10)
+	first, err := Incremental(t.Context(), roots, o, "")
+	if err != nil || !first.Roots[0].Complete || !first.Roots[0].History.Exhausted || first.Roots[0].History.Skipped != 0 {
+		t.Fatal(err, first.Roots)
+	}
+	for _, mode := range []string{"final timeout", "canceled before turn"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			ops := sliceFS()
+			opts := o
+			if mode == "final timeout" {
+				opts.Entries = 1
+				opts.DirectoryTimeout = 100 * time.Millisecond
+				ops = stallSecondRootOpen(t, root)
+			} else {
+				cancel()
+			}
+			s, err := ops.run(ctx, roots, opts, first.Checkpoint)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := s.Roots[0]
+			if r.Complete || r.Timeouts != 1 || r.Skipped != 1 || r.Entries != 0 ||
+				r.History != first.Roots[0].History || s.Checkpoint != first.Checkpoint {
+				t.Fatalf("history before %+v, after %+v, checkpoint changed %t", first.Roots[0].History, r, s.Checkpoint != first.Checkpoint)
+			}
+		})
 	}
 }
 

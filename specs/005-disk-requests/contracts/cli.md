@@ -169,8 +169,10 @@ inodes and mounts. Continuing a page skips names in that directory and
 checks their order and the directory timestamps. It never stats a prefix
 of previously measured files.
 
-A changed root identity clears its pass. A stalled final root check
-discards the slice and keeps the prior position for retry.
+A changed root identity clears its pass. If the final root check times
+out, the sweep discards the slice and keeps the prior position for retry.
+The timeout counts toward this call's `skipped` and `timeouts`. The
+root's `historical_pass` stays unchanged.
 When a directory changes during a page read, discard file sizes and the
 remaining tail. Count observed lookup failures and recheck each queued
 child. After visiting the last child of an exhausted directory, check
