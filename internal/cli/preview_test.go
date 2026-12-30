@@ -34,6 +34,8 @@ func previewSources(t *testing.T, now time.Time) {
 func TestDiskPreview(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", root)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_STATE_HOME", "")
 	previewSources(t, time.Now())
 	for _, args := range [][]string{{"disk-preview"}, {"disk-preview", "--json"}} {
 		var b bytes.Buffer
