@@ -90,3 +90,12 @@ darwin/amd64 and linux/amd64 passed. No new full sandbox suite was run.
 The revised verification recipe needs application and live verification against
 the provisional schema. No provider, transport, incident store or cleanup is
 enabled. T008–T015 retain integration and aggregate acceptance. Keep issue 43 open.
+
+## Combined history degradation
+
+TestPreviewCombinedHistoryDegradation covers stale history together with skipped,
+damaged and in-progress records. Text and JSON retain both degradation flags;
+the summary prioritizes staleness. These flags describe sample quality only,
+not device lineage or incident continuity. Full native race verification passed
+before this small display change; affected race tests must pass on the final head,
+and the PR must supply the independent full review and exact-head CI receipts.

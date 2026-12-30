@@ -23,3 +23,7 @@ The preview uses the ordinary F03 status history window. The timestamp and
 are unavailable. Text and JSON explain that inherited tiers can reflect previous
 volumes and only the integrated workflow in increment C can verify continuity and
 persistence. No per-volume history verdict or sustained flag is emitted.
+
+The JSON history_stale and history_incomplete flags are independent. When both
+apply, sample_history is stale and text preserves both flags. Incomplete records
+never hide that F03 discarded stale state.

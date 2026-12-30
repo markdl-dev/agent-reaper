@@ -10,6 +10,27 @@ import (
 	"github.com/markdl-dev/agent-reaper/internal/policy"
 )
 
+func TestPreviewCombinedHistoryDegradation(t *testing.T) {
+	for _, history := range []monitor.HistoryView{
+		{Available: true, Latest: &monitor.Record{}, Skipped: 1},
+		{Available: true, Latest: &monitor.Record{}, Damaged: 1},
+		{Available: true, Latest: &monitor.Record{}, InProgress: true},
+	} {
+		v := monitor.View{History: history, Stale: true}
+		r := Preview(policy.Default(), v)
+		data, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.History != "stale" || !r.Stale || !r.Incomplete ||
+			!strings.Contains(string(data), `"history_stale":true`) ||
+			!strings.Contains(string(data), `"history_incomplete":true`) ||
+			!strings.Contains(r.String(), "History stale true  incomplete true") {
+			t.Fatalf("combined degradation lost: %s", data)
+		}
+	}
+}
+
 func TestPreviewTrace(t *testing.T) {
 	p := policy.Default()
 	now := time.Now()

@@ -33,6 +33,8 @@ type Filesystem struct {
 }
 
 type Report struct {
+	Stale       bool         `json:"history_stale"`
+	Incomplete  bool         `json:"history_incomplete"`
 	History     string       `json:"sample_history"`
 	Tiers       string       `json:"f03_tiers"`
 	Persistence string       `json:"persistence_evaluation"`
@@ -56,13 +58,15 @@ func Preview(p *policy.Policy, v monitor.View) Report {
 			"Candidate inventory, worktree checks, owner evidence and delivery unavailable. No request sent.",
 	}
 	h := v.History
+	r.Stale = v.Stale
+	r.Incomplete = h.Skipped != 0 || h.Damaged != 0 || h.InProgress
 	switch {
 	case !h.Available || h.Latest == nil:
 		r.History = "unavailable"
-	case h.Skipped != 0 || h.Damaged != 0 || h.InProgress:
-		r.History = "incomplete"
 	case v.Stale:
 		r.History = "stale"
+	case r.Incomplete:
+		r.History = "incomplete"
 	}
 	metric := func(key string) Metric {
 		s, ok := v.State.Subjects[key]
@@ -113,6 +117,7 @@ func (m Metric) String() string {
 func (r Report) String() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Disk preview %s  sample history %s  cooldown %s\n", r.Time.Format(time.RFC3339), r.History, r.Cooldown)
+	fmt.Fprintf(&b, "History stale %t  incomplete %t\n", r.Stale, r.Incomplete)
 	fmt.Fprintf(&b, "%s F03 tiers and transitions  persistence evaluation %s  device lineage %s\n%s\n", strings.ToUpper(r.Tiers), r.Persistence, r.Lineage, r.Reason)
 	for _, f := range r.Filesystems {
 		available := "unknown"
