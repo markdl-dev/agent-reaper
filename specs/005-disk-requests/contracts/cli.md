@@ -158,9 +158,14 @@ Capacity requires a fresh reading. Check `capacity_known`.
   cause differences. Matching digests cannot prove freshness. If the
   first page fails, retries keep the last pass digest for comparison.
 
-The starting root rotates. Each turn shares remaining time and entry
-attempts among remaining roots. Each page reads up to the remaining
-share or 32 subdirectories. Visit children before continuing the parent.
+The starting root rotates. Only roots that can get an entry attempt
+share the remaining time. With `--entries 1`, the first root gets the
+whole time budget. A throttled turn gets at least twice the delay if
+the slice has that much time left. Later roots wait for another call
+if the remaining time cannot cover one delay.
+
+Each page stops at the root's remaining entry share or 32 subdirectories.
+Visit children before continuing the parent.
 A root gets at most 512 pages or its share plus one, whichever is smaller.
 Opening a page also checks the root and up to 63 descendant components.
 These checks and name-only reads are separate from the entry allowance.
@@ -184,7 +189,9 @@ undercount. The next pass remeasures files even if directory times match.
 
 The per-page deadline defaults to 2s, maximum 60s. A short turn can cut
 it further. Optional positive `--throttle` up to 1s delays each new entry
-lookup. A timeout discards the page. Other directories can proceed.
+lookup. Leave enough time in both `--budget` and `--dir-timeout` for
+the delay and the lookup. A timeout discards the page. Other directories
+can proceed.
 Eight blocked traversal workers cause a `workers_busy` gap. One extra
 slot is available only for final root checks. If the check succeeds,
 the checkpoint retains progress past the stalled directories. Resume

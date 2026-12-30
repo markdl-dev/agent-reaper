@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -242,6 +243,64 @@ func TestIncrementalPacing(t *testing.T) {
 	if err != nil || !s.Roots[0].Complete || time.Since(start) < 3*o.Throttle {
 		t.Fatal(s, err)
 	}
+}
+
+func TestIncrementalThrottleBudget(t *testing.T) {
+	roots := []string{tree(t), tree(t)}
+	o := fixtureSlice(2)
+	o.System = true
+	o.Throttle = time.Second
+	for _, budget := range []time.Duration{3 * time.Second, 1500 * time.Millisecond} {
+		t.Run(budget.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				o.Budget = budget
+				token := ""
+				for turn := range roots {
+					start := time.Now()
+					s, err := Incremental(t.Context(), roots, o, token)
+					if err != nil || s.TimedOut || time.Since(start) >= budget {
+						t.Fatalf("turn %d exceeded budget or failed, err %v", turn, err)
+					}
+					token = s.Checkpoint
+					for i, r := range s.Roots {
+						want := 1
+						if i != turn && budget < 2*o.Throttle {
+							want = 0
+						}
+						if r.Entries != want || r.Attempted != want || r.Skipped != 0 || r.Pending == 0 {
+							t.Fatalf("turn %d root %d got %+v", turn, i, r)
+						}
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestIncrementalThrottlePageDeadline(t *testing.T) {
+	roots := []string{tree(t), tree(t), tree(t), tree(t), tree(t), tree(t)}
+	ops := sliceFS()
+	ops.statChild = func(ctx context.Context, fd int, name string, st *unix.Stat_t) error {
+		if name != "." {
+			time.Sleep(750 * time.Millisecond)
+		}
+		return statChild(ctx, fd, name, st)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		o := fixtureSlice(1)
+		o.Throttle = time.Second
+		o.DirectoryTimeout = 2 * time.Second
+		s, err := ops.run(t.Context(), roots, o, "")
+		if err != nil || s.Roots[0].Entries != 1 {
+			t.Fatal("unfunded roots took time from the first lookup", err)
+		}
+		o.DirectoryTimeout = 500 * time.Millisecond
+		start := time.Now()
+		s, err = ops.run(t.Context(), roots, o, s.Checkpoint)
+		if err != nil || s.Roots[1].Timeouts != 1 || s.Roots[1].Entries != 0 || time.Since(start) != o.DirectoryTimeout {
+			t.Fatal("throttle overrode the directory deadline", err)
+		}
+	})
 }
 
 func TestIncrementalScope(t *testing.T) {

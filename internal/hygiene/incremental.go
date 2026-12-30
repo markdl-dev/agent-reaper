@@ -397,15 +397,20 @@ func (ops sliceOps) run(parent context.Context, roots []string, o SliceOptions, 
 	defer cancel()
 	s := SliceReport{Stage: "incremental", Roots: make([]SliceRoot, n), Action: "Keep your checkpoint private. Historical totals can be stale. No cleanup authorized."}
 	left := o.Entries
+	deadline, _ := ctx.Deadline()
 	for turn := range n {
 		i := (int(p.Next) + turn) % n
 		c, r := &p.Roots[i], &s.Roots[i]
 		share := (left + n - turn - 1) / (n - turn)
+		remaining := time.Until(deadline)
 		if ctx.Err() != nil {
 			r.gap("timeout")
-		} else if share > 0 {
-			deadline, _ := ctx.Deadline()
-			rootCtx, stop := context.WithTimeout(ctx, time.Until(deadline)/time.Duration(n-turn))
+		} else if share > 0 && (turn == 0 || remaining > o.Throttle) {
+			// Only roots with an entry allowance share the clock. Give each
+			// turn room for one delay and a lookup within the slice deadline.
+			funded := min(left, n-turn)
+			turnTime := max(remaining/time.Duration(funded), 2*o.Throttle)
+			rootCtx, stop := context.WithTimeout(ctx, turnTime)
 			ops.scan(rootCtx, roots[i], o, share, maxRanges/n, c, r)
 			stop()
 			left -= r.Attempted
@@ -549,7 +554,8 @@ func (ops sliceOps) scan(ctx context.Context, path string, o SliceOptions, share
 		top := &c.stack[len(c.stack)-1]
 		d := currentDirectory()
 		opts := o
-		opts.DirectoryTimeout = min(o.DirectoryTimeout, time.Until(deadline)/2)
+		// Reserve one delay before splitting time with the final root check.
+		opts.DirectoryTimeout = min(o.DirectoryTimeout, (time.Until(deadline)+o.Throttle)/2)
 		limit := share - r.Attempted
 		if o.Throttle > 0 {
 			limit = min(limit, max(1, int(opts.DirectoryTimeout/o.Throttle/2)))

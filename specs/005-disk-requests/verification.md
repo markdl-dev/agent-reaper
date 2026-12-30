@@ -191,4 +191,12 @@ b3a876b with either a negative file size or a negative block count.
 After the fix, both one-entry slices resume and finish the pass with
 one skip, zero files and zero bytes. The focused race command above passed.
 
+On 9e7b473, TestDiskSweepIncrementalThrottledTurns timed out on the first
+of six disposable roots with `--entries 1 --throttle 1s`. After the fix,
+six calls measured one file each. The seventh confirmed EOF on all six
+roots. TestIncrementalThrottleBudget checked rotation with 1.5s and 3s
+budgets. TestIncrementalThrottlePageDeadline checked a slow lookup and
+a 500ms directory timeout. These tests use Go's test clock. The focused
+race command above passed on darwin/arm64.
+
 The full race suite, CI and independent review remain open.

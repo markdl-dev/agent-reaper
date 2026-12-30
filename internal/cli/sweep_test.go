@@ -974,6 +974,51 @@ func TestDiskSweepIncremental(t *testing.T) {
 	run("", 2, "--pressure", "warning")
 }
 
+func TestDiskSweepIncrementalThrottledTurns(t *testing.T) {
+	base := filepath.Dir(sweepFixture(t))
+	args := []string{"--incremental", "--json", "--entries=1", "--throttle=1s"}
+	const roots = 6
+	for i := range roots {
+		dir := filepath.Join(base, fmt.Sprint(i))
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dir+"/file", []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, "--root", dir)
+	}
+	defer checkSweepTree(t, base)()
+	synctest.Test(t, func(t *testing.T) {
+		token := ""
+		for turn := range roots + 1 {
+			var out bytes.Buffer
+			start := time.Now()
+			code := sweepCommand(t.Context(), args, strings.NewReader(token), &out, io.Discard, nil)
+			var s hygiene.SliceReport
+			if code != ExitOK || json.Unmarshal(out.Bytes(), &s) != nil || len(s.Roots) != roots || s.Checkpoint == "" {
+				t.Fatalf("turn %d missing report, exit %d", turn, code)
+			}
+			for i, r := range s.Roots {
+				if turn < roots && i == turn {
+					if r.Attempted != 1 || r.Files != 1 || r.Pending != 1 || time.Since(start) < time.Second {
+						t.Fatalf("turn %d measured %d files, %d timeouts", turn, r.Files, r.Timeouts)
+					}
+				} else if r.Attempted != 0 || r.Files != 0 {
+					t.Fatalf("unexpected work on root %d in turn %d", i, turn)
+				}
+				if r.Skipped != 0 || turn == roots && (!r.History.Exhausted || r.History.Files != 1) {
+					t.Fatalf("root %d lost progress in turn %d", i, turn)
+				}
+			}
+			if turn == 0 {
+				args = append(args, "--resume")
+			}
+			token = s.Checkpoint
+		}
+	})
+}
+
 func TestDiskSweepIncrementalInput(t *testing.T) {
 	d := sweepFixture(t)
 	defer checkSweepTree(t, filepath.Dir(d))()
