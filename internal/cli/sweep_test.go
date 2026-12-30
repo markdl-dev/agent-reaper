@@ -652,7 +652,7 @@ func TestDiskSweepGlobals(t *testing.T) {
 		{"--review=false", "disk-sweep", "--root=" + root},
 		{"--json=1", "disk-sweep", "--root=" + root},
 		{"--unknown=" + root, "disk-sweep", "--root=" + root},
-		{"--unknown=/private/path", "--root", "/tmp", "disk-sweep"},
+		{"--unknown=/private/path", "--root", root, "disk-sweep"},
 		{"--unknown", "private-value", "--root", root, "disk-sweep"},
 		{"--json", "disk-sweep", "--root=" + root, "--pressure=" + root},
 	} {
@@ -675,18 +675,57 @@ func TestDiskSweepGlobals(t *testing.T) {
 	}
 }
 
+func TestDiskSweepParserPrivacy(t *testing.T) {
+	root := sweepFixture(t)
+	defer checkSweepTree(t, filepath.Dir(root))()
+	// All permutations contain an invalid flag or value. A command name
+	// can also be the separate value of a malformed prefix flag.
+	check := func(args []string) {
+		t.Helper()
+		var out, stderr bytes.Buffer
+		if code := Main(args, &out, &stderr); code != ExitUsage || out.Len() != 0 || stderr.String() != sweepHelp {
+			t.Errorf("%q: exit %d, expected only fixed sweep usage", args, code)
+		}
+	}
+	for _, bad := range [][]string{
+		{"--root=" + root}, {"--root", root},
+		{"--verdict=" + root}, {"--only", root},
+	} {
+		for _, middle := range [][]string{{"--pressure", "status"}, {"version"}, {"private-command"}, {"--pressure", "scan"}} {
+			for _, marker := range [][]string{{"disk-sweep"}, {"--policy", "disk-sweep"}, {"--policy=disk-sweep"}} {
+				for _, order := range [][3]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}} {
+					parts := [][]string{bad, middle, marker}
+					var args []string
+					for _, i := range order {
+						args = append(args, parts[i]...)
+					}
+					check(args)
+				}
+			}
+		}
+	}
+	check([]string{"--root=" + root, "--", "disk-sweep"})
+	check([]string{root, "--policy", "disk-sweep"})
+	check([]string{"version", "--policy", "disk-sweep", "--unknown"})
+}
+
 func TestDiskSweepGlobalOtherCommand(t *testing.T) {
 	var stderr bytes.Buffer
-	if code := Main([]string{"version", "--policy", "disk-sweep", "--unknown"}, io.Discard, &stderr); code != ExitUsage || !strings.Contains(stderr.String(), "unknown flag") {
-		t.Fatal("flag value redirected another command to sweep usage")
+	if code := Main([]string{"version", "--policy", "other", "--unknown"}, io.Discard, &stderr); code != ExitUsage || !strings.Contains(stderr.String(), "unknown flag") {
+		t.Fatal("ordinary parser error lost its diagnostic")
 	}
 }
 
 func TestDiskSweepGlobalScanHelp(t *testing.T) {
-	var out, stderr bytes.Buffer
-	args := []string{"--policy", "disk-sweep", "--all", "scan", "--help"}
-	if code := Main(args, &out, &stderr); code != ExitOK || out.String() != usage || stderr.Len() != 0 {
-		t.Fatalf("expected scan help, got exit %d, stdout %q, stderr %q", code, out.String(), stderr.String())
+	for _, args := range [][]string{
+		{"--policy", "disk-sweep", "--all", "scan", "--help"},
+		{"scan", "--policy=disk-sweep", "--help"},
+		{"--all", "--policy", "disk-sweep", "scan", "--help"},
+	} {
+		var out, stderr bytes.Buffer
+		if code := Main(args, &out, &stderr); code != ExitOK || out.String() != usage || stderr.Len() != 0 {
+			t.Fatalf("expected scan help, got exit %d, stdout %q, stderr %q", code, out.String(), stderr.String())
+		}
 	}
 }
 

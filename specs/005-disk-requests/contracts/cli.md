@@ -38,8 +38,11 @@ Global flags may precede or follow `disk-sweep`. Output is always plain
 unless `--json` is set. The sweep accepts `--no-color`, checks that
 `--policy` has a nonempty path and that `--state-dir` has an absolute path,
 and accesses neither through those flags. Usage errors print only the
-fixed sweep help to stderr (exit 2), even when a malformed flag and a
-separate root path precede the command.
+fixed sweep help to stderr (exit 2). The CLI also uses this help for
+syntax errors whenever `disk-sweep` appears as a separate argument or
+an inline flag value. This keeps private paths out of diagnostics even
+when malformed flags obscure the command. Valid commands can still use
+`disk-sweep` as a flag value.
 
 Use physical absolute paths. System scope starts at / on Linux and at
 /System/Volumes/Data then / on macOS. Stay within each root mount. Skip

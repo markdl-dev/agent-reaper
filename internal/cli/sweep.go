@@ -85,11 +85,10 @@ func (e sweepEvent) String() string {
 	return b.String()
 }
 
-// Find the command before parse can quote a private argument in an error.
+// Only dispatch a sweep in command position after valid global flags.
 // Skip flag values even when they happen to be named disk-sweep.
 func sweepArgs(args []string) ([]string, bool) {
 	validPrefix := true
-	consumedSweep := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "disk-sweep" {
@@ -98,19 +97,8 @@ func sweepArgs(args []string) ([]string, bool) {
 			}
 			return append(args[:i:i], args[i+1:]...), true
 		}
-		if _, known := commandFlags[arg]; known {
+		if arg == "--" || arg == "-" || !strings.HasPrefix(arg, "-") {
 			return nil, false
-		}
-		if arg == "--" {
-			break
-		}
-		if arg == "-" || !strings.HasPrefix(arg, "-") {
-			if validPrefix {
-				break
-			}
-			// A malformed flag can have a separate value (like --root PATH).
-			// Keep looking for a command, but only allow fixed sweep usage.
-			continue
 		}
 		name, _, inline := strings.Cut(strings.TrimLeft(arg, "-"), "=")
 		switch name {
@@ -122,14 +110,9 @@ func sweepArgs(args []string) ([]string, bool) {
 		}
 		if valueFlags[name] && !inline {
 			i++
-			if i < len(args) && args[i] == "disk-sweep" {
-				consumedSweep = true
-			}
 		}
 	}
-	// A missing path can consume the command before a private flag.
-	// In that ambiguous case, show fixed usage without running a sweep.
-	return nil, consumedSweep && !validPrefix
+	return nil, false
 }
 
 func runSweep(args []string, in io.Reader, out, errOut io.Writer) int {

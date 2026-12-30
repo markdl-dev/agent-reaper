@@ -318,15 +318,26 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	if sweep, ok := sweepArgs(args); ok {
 		return runSweep(sweep, os.Stdin, stdout, stderr)
 	}
+	// Malformed flags make command position ambiguous. Check the original
+	// arguments only on failure, so a sweep name used as a value never
+	// redirects a valid command or lets an error echo private arguments.
+	syntaxError := func(message string) int {
+		for _, arg := range args {
+			if arg == "disk-sweep" || (strings.HasPrefix(arg, "-") && strings.HasSuffix(arg, "=disk-sweep")) {
+				return runSweep(nil, os.Stdin, stdout, stderr)
+			}
+		}
+		return usageErr(stderr, message)
+	}
 	o, err := parse(args)
 	if err != nil {
-		return usageErr(stderr, err.Error())
+		return syntaxError(err.Error())
 	}
 	if allowed, known := commandFlags[o.cmd]; known {
 		for f := range o.set {
 			global := f == "help" || f == "h" || f == "version"
 			if !global && !allowed[f] {
-				return usageErr(stderr, fmt.Sprintf("flag --%s is not supported by %s", f, o.cmd))
+				return syntaxError(fmt.Sprintf("flag --%s is not supported by %s", f, o.cmd))
 			}
 		}
 	}
@@ -347,7 +358,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	switch o.cmd {
 	case "scan", "doctor", "status", "disk-preview", "watch", "serve":
 		if len(o.positional) > 0 {
-			return usageErr(stderr, o.cmd+" takes no arguments")
+			return syntaxError(o.cmd + " takes no arguments")
 		}
 		if o.cmd == "serve" {
 			// --listen and --allow-host come first (contracts/serve.md),
@@ -362,33 +373,33 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		case o.positional[0] == "list" && len(o.positional) == 1:
 		case o.positional[0] == "show" && len(o.positional) == 2:
 		default:
-			return usageErr(stderr, "plan takes no arguments, or `list`, or `show <plan-id>`")
+			return syntaxError("plan takes no arguments, or `list`, or `show <plan-id>`")
 		}
 		if len(o.positional) > 0 && (len(o.only) > 0 || len(o.runaway) > 0 || o.set["policy"] || o.escalate != "") {
-			return usageErr(stderr, "--only, --runaway, --escalate and --policy apply only to plan creation")
+			return syntaxError("--only, --runaway, --escalate and --policy apply only to plan creation")
 		}
 		if o.escalate != "" && (len(o.only) > 0 || len(o.runaway) > 0) {
-			return usageErr(stderr, "--escalate cannot be combined with --only or --runaway")
+			return syntaxError("--escalate cannot be combined with --only or --runaway")
 		}
 	case "audit":
 		if len(o.positional) > 0 {
-			return usageErr(stderr, "audit takes no arguments")
+			return syntaxError("audit takes no arguments")
 		}
 	case "apply":
 		if len(o.positional) != 1 {
-			return usageErr(stderr, "apply needs exactly one <plan-id>")
+			return syntaxError("apply needs exactly one <plan-id>")
 		}
 	case "explain":
 		if len(o.positional) != 1 {
-			return usageErr(stderr, "explain needs exactly one <pid>")
+			return syntaxError("explain needs exactly one <pid>")
 		}
 		n, err := strconv.Atoi(o.positional[0])
 		if err != nil || n <= 0 {
-			return usageErr(stderr, "explain: <pid> must be a positive integer")
+			return syntaxError("explain: <pid> must be a positive integer")
 		}
 		pid = n
 	default:
-		return usageErr(stderr, "unknown command "+strconv.Quote(o.cmd))
+		return syntaxError("unknown command " + strconv.Quote(o.cmd))
 	}
 	needsPolicy := o.cmd != "audit" && !(o.cmd == "plan" && len(o.positional) > 0)
 	if !o.policySet && needsPolicy {
@@ -470,7 +481,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		}
 		return code
 	default:
-		return usageErr(stderr, "unknown command "+strconv.Quote(o.cmd))
+		return syntaxError("unknown command " + strconv.Quote(o.cmd))
 	}
 }
 
