@@ -708,3 +708,69 @@ func TestDiskSweepGlobalBlockedOutput(t *testing.T) {
 		})
 	}
 }
+
+func TestDiskSweepDecimalThreshold(t *testing.T) {
+	root := sweepFixture(t)
+	defer checkSweepTree(t, filepath.Dir(root))()
+	for _, tc := range []struct {
+		value string
+		exit  int
+	}{
+		{"00089", ExitOK},
+		{"09223372036854775807", ExitOK},
+		{"09223372036854775808", ExitUsage},
+		{"0x10", ExitUsage},
+		{"0o10", ExitUsage},
+		{"1_000", ExitUsage},
+	} {
+		args := []string{"--root", root, "--below-bytes", tc.value}
+		if code := runSweep(args, nil, io.Discard, io.Discard); code != tc.exit {
+			t.Errorf("%q: exit %d, want %d", tc.value, code, tc.exit)
+		}
+	}
+}
+
+func TestDiskPeriodicCancelAtWakeup(t *testing.T) {
+	root := sweepFixture(t)
+	defer checkSweepTree(t, filepath.Dir(root))()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var out bytes.Buffer
+	wait := func(context.Context, time.Duration) bool {
+		cancel()
+		return true // Timer and cancellation were ready together.
+	}
+	args := []string{"--root", root, "--interval", "1m", "--count", "2"}
+	if code := sweepCommand(ctx, args, nil, &out, io.Discard, wait); code != ExitOK || strings.Count(out.String(), "complete=true") != 1 {
+		t.Fatalf("exit %d, output %q", code, out.String())
+	}
+}
+
+type partialSweepReply struct {
+	cancel context.CancelFunc
+	reads  int
+}
+
+func (r *partialSweepReply) Read(p []byte) (int, error) {
+	r.reads++
+	if r.reads > 1 {
+		return 0, io.EOF
+	}
+	r.cancel()
+	return copy(p, "approve "), nil
+}
+
+func TestDiskReviewCancelDuringPartialReply(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		in := &partialSweepReply{cancel: cancel}
+		report := hygiene.Snapshot{Roots: []hygiene.Inventory{{At: time.Now(), Complete: true}}}
+		emit := func(e sweepEvent) bool { return e.Stage == "preview" }
+		code := localReview(ctx, in, emit, sweepEvent{Report: &report}, nil, hygiene.Limits{})
+		synctest.Wait()
+		if code != ExitRuntime || in.reads != 1 {
+			t.Fatalf("exit %d, reads %d", code, in.reads)
+		}
+	})
+}

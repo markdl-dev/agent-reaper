@@ -34,7 +34,7 @@ const sweepHelp = sweepUsage + `
   --depth 16        maximum depth (1..64)
   --budget 10s      time per scan and per inventory, help, version or usage write (maximum 60s)
   --pressure LEVEL  warning includes critical, critical selects only critical
-  --below-bytes N   walk only where available bytes are below N (N > 0)
+  --below-bytes N   walk only where available bytes are below N (positive decimal N)
   --interval 1h --count 2   repeat in foreground (minimum 1m, maximum 1440 checks)
   --review          interactive local review of one root, once
 No owner contact, deletion, authenticated replies or incident closure.
@@ -165,7 +165,7 @@ func sweepCommand(ctx context.Context, args []string, in io.Reader, out, errOut 
 	fs.IntVar(&limits.Entries, "entries", 10000, "")
 	fs.DurationVar(&limits.Budget, "budget", defaultSweepBudget, "")
 	fs.Func("below-bytes", "", func(s string) error {
-		n, err := strconv.ParseInt(s, 0, 64)
+		n, err := strconv.ParseInt(s, 10, 64)
 		if err != nil || n <= 0 {
 			return fmt.Errorf("expected positive bytes")
 		}
@@ -233,7 +233,7 @@ func sweepCommand(ctx context.Context, args []string, in io.Reader, out, errOut 
 		return err == nil
 	}
 	for i := 0; i < *count; i++ {
-		if i > 0 && !wait(ctx, *interval) {
+		if i > 0 && (!wait(ctx, *interval) || ctx.Err() != nil) {
 			return ExitOK
 		}
 		var s hygiene.Snapshot
@@ -271,13 +271,27 @@ func writeSweep(ctx context.Context, write func() bool) bool {
 		return false
 	}
 	done := make(chan bool, 1)
-	go func() { done <- write() }()
+	go func() { done <- ctx.Err() == nil && write() }()
 	select {
 	case ok := <-done:
 		return ok && ctx.Err() == nil
 	case <-ctx.Done():
 		return false
 	}
+}
+
+// ReadSlice can refill its buffer several times for a single reply.
+// Check cancellation before each underlying read, including after a stall.
+type sweepInput struct {
+	ctx context.Context
+	in  io.Reader
+}
+
+func (r sweepInput) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.in.Read(p)
 }
 
 // localReview has no transport. Its input belongs to the local operator and
@@ -299,7 +313,7 @@ func localReview(parent context.Context, in io.Reader, emit func(sweepEvent) boo
 	if !send(e) {
 		return ExitRuntime
 	}
-	reader := bufio.NewReaderSize(in, 256)
+	reader := bufio.NewReaderSize(sweepInput{ctx, in}, 256)
 	event := sweepEvent{ID: id, Deadline: &deadline}
 	for _, step := range []struct{ input, stage, action string }{
 		{"approve", "requested", "Local operator: review usage and preserve work. Type ack "},

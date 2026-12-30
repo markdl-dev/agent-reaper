@@ -1,6 +1,10 @@
 package hygiene
 
-import "golang.org/x/sys/unix"
+import (
+	"context"
+
+	"golang.org/x/sys/unix"
+)
 
 // Device and inode alone cannot distinguish a bind mount of the same root.
 func mountID(fd int, _ unix.Stat_t) (uint64, error) {
@@ -22,11 +26,17 @@ func openChild(fd int, name string, flags int) (int, error) {
 
 // O_PATH obtains metadata without opening devices for I/O. Never fall back
 // to a path lookup if the kernel cannot enforce the mount boundary.
-func statChild(fd int, name string, st *unix.Stat_t) error {
+func statChild(ctx context.Context, fd int, name string, st *unix.Stat_t) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	child, err := openChild(fd, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC)
 	if err != nil {
 		return err
 	}
 	defer unix.Close(child)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return unix.Fstat(child, st)
 }

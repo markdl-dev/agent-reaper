@@ -78,6 +78,15 @@ go test -mod=readonly -race -count=1 ./internal/hygiene ./internal/cli -run '^Te
   and inode. TestDiskReview replaces the directory after preview and checks
   that the claim exposes no replacement capacity, identity or entries.
 - TestDiskSweep rejects explicit zero with and without a pressure trigger.
+  TestDiskSweepDecimalThreshold covers leading zeros, the signed 64-bit
+  limit, overflow, base prefixes and digit separators.
+- TestSweepCancelDuringCapacity models a capacity read returning after
+  cancellation. It checks that no mount probe runs, the entry budget stays
+  intact and review receives no descriptor. TestSweepCancelDuringRootLookup
+  and TestSweepCancelDuringChildLookup cover path and traversal lookups.
+- TestDiskPeriodicCancelAtWakeup checks that cancellation wins when the
+  interval timer fires at the same time. TestDiskReviewCancelDuringPartialReply
+  checks that a partial reply triggers no further input reads after cancellation.
 - TestDiskSweepInvalidPressure checks that empty or unknown levels cause a
   usage error without inventory output, even when followed by a valid level.
 - TestDiskSweepUsage checks both help screens for the trigger choices and

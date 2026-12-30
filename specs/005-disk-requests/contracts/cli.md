@@ -56,8 +56,10 @@ after recursion and on later roots. At zero, report an `entries` gap for
 each affected walk without probing for EOF, even on an exact fit.
 The first sample runs immediately. Wait at least 1m between samples,
 up to 1440 total. Triggers check current available bytes or default F03 free
-tier before walking. Each `--below-bytes` value must be positive. Each
-`--pressure` value must be `warning` or `critical`. An invalid value causes a
+tier before walking. Each `--below-bytes` value must be a positive decimal
+integer up to 9223372036854775807. Leading zeros keep their decimal meaning.
+Base prefixes and digit separators are invalid. Each `--pressure` value must
+be `warning` or `critical`. An invalid value causes a
 usage error even if a later value is valid. A skipped walk has incomplete coverage.
 
 Text is default. JSON emits one object per line. Inventory events carry
@@ -65,9 +67,12 @@ report.roots in input order. Check capacity_known before interpreting
 capacity_bytes, available_bytes and used_bytes. Each root records capacity_at
 when the filesystem returns a valid reading, even if a trigger skips the walk.
 The at field marks root scan completion. Check complete and gaps before
-using file totals. A timeout discards the sample. A pending lookup can
-outlast the timeout. Check cancellation between root path components, after
-a child lookup and before reopening the root after traversal.
+using file totals. A timeout discards the sample. A pending filesystem call can
+outlast the timeout. Check cancellation between root path components and
+metadata calls, including after the capacity read and before the mount
+probe. Stop before further traversal or root revalidation on cancellation.
+Close open descriptors. If cancellation coincides with the interval timer,
+stop without starting another sample.
 No value implies reclaimability.
 
 Each inventory, help, version or usage write gets a separate timeout equal to

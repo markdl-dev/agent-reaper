@@ -117,7 +117,7 @@ func sweep(parent context.Context, roots []string, l Limits, expected *ReviewRoo
 		if review {
 			pin = &ReviewRoot{path: roots[0]}
 		}
-		ops := sweepFS{openat: unix.Openat, statChild: statChild}
+		ops := sweepFS{openat: unix.Openat, fstatfs: unix.Fstatfs, statChild: statChild}
 		left := l.Entries
 		for _, root := range roots {
 			if ctx.Err() != nil {
@@ -160,8 +160,9 @@ func sweep(parent context.Context, roots []string, l Limits, expected *ReviewRoo
 const directoryFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC | unix.O_NONBLOCK
 
 type sweepFS struct {
+	fstatfs   func(int, *unix.Statfs_t) error
 	openat    func(int, string, int, uint32) (int, error)
-	statChild func(int, string, *unix.Stat_t) error
+	statChild func(context.Context, int, string, *unix.Stat_t) error
 }
 
 // Pin every ancestor, including those above an explicitly supplied root.
@@ -210,6 +211,15 @@ func rootGroup(path string) string {
 
 func (ops sweepFS) inventory(ctx context.Context, path string, l Limits, left *int, expected, pin *ReviewRoot) Inventory {
 	var r Inventory
+	// A stalled syscall can return successfully after the caller has left.
+	// Stop before starting another lookup or handing off a review descriptor.
+	canceled := func() bool {
+		if ctx.Err() == nil {
+			return false
+		}
+		r.gap("timeout_or_cancel")
+		return true
+	}
 	kind := rootGroup(path)
 	if kind == "protected" {
 		r.gap("protected")
@@ -228,13 +238,22 @@ func (ops sweepFS) inventory(ctx context.Context, path string, l Limits, left *i
 	}()
 	var st unix.Stat_t
 	var fs unix.Statfs_t
+	if canceled() {
+		return r
+	}
 	if unix.Fstat(fd, &st) != nil {
 		r.gap("identity")
+		return r
+	}
+	if canceled() {
 		return r
 	}
 	mount, err := mountID(fd, st)
 	if err != nil {
 		r.gap("mount")
+		return r
+	}
+	if canceled() {
 		return r
 	}
 	key := rootKey{identity(st), mount}
@@ -247,7 +266,14 @@ func (ops sweepFS) inventory(ctx context.Context, path string, l Limits, left *i
 		}
 	}
 	r.Identity = key.id
-	if unix.Fstatfs(fd, &fs) != nil || !r.setCapacity(fs) {
+	if canceled() {
+		return r
+	}
+	err = ops.fstatfs(fd, &fs)
+	if canceled() {
+		return r
+	}
+	if err != nil || !r.setCapacity(fs) {
 		r.gap("capacity")
 		return r
 	}
@@ -255,18 +281,23 @@ func (ops sweepFS) inventory(ctx context.Context, path string, l Limits, left *i
 		r.gap("threshold_not_met")
 		return r
 	}
+	if canceled() {
+		return r
+	}
 	// Exercise the same mount guard as a child lookup even when the root
 	// is empty. On Linux this requires openat2 with RESOLVE_NO_XDEV.
-	if err := ops.statChild(fd, ".", &unix.Stat_t{}); err != nil {
+	if err := ops.statChild(ctx, fd, ".", &unix.Stat_t{}); err != nil {
 		r.gap("mount")
+		return r
+	}
+	if canceled() {
 		return r
 	}
 	r.Complete = true
 	r.Groups = make(map[string]int64)
 	w := walk{statChild: ops.statChild, ctx: ctx, left: left, seen: make(map[string]bool), report: &r}
 	w.dir(f, st, l.Depth, kind, path == "/")
-	if ctx.Err() != nil {
-		r.gap("timeout_or_cancel")
+	if canceled() {
 		return r
 	}
 	// A rename or replacement must invalidate comparisons.
@@ -277,9 +308,14 @@ func (ops sweepFS) inventory(ctx context.Context, path string, l Limits, left *i
 		defer unix.Close(check)
 		if unix.Fstat(check, &st) != nil || identity(st) != r.Identity {
 			r.gap("changed")
+		} else if canceled() {
+			return r
 		} else if m, err := mountID(check, st); err != nil || m != key.mount {
 			r.gap("changed")
 		}
+	}
+	if canceled() {
+		return r
 	}
 	if pin != nil && r.Complete {
 		pin.file, pin.key = f, key
@@ -296,7 +332,7 @@ func (r *Inventory) childError(err error) {
 }
 
 type walk struct {
-	statChild func(int, string, *unix.Stat_t) error
+	statChild func(context.Context, int, string, *unix.Stat_t) error
 	ctx       context.Context
 	left      *int
 	seen      map[string]bool
@@ -352,7 +388,7 @@ func (w *walk) dir(f *os.File, base unix.Stat_t, depth int, kind string, atRoot 
 		r.Entries++
 		name := names[0]
 		var st unix.Stat_t
-		if err := w.statChild(fd, name, &st); err != nil {
+		if err := w.statChild(w.ctx, fd, name, &st); err != nil {
 			r.childError(err)
 			continue
 		}
@@ -377,6 +413,9 @@ func (w *walk) dir(f *os.File, base unix.Stat_t, depth int, kind string, atRoot 
 				r.gap("depth")
 				continue
 			}
+			if w.ctx.Err() != nil {
+				return
+			}
 			child, e := openChild(fd, name, directoryFlags)
 			if e != nil {
 				r.childError(e)
@@ -390,7 +429,7 @@ func (w *walk) dir(f *os.File, base unix.Stat_t, depth int, kind string, atRoot 
 			}
 			if unix.Fstat(child, &actual) != nil || identity(actual) != identity(st) {
 				r.gap("changed")
-			} else {
+			} else if w.ctx.Err() == nil {
 				w.dir(sub, actual, depth-1, k, false)
 			}
 			sub.Close()
