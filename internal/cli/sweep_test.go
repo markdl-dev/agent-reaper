@@ -709,6 +709,48 @@ func TestDiskSweepParserPrivacy(t *testing.T) {
 	check([]string{"version", "--policy", "disk-sweep", "--unknown"})
 }
 
+func TestDiskSweepUsagePrivacy(t *testing.T) {
+	root := sweepFixture(t)
+	defer checkSweepTree(t, filepath.Dir(root))()
+	for _, args := range [][]string{
+		{"serve", "--policy=disk-sweep", "--listen", "INVALID"},
+		{"--policy", "disk-sweep", "serve", "--listen=INVALID"},
+		{"serve", "--allow-host", "INVALID", "--policy=disk-sweep"},
+		{"serve", "--policy", "disk-sweep", "--allow-host=*.invalid"},
+		{"serve", "--listen=disk-sweep"},
+		{"serve", "--allow-host", "disk-sweep"},
+		{"--policy=disk-sweep"},
+		{"--", "disk-sweep"},
+	} {
+		if code, out, stderr := run(args...); code != ExitUsage || out != "" || stderr != sweepHelp {
+			t.Errorf("%q: exit %d, expected only fixed sweep usage", args, code)
+		}
+	}
+	for _, flag := range []string{"--listen", "--allow-host"} {
+		if code, _, stderr := run("serve", flag, "INVALID"); code != ExitUsage || !strings.Contains(stderr, flag+" \"INVALID\"") {
+			t.Errorf("ordinary %s diagnostic lost", flag)
+		}
+	}
+	if code, _, _ := run("serve", "--policy=disk-sweep", "--listen", "invalid:0"); code != ExitRefused {
+		t.Errorf("refused host: exit %d, want %d", code, ExitRefused)
+	}
+}
+
+func TestDiskSweepSamplePrivacy(t *testing.T) {
+	root := sweepFixture(t)
+	withFake(t, nil, fmt.Errorf("unexpected collection"))
+	if err := os.WriteFile("disk-sweep", []byte("version = 1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	defer checkSweepTree(t, filepath.Dir(root))()
+	if code, out, stderr := run("explain", "42", "--policy=disk-sweep", "--sample=1ns"); code != ExitUsage || out != "" || stderr != sweepHelp {
+		t.Errorf("invalid sample: exit %d, expected only fixed sweep usage", code)
+	}
+	if code, _, stderr := run("explain", "42", "--sample=1ns"); code != ExitUsage || !strings.Contains(stderr, "cannot resolve") {
+		t.Error("ordinary sample diagnostic lost")
+	}
+}
+
 func TestDiskSweepGlobalOtherCommand(t *testing.T) {
 	var stderr bytes.Buffer
 	if code := Main([]string{"version", "--policy", "other", "--unknown"}, io.Discard, &stderr); code != ExitUsage || !strings.Contains(stderr.String(), "unknown flag") {

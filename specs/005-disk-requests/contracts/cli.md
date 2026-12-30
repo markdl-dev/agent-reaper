@@ -39,8 +39,10 @@ unless `--json` is set. The sweep accepts `--no-color`, checks that
 `--policy` has a nonempty path and that `--state-dir` has an absolute path,
 and accesses neither through those flags. Usage errors print only the
 fixed sweep help to stderr (exit 2). The CLI also uses this help for
-syntax errors whenever `disk-sweep` appears as a separate argument or
-an inline flag value. This keeps private paths out of diagnostics even
+any exit-2 error when `disk-sweep` appears as a separate argument or an
+inline flag value. This includes a missing command, malformed `serve`
+flags (`--listen` and `--allow-host`) and a `--sample` interval too short
+for the policy. This keeps private paths out of diagnostics even
 when malformed flags obscure the command. Valid commands can still use
 `disk-sweep` as a flag value.
 

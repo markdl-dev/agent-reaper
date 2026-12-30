@@ -34,20 +34,20 @@ type serveArgs struct {
 // validateServe checks --listen and --allow-host before the default policy
 // path or the state directory is resolved, so their exit codes (2, 5) never
 // depend on the environment.
-func validateServe(o *options, stderr io.Writer) int {
+func validateServe(o *options) int {
 	listen := dashboard.DefaultListen
 	if o.set["listen"] {
 		listen = o.listen
 	}
 	la, err := dashboard.ParseListen(listen, dashboard.SystemInterfaceAddrs)
 	if err != nil {
-		return serveExit(stderr, err)
+		return o.diagnostics.serveExit(err)
 	}
 	sa := &serveArgs{listen: la}
 	for _, h := range o.allowHosts {
 		name, err := dashboard.ValidateAllowHost(h)
 		if err != nil {
-			return serveExit(stderr, err)
+			return o.diagnostics.serveExit(err)
 		}
 		sa.allow = append(sa.allow, name)
 	}
@@ -57,7 +57,7 @@ func validateServe(o *options, stderr io.Writer) int {
 
 func runServe(o *options, stdout, stderr io.Writer) int {
 	if o.serve == nil {
-		if code := validateServe(o, stderr); code != ExitOK {
+		if code := validateServe(o); code != ExitOK {
 			return code
 		}
 	}
@@ -69,7 +69,7 @@ func runServe(o *options, stdout, stderr io.Writer) int {
 	}
 	sd, err := openStateDir(o, true)
 	if err != nil {
-		return serveExit(stderr, err)
+		return o.diagnostics.serveExit(err)
 	}
 	collect := func(ctx context.Context) (*classify.Result, error) {
 		snap, err := newCollector().Collect(ctx, proc.Options{SampleWindow: pol.SamplingWindow, Home: home})
@@ -91,7 +91,7 @@ func runServe(o *options, stdout, stderr io.Writer) int {
 		return ExitOK // interrupted while starting: nothing written, nothing served
 	}
 	if err != nil {
-		return serveExit(stderr, err)
+		return o.diagnostics.serveExit(err)
 	}
 	// The token file path is redacted and sanitized like every other output
 	// (Principle VI): ordinary paths stay intact, secret-shaped segments and
@@ -115,12 +115,12 @@ func runServe(o *options, stdout, stderr io.Writer) int {
 }
 
 // serveExit maps start errors to exit codes (contracts/serve.md).
-func serveExit(stderr io.Writer, err error) int {
+func (u cliDiagnostics) serveExit(err error) int {
 	var ue *dashboard.UsageError
 	if errors.As(err, &ue) {
-		return usageErr(stderr, err.Error())
+		return u.syntaxError(err.Error())
 	}
-	errOut(stderr, err)
+	errOut(u.stderr, err)
 	var re *dashboard.RefusedError
 	var se *state.Error
 	var le *dashboard.ListenError

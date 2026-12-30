@@ -115,6 +115,8 @@ directory, prints that file's path (never the token) and offers no actions.
 var newCollector = proc.NewCollector
 
 type options struct {
+	diagnostics cliDiagnostics
+
 	cmd        string
 	positional []string
 	policy     string
@@ -318,21 +320,13 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	if sweep, ok := sweepArgs(args); ok {
 		return runSweep(sweep, os.Stdin, stdout, stderr)
 	}
-	// Malformed flags make command position ambiguous. Check the original
-	// arguments only on failure, so a sweep name used as a value never
-	// redirects a valid command or lets an error echo private arguments.
-	syntaxError := func(message string) int {
-		for _, arg := range args {
-			if arg == "disk-sweep" || (strings.HasPrefix(arg, "-") && strings.HasSuffix(arg, "=disk-sweep")) {
-				return runSweep(nil, os.Stdin, stdout, stderr)
-			}
-		}
-		return usageErr(stderr, message)
-	}
+	diagnostics := cliDiagnostics{args, stdout, stderr}
+	syntaxError := diagnostics.syntaxError
 	o, err := parse(args)
 	if err != nil {
 		return syntaxError(err.Error())
 	}
+	o.diagnostics = diagnostics
 	if allowed, known := commandFlags[o.cmd]; known {
 		for f := range o.set {
 			global := f == "help" || f == "h" || f == "version"
@@ -345,12 +339,12 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stdout, versionText())
 		return ExitOK
 	}
-	if o.help || o.cmd == "" || o.cmd == "help" {
+	if o.help || o.cmd == "help" {
 		fmt.Fprint(stdout, usage)
-		if o.cmd == "" && !o.help {
-			return ExitUsage
-		}
 		return ExitOK
+	}
+	if o.cmd == "" {
+		return diagnostics.usageError(func() { fmt.Fprint(stdout, usage) })
 	}
 	// Syntax first: bad commands and arguments are usage errors (exit 2) even
 	// when the default policy path cannot be resolved.
@@ -363,7 +357,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		if o.cmd == "serve" {
 			// --listen and --allow-host come first (contracts/serve.md),
 			// before anything that depends on the environment.
-			if code := validateServe(o, stderr); code != ExitOK {
+			if code := validateServe(o); code != ExitOK {
 				return code
 			}
 		}
@@ -491,12 +485,28 @@ func errOut(stderr io.Writer, err error) {
 	fmt.Fprintf(stderr, "agent-reaper: %s\n", redact.New(home).String(err.Error()))
 }
 
-// usageErr prints a usage error; messages can echo user input, so they are
-// redacted like every other output.
-func usageErr(stderr io.Writer, msg string) int {
-	home, _ := os.UserHomeDir()
-	fmt.Fprintf(stderr, "agent-reaper: %s\n\n%s", redact.New(home).String(msg), usage)
+type cliDiagnostics struct {
+	args           []string
+	stdout, stderr io.Writer
+}
+
+// Malformed flags can obscure the command. Check the original arguments
+// only on failure so a flag value never redirects a valid command.
+func (u cliDiagnostics) usageError(diagnostic func()) int {
+	for _, arg := range u.args {
+		if arg == "disk-sweep" || (strings.HasPrefix(arg, "-") && strings.HasSuffix(arg, "=disk-sweep")) {
+			return runSweep(nil, os.Stdin, u.stdout, u.stderr)
+		}
+	}
+	diagnostic()
 	return ExitUsage
+}
+
+func (u cliDiagnostics) syntaxError(msg string) int {
+	return u.usageError(func() {
+		home, _ := os.UserHomeDir()
+		fmt.Fprintf(u.stderr, "agent-reaper: %s\n\n%s", redact.New(home).String(msg), usage)
+	})
 }
 
 func writeJSON(stdout, stderr io.Writer, v any) int {
@@ -518,8 +528,9 @@ func loadAndCollect(ctx context.Context, o *options, stderr io.Writer) (*classif
 	window := pol.SamplingWindow
 	if o.sample != nil {
 		if err := policy.CheckWindow(*o.sample, pol.IdleCPUPercent); err != nil {
-			fmt.Fprintf(stderr, "agent-reaper: --sample: %v\n", strings.TrimPrefix(err.Error(), "policy: "))
-			return nil, ExitUsage
+			return nil, o.diagnostics.usageError(func() {
+				fmt.Fprintf(stderr, "agent-reaper: --sample: %v\n", strings.TrimPrefix(err.Error(), "policy: "))
+			})
 		}
 		window = *o.sample
 	}
