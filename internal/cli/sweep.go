@@ -101,8 +101,16 @@ func sweepArgs(args []string) ([]string, bool) {
 		if _, known := commandFlags[arg]; known {
 			return nil, false
 		}
-		if arg == "--" || arg == "-" || !strings.HasPrefix(arg, "-") {
+		if arg == "--" {
 			break
+		}
+		if arg == "-" || !strings.HasPrefix(arg, "-") {
+			if validPrefix {
+				break
+			}
+			// A malformed flag can have a separate value (like --root PATH).
+			// Keep looking for a command, but only allow fixed sweep usage.
+			continue
 		}
 		name, _, inline := strings.Cut(strings.TrimLeft(arg, "-"), "=")
 		switch name {
@@ -245,8 +253,11 @@ func sweepCommand(ctx context.Context, args []string, in io.Reader, out, errOut 
 		}
 		e := sweepEvent{Stage: "inventory", Report: &s, Action: "Operator only. F05/F06 safety, F09 attribution and F08 delivery unavailable. No cleanup authorized."}
 		if pin != nil {
-			defer pin.Close()
-			return localReview(ctx, in, emit, e, pin, limits)
+			code := localReview(ctx, in, emit, e, pin, limits)
+			if err := pin.Close(); err != nil {
+				return ExitRuntime
+			}
+			return code
 		}
 		writeCtx, cancel := context.WithTimeout(ctx, limits.Budget)
 		ok := writeSweep(writeCtx, func() bool { return emit(e) })

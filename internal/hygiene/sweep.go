@@ -80,12 +80,27 @@ type rootKey struct {
 
 // ReviewRoot keeps the preview inode allocated until the caller closes it.
 type ReviewRoot struct {
-	file *os.File
+	file interface {
+		Stat() (os.FileInfo, error)
+		Fd() uintptr
+		Close() error
+	}
 	path string
 	key  rootKey
 }
 
-func (p *ReviewRoot) Close() error { return p.file.Close() }
+// Close gives the directory a short grace period after review. A stalled
+// filesystem can finish closing after the caller has stopped waiting.
+func (p *ReviewRoot) Close() error {
+	done := make(chan error, 1)
+	go func() { done <- p.file.Close() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(100 * time.Millisecond):
+		return context.DeadlineExceeded
+	}
+}
 
 // BeginReview returns a pin only for a complete preview. The caller must close it.
 func BeginReview(ctx context.Context, path string, l Limits) (Snapshot, *ReviewRoot) {
@@ -136,7 +151,7 @@ func sweep(parent context.Context, roots []string, l Limits, expected *ReviewRoo
 		case done <- result{s, pin}:
 		case <-ctx.Done():
 			if pin != nil {
-				pin.Close()
+				pin.file.Close()
 			}
 		}
 	}()
@@ -146,7 +161,8 @@ func sweep(parent context.Context, roots []string, l Limits, expected *ReviewRoo
 			return res.s, res.pin
 		}
 		if res.pin != nil {
-			res.pin.Close()
+			// Cancellation won during handoff. The scan budget is spent.
+			go res.pin.file.Close()
 		}
 	case <-ctx.Done():
 	}

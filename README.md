@@ -179,6 +179,8 @@ review stops before scanning the replacement. Compare signed
 allocation and available-space changes and the provisional free-space tier.
 A gain cannot prove removal or incident recovery. Check `disk-preview` again.
 The review stays unresolved. Nothing is sent, persisted or deleted.
+When review ends, the command waits up to 100 ms for the directory to
+close. A close error or timeout causes exit 1.
 [CLI details and exit codes](specs/005-disk-requests/contracts/cli.md).
 
 ## Host monitoring

@@ -652,6 +652,8 @@ func TestDiskSweepGlobals(t *testing.T) {
 		{"--review=false", "disk-sweep", "--root=" + root},
 		{"--json=1", "disk-sweep", "--root=" + root},
 		{"--unknown=" + root, "disk-sweep", "--root=" + root},
+		{"--unknown=/private/path", "--root", "/tmp", "disk-sweep"},
+		{"--unknown", "private-value", "--root", root, "disk-sweep"},
 		{"--json", "disk-sweep", "--root=" + root, "--pressure=" + root},
 	} {
 		var out, stderr bytes.Buffer

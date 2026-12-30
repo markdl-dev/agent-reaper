@@ -38,7 +38,8 @@ Global flags may precede or follow `disk-sweep`. Output is always plain
 unless `--json` is set. The sweep accepts `--no-color`, checks that
 `--policy` has a nonempty path and that `--state-dir` has an absolute path,
 and accesses neither through those flags. Usage errors print only the
-fixed sweep help to stderr (exit 2).
+fixed sweep help to stderr (exit 2), even when a malformed flag and a
+separate root path precede the command.
 
 Use physical absolute paths. System scope starts at / on Linux and at
 /System/Volumes/Data then / on macOS. Stay within each root mount. Skip
@@ -93,6 +94,9 @@ timestamp in UTC. It records local receipt of the valid claim. Require
 preview at < claimed_at < rescan capacity_at. If the wall clock breaks
 this order, report an incomparable result and exit 5.
 Keep the preview directory open through review to prevent inode reuse.
+After review, wait at most 100 ms for the directory to close. Exit 1 on a
+close error or timeout. If the scan expires before review takes ownership,
+start closing the directory without waiting for the close to finish.
 Check the reopened directory against the original mount, device and inode
 before reading capacity or entries. Refuse a replacement without scanning it.
 A timely refuse ends review with exit 5. All prompts share one deadline,

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -191,6 +192,44 @@ func TestSweepReviewPin(t *testing.T) {
 	if unix.Fstat(int(pin.file.Fd()), &st) != nil || identity(st) != before.Roots[0].Identity {
 		t.Fatal("preview inode must remain open through review")
 	}
+}
+
+type stalledDirectory struct {
+	*os.File
+	closed chan error
+}
+
+func (d *stalledDirectory) Close() error {
+	time.Sleep(time.Second)
+	err := d.File.Close()
+	d.closed <- err
+	return err
+}
+
+func TestSweepStalledPinClose(t *testing.T) {
+	f, err := os.Open(tree(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		d := &stalledDirectory{f, make(chan error, 1)}
+		pin := &ReviewRoot{file: d}
+		start := time.Now()
+		if err := pin.Close(); err != context.DeadlineExceeded {
+			t.Errorf("close returned %v", err)
+		}
+		if elapsed := time.Since(start); elapsed != 100*time.Millisecond {
+			t.Errorf("waited %v for stalled close", elapsed)
+		}
+		select {
+		case err := <-d.closed:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(time.Second):
+			t.Error("directory close never finished")
+		}
+	})
 }
 
 func TestSweepClosedReview(t *testing.T) {
