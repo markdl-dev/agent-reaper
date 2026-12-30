@@ -255,6 +255,12 @@ func (ops sweepFS) inventory(ctx context.Context, path string, l Limits, left *i
 		r.gap("threshold_not_met")
 		return r
 	}
+	// Exercise the same mount guard as a child lookup even when the root
+	// is empty. On Linux this requires openat2 with RESOLVE_NO_XDEV.
+	if err := ops.statChild(fd, ".", &unix.Stat_t{}); err != nil {
+		r.gap("mount")
+		return r
+	}
 	r.Complete = true
 	r.Groups = make(map[string]int64)
 	w := walk{statChild: ops.statChild, ctx: ctx, left: left, seen: make(map[string]bool), report: &r}

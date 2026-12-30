@@ -143,6 +143,42 @@ func TestSweepMountBoundary(t *testing.T) {
 	}
 }
 
+func TestSweepEmptyRootRequiresChildLookup(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits := Limits{Depth: 1, Entries: 1, Budget: time.Second}
+	before, validPin := BeginReview(t.Context(), root, limits)
+	if validPin == nil {
+		t.Fatal(before)
+	}
+	defer validPin.Close()
+	if r := before.Roots[0]; !r.Complete || r.Entries != 0 {
+		t.Fatal(r)
+	}
+
+	ops := sweepFS{
+		openat: unix.Openat,
+		statChild: func(fd int, name string, st *unix.Stat_t) error {
+			if name != "." {
+				t.Fatalf("unexpected lookup %q in empty root", name)
+			}
+			// Model a kernel without openat2.
+			return unix.ENOSYS
+		},
+	}
+	left := limits.Entries
+	pin := &ReviewRoot{path: root}
+	r := ops.inventory(t.Context(), root, limits, &left, nil, pin)
+	if pin.file != nil {
+		defer pin.Close()
+	}
+	if r.Complete || r.Gaps["mount"] != 1 || pin.file != nil || r.Entries != 0 || left != 1 {
+		t.Fatalf("pin=%v left=%d inventory=%+v", pin.file != nil, left, r)
+	}
+}
+
 func TestSweepReviewPin(t *testing.T) {
 	d := tree(t)
 	before, pin := BeginReview(t.Context(), d, Limits{Entries: 10, Depth: 3, Budget: time.Second})
@@ -345,6 +381,9 @@ func TestSweepCancelDuringChildLookup(t *testing.T) {
 		},
 		statChild: func(fd int, name string, st *unix.Stat_t) error {
 			err := statChild(fd, name, st)
+			if name == "." {
+				return err
+			}
 			close(started)
 			<-resume
 			return err

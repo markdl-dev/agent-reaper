@@ -48,7 +48,8 @@ their descendants even for explicit roots. The same names below other
 directories do not trigger this exclusion. When walking from `/`, skip
 `/Volumes`. Nested directories named `Volumes` and explicit volume roots
 remain eligible. Linux requires statx mount IDs and
-openat2 with RESOLVE_NO_XDEV. Missing support makes coverage incomplete. Scope limits
+openat2 with RESOLVE_NO_XDEV. Check both even for empty roots. Missing
+support makes coverage incomplete and prevents review. Scope limits
 follow data-model.md Sweep.bounds. Default depth 16, budget 10s, entries
 10000. Check the shared entry count before every directory read, including
 after recursion and on later roots. At zero, report an `entries` gap for
