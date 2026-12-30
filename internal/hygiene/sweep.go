@@ -302,16 +302,20 @@ func (w *walk) dir(f *os.File, base unix.Stat_t, depth int, kind string, atRoot 
 	}
 	w.seen[id] = true
 	for w.ctx.Err() == nil {
+		// Even checking for EOF can consume another name. Record the
+		// shared limit once per root as recursive calls unwind.
+		if *w.left <= 0 {
+			if r.Gaps["entries"] == 0 {
+				r.gap("entries")
+			}
+			return
+		}
 		names, err := f.Readdirnames(1)
 		if err == io.EOF {
 			break
 		}
 		if err != nil || len(names) != 1 {
 			r.gap("unreadable")
-			return
-		}
-		if *w.left == 0 {
-			r.gap("entries")
 			return
 		}
 		*w.left--
@@ -327,7 +331,7 @@ func (w *walk) dir(f *os.File, base unix.Stat_t, depth int, kind string, atRoot 
 			continue
 		}
 		k := group(kind, name, atRoot)
-		if strings.EqualFold(name, "Volumes") {
+		if atRoot && strings.EqualFold(name, "Volumes") {
 			k = "protected"
 		}
 		if k == "protected" {

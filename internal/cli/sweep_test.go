@@ -589,3 +589,37 @@ func TestDiskSweepClosedStdout(t *testing.T) {
 		t.Fatalf("expected exit %d, got %v", ExitRuntime, err)
 	}
 }
+
+func TestDiskSweepBlockedHelpAndUsage(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want time.Duration
+	}{
+		{[]string{"--help"}, 10 * time.Second},
+		{[]string{"--invalid"}, 10 * time.Second},
+		{[]string{"--budget=1s", "--help"}, time.Second},
+		{[]string{"--budget=1s"}, time.Second},
+		{[]string{"--budget=2h"}, 10 * time.Second},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := blockedSweepWriter{make(chan struct{}), make(chan struct{})}
+				defer close(w.release)
+				start := time.Now()
+				done := make(chan int, 1)
+				go func() {
+					done <- sweepCommand(context.Background(), tc.args, nil, w, w, nil)
+				}()
+				<-w.started
+				select {
+				case code := <-done:
+					if code != ExitRuntime || time.Since(start) != tc.want {
+						t.Fatalf("exit %d after %v", code, time.Since(start))
+					}
+				case <-time.After(tc.want + time.Second):
+					t.Fatal("blocked output exceeded timeout")
+				}
+			})
+		})
+	}
+}

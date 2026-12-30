@@ -39,10 +39,15 @@ Use physical absolute paths. System scope starts at / on Linux and at
 symlinks, special files, reserved trees and nested mounts, including Linux
 bind mounts of files and directories. Reserve `/dev`, `/proc` and `/sys` and
 their descendants even for explicit roots. The same names below other
-directories do not trigger this exclusion. Linux requires statx mount IDs and
+directories do not trigger this exclusion. When walking from `/`, skip
+`/Volumes`. Nested directories named `Volumes` and explicit volume roots
+remain eligible. Linux requires statx mount IDs and
 openat2 with RESOLVE_NO_XDEV. Missing support makes coverage incomplete. Scope limits
 follow data-model.md Sweep.bounds. Default depth 16, budget 10s, entries
-10000. The first sample runs immediately. Wait at least 1m between samples,
+10000. Check the shared entry count before every directory read, including
+after recursion and on later roots. At zero, report an `entries` gap for
+each affected walk without probing for EOF, even on an exact fit.
+The first sample runs immediately. Wait at least 1m between samples,
 up to 1440 total. Triggers check current available bytes or default F03 free
 tier before walking. Each `--below-bytes` value must be positive. Each
 `--pressure` value must be `warning` or `critical`. An invalid value causes a
@@ -55,7 +60,9 @@ when the filesystem returns a valid reading, even if a trigger skips the walk.
 The at field marks root scan completion. Check complete and gaps before
 using file totals. A timeout discards the sample. No value implies reclaimability.
 
-Each inventory write gets a separate timeout equal to --budget. Interrupt or
+Each inventory, help or usage write gets a separate timeout equal to
+`--budget`. Help and usage use 10 seconds if parsing has yet to reach
+`--budget` or its value is invalid. Interrupt or
 termination stops the wait for output, including the first review prompt.
 A blocked write can leave a partial event. The command starts no further
 writes or scans after output failure. A broken stdout pipe counts as an

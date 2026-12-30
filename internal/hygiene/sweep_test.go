@@ -226,3 +226,78 @@ func TestSweepReservedTrees(t *testing.T) {
 		}
 	}
 }
+
+func TestSweepEntryLimitAcrossRoots(t *testing.T) {
+	d := tree(t)
+	empty := d + "/empty"
+	if err := os.Mkdir(empty, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// The first root contains exactly one file. Even checking for EOF
+	// would require a read beyond the shared limit.
+	s := Sweep(t.Context(), []string{d + "/.claude", empty, d}, Limits{Depth: 3, Entries: 1, Budget: time.Second})
+	if s.TimedOut || len(s.Roots) != 3 {
+		t.Fatal(s)
+	}
+	for i, want := range []int{1, 0, 0} {
+		r := s.Roots[i]
+		if r.Complete || r.Gaps["entries"] != 1 || r.Entries != want || r.Files != want {
+			t.Errorf("root %d: %+v", i, r)
+		}
+	}
+}
+
+func walkSweepFixture(t *testing.T, d string, left int, atRoot bool) (*os.File, Inventory) {
+	t.Helper()
+	f, err := os.Open(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	var base unix.Stat_t
+	if err := unix.Fstat(int(f.Fd()), &base); err != nil {
+		t.Fatal(err)
+	}
+	r := Inventory{Complete: true, Groups: make(map[string]int64)}
+	w := walk{ctx: t.Context(), left: &left, seen: make(map[string]bool), report: &r, statChild: statChild}
+	w.dir(f, base, 5, "ordinary-or-unknown", atRoot)
+	return f, r
+}
+
+func TestSweepEntryLimitOnReturn(t *testing.T) {
+	d := t.TempDir()
+	for _, name := range []string{"a", "b"} {
+		if err := os.Mkdir(filepath.Join(d, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f, r := walkSweepFixture(t, d, 1, false)
+	if names, err := f.Readdirnames(1); err != nil || len(names) != 1 {
+		t.Fatalf("expected unread sibling, got %v, %v", names, err)
+	}
+	if r.Complete || r.Gaps["entries"] != 1 || r.Entries != 1 {
+		t.Fatal(r)
+	}
+}
+
+func TestSweepVolumes(t *testing.T) {
+	d := tree(t)
+	if err := os.MkdirAll(d+"/Volumes/volumes", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(d+"/Volumes/volumes/file", []byte("data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	l := Limits{Depth: 5, Entries: 20, Budget: time.Second}
+	s := Sweep(t.Context(), []string{d, d + "/Volumes"}, l)
+	for i, want := range []int64{16, 4} {
+		if r := s.Roots[i]; !r.Complete || r.Logical != want {
+			t.Errorf("root %d: %+v", i, r)
+		}
+	}
+	// Model a walk starting at / with the same disposable directory.
+	_, r := walkSweepFixture(t, d, l.Entries, true)
+	if r.Gaps["protected"] != 1 || r.Logical != 12 {
+		t.Fatal(r)
+	}
+}

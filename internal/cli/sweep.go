@@ -20,6 +20,8 @@ import (
 	"github.com/markdl-dev/agent-reaper/internal/hygiene"
 )
 
+const defaultSweepBudget = 10 * time.Second
+
 const sweepUsage = `disk-sweep (--root <absolute-dir> ... | --system) [--json]
       [--entries <n>] [--depth <n>] [--budget <dur>]
       [--below-bytes <n> | --pressure (warning | critical)]
@@ -30,7 +32,7 @@ const sweepHelp = sweepUsage + `
 
   --entries 10000   total traversal budget (1..10000)
   --depth 16        maximum depth (1..64)
-  --budget 10s      time per scan and separately per inventory write (maximum 60s)
+  --budget 10s      time per scan and per inventory, help or usage write (maximum 60s)
   --pressure LEVEL  warning includes critical, critical selects only critical
   --below-bytes N   walk only where available bytes are below N (N > 0)
   --interval 1h --count 2   repeat in foreground (minimum 1m, maximum 1440 checks)
@@ -118,7 +120,7 @@ func sweepCommand(ctx context.Context, args []string, in io.Reader, out, errOut 
 	})
 	fs.IntVar(&limits.Depth, "depth", 16, "")
 	fs.IntVar(&limits.Entries, "entries", 10000, "")
-	fs.DurationVar(&limits.Budget, "budget", 10*time.Second, "")
+	fs.DurationVar(&limits.Budget, "budget", defaultSweepBudget, "")
 	fs.Func("below-bytes", "", func(s string) error {
 		n, err := strconv.ParseInt(s, 0, 64)
 		if err != nil || n <= 0 {
@@ -133,7 +135,13 @@ func sweepCommand(ctx context.Context, args []string, in io.Reader, out, errOut 
 	interval := fs.Duration("interval", 0, "")
 	count := fs.Int("count", 1, "")
 	help := func(w io.Writer, code int) int {
-		if !writeSweep(ctx, func() bool {
+		budget := limits.Budget
+		if budget <= 0 || budget > time.Minute {
+			budget = defaultSweepBudget
+		}
+		writeCtx, cancel := context.WithTimeout(ctx, budget)
+		defer cancel()
+		if !writeSweep(writeCtx, func() bool {
 			_, err := fmt.Fprint(w, sweepHelp)
 			return err == nil
 		}) {

@@ -67,6 +67,12 @@ go test -mod=readonly -race -count=1 ./internal/hygiene ./internal/cli -run '^Te
 
 - TestSweepMountBoundary simulates EXDEV for a same-device directory and file.
   Neither contributes file data. No live mounts were created or scanned.
+- TestSweepEntryLimitOnReturn checks that the next sibling remains unread.
+  TestSweepEntryLimitAcrossRoots covers an exact fit followed by empty
+  and populated roots. TestSweepVolumes models a walk from `/` and checks
+  that nested directories named `Volumes` contribute to file totals.
+- TestDiskSweepBlockedHelpAndUsage uses a virtual clock to check write
+  deadlines without cancellation, including an out-of-range budget.
 - TestSweepReviewPin, TestSweepClosedReview and TestSweepReviewMountReplacement
   cover descriptor lifetime and a simulated mount change with matching device
   and inode. TestDiskReview replaces the directory after preview and checks

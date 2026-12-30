@@ -119,17 +119,22 @@ agent-reaper disk-sweep --root "$dir" --review
 For broader coverage, `--system` selects the root filesystem and, on macOS,
 the Data volume first. The sweep skips the system trees `/dev`, `/proc` and
 `/sys`, including their descendants. Ordinary directories such as
-`~/dev/project` remain in scope. Other mounts require explicit roots. Linux skips bind
+`~/dev/project` remain in scope. A walk from `/` skips `/Volumes` but includes
+ordinary nested directories named `Volumes`. Other mounts require explicit roots. Linux skips bind
 mounts of files and directories even on the same device. If the kernel cannot
 check mount boundaries, coverage is incomplete. Repeat `--root`
 up to 16 times in place of `--system`. Results follow argument order.
 Roots share a 10,000-entry and 10-second default budget, with depth 16.
 Avoid overlapping roots and never add volume totals across roots.
-This is a bounded sample. Large trees can exhaust the budget early.
+At the entry limit the sweep stops reading names, even to check for the
+end of a directory. The current walk and later walks report an `entries`
+gap even if no files remain.
 Check `complete` and `gaps` before interpreting sizes. Narrow the scope to
 investigate incomplete results. A stalled syscall can outlive the deadline.
-The command stops polling on timeout. Each inventory write gets a separate
-time limit equal to `--budget`. Interrupting the command also stops the wait
+The command stops polling on timeout. Each inventory, help or usage write
+gets a separate time limit equal to `--budget`. Help and usage default to
+10 seconds if the budget is invalid or hasn't been parsed yet.
+Interrupting the command also stops the wait
 for blocked output. If the reader closes the stdout pipe, the next write
 fails and the sweep exits 1.
 
