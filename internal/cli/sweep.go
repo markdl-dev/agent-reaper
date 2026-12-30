@@ -94,6 +94,9 @@ func sweepArgs(args []string) ([]string, bool) {
 			}
 			return append(args[:i:i], args[i+1:]...), true
 		}
+		if _, known := commandFlags[arg]; known {
+			return nil, false
+		}
 		if arg == "--" || arg == "-" || !strings.HasPrefix(arg, "-") {
 			break
 		}

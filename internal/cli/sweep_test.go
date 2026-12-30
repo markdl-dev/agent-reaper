@@ -672,6 +672,14 @@ func TestDiskSweepGlobalOtherCommand(t *testing.T) {
 	}
 }
 
+func TestDiskSweepGlobalScanHelp(t *testing.T) {
+	var out, stderr bytes.Buffer
+	args := []string{"--policy", "disk-sweep", "--all", "scan", "--help"}
+	if code := Main(args, &out, &stderr); code != ExitOK || out.String() != usage || stderr.Len() != 0 {
+		t.Fatalf("expected scan help, got exit %d, stdout %q, stderr %q", code, out.String(), stderr.String())
+	}
+}
+
 func TestDiskSweepGlobalBlockedOutput(t *testing.T) {
 	for _, flag := range []string{"--help", "--invalid", "--version"} {
 		t.Run(flag, func(t *testing.T) {
