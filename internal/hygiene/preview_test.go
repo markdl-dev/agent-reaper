@@ -10,6 +10,20 @@ import (
 	"github.com/markdl-dev/agent-reaper/internal/policy"
 )
 
+func TestPreviewDerivationSkips(t *testing.T) {
+	v := monitor.View{History: monitor.HistoryView{Available: true, Latest: &monitor.Record{}}}
+	v.Derived.Skipped = 1
+	r := Preview(policy.Default(), v)
+	if !r.Incomplete || r.Stale || r.History != "incomplete" {
+		t.Fatal(r)
+	}
+	v.Stale = true
+	r = Preview(policy.Default(), v)
+	if !r.Incomplete || !r.Stale || r.History != "stale" {
+		t.Fatal(r)
+	}
+}
+
 func TestPreviewCombinedHistoryDegradation(t *testing.T) {
 	for _, history := range []monitor.HistoryView{
 		{Available: true, Latest: &monitor.Record{}, Skipped: 1},

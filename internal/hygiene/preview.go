@@ -59,7 +59,7 @@ func Preview(p *policy.Policy, v monitor.View) Report {
 	}
 	h := v.History
 	r.Stale = v.Stale
-	r.Incomplete = h.Skipped != 0 || h.Damaged != 0 || h.InProgress
+	r.Incomplete = h.Skipped != 0 || h.Damaged != 0 || h.InProgress || v.Derived.Skipped != 0
 	switch {
 	case !h.Available || h.Latest == nil:
 		r.History = "unavailable"
