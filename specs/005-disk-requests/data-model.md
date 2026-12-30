@@ -1,0 +1,28 @@
+# Records and transitions
+
+A filesystem incident binds stable volume identity, opening time and F03 evidence.
+A request binds incident, volume, exact candidate identity, owner, correlation,
+cooldown, evidence time, deadline, transition time and reason. Unknown facts block contact.
+Reserve once under lock. Dispatch once. An interrupted reservation becomes unresolved.
+Delivered → acknowledged or deferred → completion-claimed. Refusal or timeout escalates.
+Only authenticated newer replies for this exact request may advance it. Verification
+requires a later independent measurement. Incident recovery is separate from verification.
+
+Future private snapshot limited to 1 MiB and 256 records, 14 days closed retention
+or cooldown if longer. Lock without waiting. Reject malformed state, unsafe paths and
+overflow. Never evict unresolved work. Limit a scan to 60 seconds and 10,000 entries,
+a redacted request to 4 KiB and delivery to 5 seconds. Fail closed on any limit.
+Audit intent and outcome separately. Retain no raw arguments, credentials or paths.
+
+## Constraint references
+
+- Storage.snapshot uses the private size, retention and record bounds above.
+- Request.key combines incident, filesystem, candidate identity and owner. Record
+  correlation, reservation time, cooldown expiry and deadline before sending.
+- Delivery.payload is the authorized redacted review request subject to the byte
+  and delivery time limits above.
+- Reply.sequence starts at one and advances by exactly one per authenticated reply.
+  Bind the recipient and request identifier before considering sequence or status.
+- Measurement.identity must match the request's volume and candidate and the original
+  baseline time. An after-reading must follow the claim and precede the deadline.
+  Unknown allocation, removal, quarantine or availability cannot verify a claim.

@@ -53,6 +53,8 @@ resolution arguments live with each review.
 | DR-021 | 2026-12-05 | F04 increment A | Session cookie scoped to a secret per-session path so other local services never receive it | Delegated pre-v1 security-contract choice | implemented (PR #36) | n/a |
 | DR-022 | 2026-12-07 | F04 increment B | Lock-free audit page shows unchanged anchor problems as unconfirmed, every problem listed, with the locked `audit` as the definitive check | Owner choice (review convergence stop) | implemented (PR #38) | cleared |
 | DR-023 | 2026-12-18 | roadmap documentation | Keep one roadmap and link it from the README | Recommendation approved | approved | n/a |
+| DR-024 | 2026-12-30 | F12 governance | Bounded records and explicit review requests | Recommendation approved | implementing | Delivery blocked on provider acceptance |
+| DR-025 | 2026-12-30 | State directory fixture | Compare ancestor modes under the inherited umask | Delegated project choice | verified locally | Full suite pending |
 
 ## Entries
 
@@ -735,3 +737,25 @@ resolution arguments live with each review.
 - **Revisit if:** readers still cannot find the roadmap, a consumer requires `ROADMAP.md`, or
   parallel delivery repeatedly obscures ownership or blockers. Any future board should derive
   its view from issues rather than replace the repository's evidence-backed roadmap.
+
+### DR-024 — Disk request authority
+
+Principles I and II previously allowed no independent record of a reply. Using monitoring
+history for that purpose would mix delivery state with samples that can expire. The
+v1.5.0 proposal permits only bounded private incident, request and reply records and
+explicitly authorized review messages. It leaves all deletion and audit safeguards intact.
+A full store stops contact. Reports stay read-only. No route, credentials or new service
+ships with the preview. See [the delivery plan](../../specs/005-disk-requests/plan.md)
+and [fixture checks](../../specs/005-disk-requests/quickstart.md). Revisit before enabling
+delivery once provider identity, audit and crash tests pass.
+
+### DR-025 — State directory fixture under restrictive umasks
+
+The baseline TestCreateFlushesEveryNewLevel assumed that requesting 0755 always
+created 0755 ancestors. An inherited umask of 077 yields 0700. The test now compares
+both ancestors with a 0755 control directory created in the same fixture. It rejects
+group or other writes, checks the final directory is 0700 and retains every parent
+flush assertion. This avoids changing a process-wide umask or widening runtime
+permissions. The original assertion failed locally under 077 and the revised race
+test passed. Revisit if the ancestor creation policy changes. See
+[issue 43 verification](../../specs/005-disk-requests/verification.md).

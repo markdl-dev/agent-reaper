@@ -11,7 +11,7 @@
 >
 > The software is provided "AS IS" under Apache-2.0, without warranty.
 
-Source version [0.1.0-alpha.1](VERSION) · [Changelog](CHANGELOG.md).
+Source version [0.1.0-alpha.2](VERSION) · [Changelog](CHANGELOG.md).
 This version identifies the development source. No binary release has been tagged.
 
 Agent Reaper helps you inspect and clean up processes on hosts that run AI
@@ -89,6 +89,25 @@ are refused at start (exit 5). Every request passes a Host check, every form an 
 CSRF check, and every response carries a restrictive content security policy. A busy state
 lock at start (for example during `apply`) exits 6 without writing a token. Remote use through
 `tailscale serve`, refused exposures and the full rules: [docs/dashboard.md](docs/dashboard.md).
+
+## Disk pressure preview
+
+Run `agent-reaper disk-preview` or `agent-reaper disk-preview --json` to inspect
+available bytes, free-space and time-to-full alerts, and configured fill-rate alerts.
+The preview uses the same thresholds and recorded history as `status`. It skips
+agent collection and the optional gateway probe. Transitions are provisional.
+The preview checks device identity back to the start of each active alert.
+A remount or missing entry sample marks that filesystem's history as uncertain.
+Available bytes reflect the current reading. The tier may still reflect the
+previous volume until recovery.
+A sustained alert has stayed in its current tier for the configured persistence
+interval with continuous observations on the same device. A return to readable
+at the exact start of the interval counts. A missing reading,
+a gap longer than `monitor.max_gap` or a reboot breaks that evidence.
+Missing history can leave time-to-full unknown. Use `watch` to collect history.
+
+Follow up manually. The preview cannot inventory artifacts, identify owners, record
+incidents, contact agents, verify cleanup or delete anything. It writes no state.
 
 ## Host monitoring
 

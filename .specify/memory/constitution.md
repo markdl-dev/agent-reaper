@@ -6,8 +6,8 @@
 
 Every command, page and scheduled job MUST be read-only unless it is explicitly executing an
 authorized plan. The only exceptions are the plan workflow's own bookkeeping, as defined in
-Principle II, the monitoring-history exception below, and the dashboard-authentication
-exception below. `scan`, `explain`, `status`, `report`, `doctor`, and the dashboard without
+Principle II, the monitoring-history exception, the dashboard-authentication exception
+and the disk request exception below. `scan`, `explain`, `status`, `report`, `doctor`, and the dashboard without
 actions enabled MUST NOT send signals, delete or move files, run Git commands that change
 state, fetch from remotes, or push. Read-only behaviour MUST be proven by tests, not by naming.
 
@@ -64,6 +64,25 @@ history, neighbouring files or workloads may be modified under this exception. T
 prove these boundaries using task-owned fixtures, including hostile links and unsafe state.
 All other dashboard security controls in Principles VI and VIII remain mandatory.
 
+**Disk request exception.** Only an explicitly invoked foreground disk request workflow
+may maintain its own incident, request and authenticated reply records in private state.
+It MUST use the existing state directory and lock rules, owner-only files (0600), fixed
+names, atomic updates and explicit limits on time, bytes, records and retention. It may
+expire only its own closed records after retention and deduplication windows. It MUST
+refuse links, unexpected types or owners, escapes, corrupt state and unsafe permissions.
+Lock contention, storage failure or uncertain delivery MUST stop further sends and give the
+operator a reason. Reports and previews MUST neither write these records nor send requests.
+
+Only explicit operator authorization and a configured, authenticated destination for the
+freshly verified owner may enable a bounded, redacted review request. Recheck identity,
+activity, protection and route before sending. Require durable deduplication before dispatch,
+audit under Principle VII and authenticate replies against the request and recipient.
+Uncertain evidence MUST yield operator-only reporting. No commands, session input, issue
+comments or cleanup authority may travel through this exception. A request or reply MUST
+never authorize workload changes. Tests MUST prove isolation, crash safety and refusal on
+ambiguous evidence. This exception lets operators track follow-up across restarts while
+preserving all deletion safeguards.
+
 Every other command, page and scheduled job remains bound by the rule above. Tests MUST prove
 that neighbouring files, plans, audit records and targets outside the directory can be neither
 deleted nor modified, including through symbolic or hard links. Whether a scheduled job may run `watch` is decided by the scheduler feature, under this
@@ -75,21 +94,23 @@ useful without unbounded disk growth, and the exception is kept narrow, explicit
 
 ### II. Preview Equals Execution
 
-Every mutation MUST be the execution of a persisted plan that lists exact targets, identity
-snapshots, reasons, evidence and the policy digest, and that the operator authorized by plan
-identifier and digest. Execution MUST NOT add, broaden or substitute targets; it may only skip.
+Except for the bounded operations below, every mutation MUST execute a persisted plan
+that lists exact targets, identity snapshots, reasons, evidence and the policy digest.
+The operator MUST authorize that plan by identifier and digest. Execution may only skip
+targets and MUST NOT add, broaden or substitute them.
 
-Three kinds of write are not plan executions:
+Four exceptions apply under Principle I:
 
 - the bookkeeping that the plan workflow itself requires: persisting plans, appending audit
   records, and atomically writing or replacing the tool's own integrity metadata (such as the
   audit anchor), including removing a temporary file that the same write just created;
 - the bounded monitoring-history maintenance permitted by Principle I;
-- the bounded dashboard-authentication bookkeeping permitted by Principle I.
+- the bounded dashboard-authentication bookkeeping permitted by Principle I, and
+- only the bounded disk records and explicit review requests permitted by Principle I.
 
 None may touch workloads, user data or any file the tool does not own. Outside plan execution,
-plans and audit records are never deleted. Monitoring-history segments are the only recorded data
-that may be deleted, and only under Principle I's exception.
+plans and audit records are never deleted. Only monitoring-history segments and expired closed disk records
+may be discarded under their respective Principle I limits.
 
 Rationale: a confirmation that differs from what runs is not consent.
 
@@ -239,4 +260,4 @@ expanding guidance, PATCH for clarifications. Reviews of every specification, pl
 request MUST check compliance with these principles; deviations must be justified in writing
 or rejected.
 
-**Version**: 1.4.0 | **Ratified**: 2026-11-28 | **Last Amended**: 2026-12-05
+**Version**: 1.5.0 | **Ratified**: 2026-11-28 | **Last Amended**: 2026-12-30

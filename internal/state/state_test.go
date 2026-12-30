@@ -327,7 +327,30 @@ func TestCreateFlushesEveryNewLevel(t *testing.T) {
 			t.Fatalf("flushed %v, want %v", flushed, want)
 		}
 	}
-	if fi, _ := os.Lstat(filepath.Join(base, "a")); fi.Mode().Perm() != 0o755 {
-		t.Fatalf("ancestor mode %v", fi.Mode())
+	// Compare both ancestors with the same requested mode filtered by
+	// this process's inherited umask. Never change the process-wide mask.
+	control := filepath.Join(base, "control")
+	if err := os.Mkdir(control, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mode := func(path string) os.FileMode {
+		t.Helper()
+		fi, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !fi.IsDir() {
+			t.Fatalf("%s is not a directory", path)
+		}
+		return fi.Mode().Perm()
+	}
+	expected := mode(control)
+	for _, ancestor := range want[1:] {
+		if got := mode(ancestor); got != expected || got&0o022 != 0 {
+			t.Fatalf("%s mode %o, want %o without group or other writes", ancestor, got, expected)
+		}
+	}
+	if got := mode(target); got != 0o700 {
+		t.Fatalf("state mode %o, want 0700", got)
 	}
 }
