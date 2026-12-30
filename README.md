@@ -157,12 +157,13 @@ remain unknown without fresh corroboration. Hard links count once per root.
 Snapshots, shared storage and open deleted files complicate accounting.
 
 The first check runs immediately. Repeats wait at least one minute after
-each check. Choose either `--below-bytes N` for strictly less than N available
+each check. Omit `--interval` for a single check, including `--review`.
+An explicit zero interval is invalid. Choose either `--below-bytes N` for strictly less than N available
 bytes or `--pressure warning` (includes critical) or `--pressure critical`.
 `--below-bytes`, `--count`, `--entries` and `--depth` take positive decimal
 integers. Leading zeros are allowed, so `--count 010` means ten checks.
-Every `--pressure` value must be valid, even if a later flag
-overrides it. Both triggers use current capacity. Pressure uses built-in
+If you repeat a numeric, duration or `--pressure` flag, every value must
+be valid. The last value takes effect. Both triggers use current capacity. Pressure uses built-in
 F03 defaults without history or local policy overrides. The command stays in
 the foreground. `watch` is unchanged.
 

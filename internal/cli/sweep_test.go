@@ -355,7 +355,9 @@ func TestDiskPeriodic(t *testing.T) {
 	var b bytes.Buffer
 	calls := 0
 	wait := func(ctx context.Context, d time.Duration) bool { calls++; return d == time.Minute }
-	if sweepCommand(t.Context(), []string{"--root", d, "--interval", "1m", "--count", "3"}, nil, &b, &b, wait) != 0 || calls != 2 || strings.Count(b.String(), "complete=true") != 3 {
+	args := []string{"--root", d, "--interval=2m", "--interval=1m", "--count=2", "--count=3",
+		"--depth=1", "--depth=64", "--entries=1", "--entries=10000", "--budget=1s", "--budget=60s"}
+	if sweepCommand(t.Context(), args, nil, &b, &b, wait) != 0 || calls != 2 || strings.Count(b.String(), "complete=true") != 3 {
 		t.Fatal(b.String())
 	}
 	check()
@@ -617,6 +619,7 @@ func TestDiskSweepBlockedHelpAndUsage(t *testing.T) {
 		{[]string{"--budget=1s", "--help"}, time.Second},
 		{[]string{"--budget=1s"}, time.Second},
 		{[]string{"--budget=2h"}, 10 * time.Second},
+		{[]string{"--budget=1s", "--budget=0"}, 10 * time.Second},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -798,6 +801,37 @@ func TestDiskSweepGlobalBlockedOutput(t *testing.T) {
 				t.Fatal("blocked output exceeded budget")
 			}
 		})
+	}
+}
+
+func TestDiskSweepInvalidNumericFlags(t *testing.T) {
+	root := sweepFixture(t)
+	defer checkSweepTree(t, filepath.Dir(root))()
+	for _, flags := range [][]string{
+		{"--interval=0"},
+		{"--review", "--interval", "0s"},
+		{"--entries=0", "--entries=10"},
+		{"--entries", "10001", "--entries=10"},
+		{"--depth=-1", "--depth=8"},
+		{"--depth=8", "--depth=65", "--depth=16"},
+		{"--count=0", "--count=1"},
+		{"--count=1441", "--count=2", "--interval=1m"},
+		{"--below-bytes=0", "--below-bytes=1"},
+		{"--budget=0", "--budget=1s"},
+		{"--budget", "61s", "--budget=10s"},
+		{"--interval=0", "--interval=1m", "--count=2"},
+		{"--interval=59s", "--interval=1m", "--count=2"},
+	} {
+		args := append([]string{"--root", root}, flags...)
+		var out, stderr bytes.Buffer
+		wait := func(context.Context, time.Duration) bool {
+			t.Errorf("%v: unexpected wait", flags)
+			return false
+		}
+		code := sweepCommand(t.Context(), args, strings.NewReader(""), &out, &stderr, wait)
+		if code != ExitUsage || out.Len() != 0 || stderr.String() != sweepHelp {
+			t.Errorf("%v: exit %d, expected only fixed usage", flags, code)
+		}
 	}
 }
 

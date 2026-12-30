@@ -16,6 +16,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const (
+	MaxSweepEntries = 10000
+	MaxSweepDepth   = 64
+	MaxSweepBudget  = time.Minute
+)
+
 type Limits struct {
 	Pressure       string
 	Entries, Depth int
@@ -24,7 +30,10 @@ type Limits struct {
 }
 
 func (l Limits) Valid() bool {
-	return (l.Pressure == "" || (l.BelowBytes == 0 && (l.Pressure == "warning" || l.Pressure == "critical"))) && l.Entries > 0 && l.Entries <= 10000 && l.Depth > 0 && l.Depth <= 64 && l.Budget > 0 && l.Budget <= time.Minute && l.BelowBytes >= 0
+	return (l.Pressure == "" || (l.BelowBytes == 0 && (l.Pressure == "warning" || l.Pressure == "critical"))) &&
+		l.Entries > 0 && l.Entries <= MaxSweepEntries &&
+		l.Depth > 0 && l.Depth <= MaxSweepDepth &&
+		l.Budget > 0 && l.Budget <= MaxSweepBudget && l.BelowBytes >= 0
 }
 
 type Snapshot struct {

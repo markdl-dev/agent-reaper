@@ -61,13 +61,17 @@ follow data-model.md Sweep.bounds. Default depth 16, budget 10s, entries
 after recursion and on later roots. At zero, report an `entries` gap for
 each affected walk without probing for EOF, even on an exact fit.
 The first sample runs immediately. Wait at least 1m between samples,
-up to 1440 total. Triggers check current available bytes or default F03 free
+up to 1440 total. Supply `--interval` only with a count of 2–1440.
+Omit it for a single sample, including `--review`. Zero is invalid.
+Triggers check current available bytes or default F03 free
 tier before walking. `--count`, `--entries`, `--depth` and `--below-bytes`
 take positive decimal integers. Each `--below-bytes` value must be at most
 9223372036854775807. Leading zeros keep their decimal meaning.
 Base prefixes and digit separators are invalid. Each `--pressure` value must
-be `warning` or `critical`. An invalid value causes a
-usage error even if a later value is valid. A skipped walk has incomplete coverage.
+be `warning` or `critical`. Every numeric, duration and pressure value must
+pass validation. An invalid occurrence causes a usage error even if a later
+value is valid. Otherwise the last value of each of these flags takes effect.
+A skipped walk has incomplete coverage.
 
 Text is default. JSON emits one object per line. Inventory events carry
 report.roots in input order. Check capacity_known before interpreting
