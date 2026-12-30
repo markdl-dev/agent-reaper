@@ -623,3 +623,72 @@ func TestDiskSweepBlockedHelpAndUsage(t *testing.T) {
 		})
 	}
 }
+
+func TestDiskSweepGlobals(t *testing.T) {
+	root := sweepFixture(t)
+	defer checkSweepTree(t, filepath.Dir(root))()
+	for _, args := range [][]string{
+		{"--json", "disk-sweep", "--root=" + root},
+		{"--no-color", "--policy", "disk-sweep", "--state-dir=" + root, "disk-sweep", "--root", root, "--json"},
+		{"disk-sweep", "--policy=" + root, "--state-dir", root, "--no-color", "--json", "--root", root},
+	} {
+		var out, stderr bytes.Buffer
+		if code := Main(args, &out, &stderr); code != ExitOK || !json.Valid(out.Bytes()) || stderr.Len() != 0 || strings.Contains(out.String(), root) {
+			t.Errorf("%v: exit %d, invalid or private output", args, code)
+		}
+	}
+	for _, args := range [][]string{
+		{"--json", "disk-sweep", "--root=" + root, "--invalid"},
+		{"--state-dir=relative", "disk-sweep", "--root=" + root},
+		{"--policy", "disk-sweep", "--root=" + root},
+		{"--review=false", "disk-sweep", "--root=" + root},
+		{"--json=1", "disk-sweep", "--root=" + root},
+		{"--unknown=" + root, "disk-sweep", "--root=" + root},
+		{"--json", "disk-sweep", "--root=" + root, "--pressure=" + root},
+	} {
+		var out, stderr bytes.Buffer
+		if code := Main(args, &out, &stderr); code != ExitUsage || out.Len() != 0 || stderr.String() != sweepHelp {
+			t.Errorf("%v: exit %d, expected only fixed sweep usage", args, code)
+		}
+	}
+	for _, args := range [][]string{{"--help", "disk-sweep"}, {"--json", "disk-sweep", "--help"}} {
+		var out bytes.Buffer
+		if Main(args, &out, io.Discard) != ExitOK || out.String() != sweepHelp {
+			t.Errorf("%v: missing sweep help", args)
+		}
+	}
+	for _, args := range [][]string{{"--version", "disk-sweep"}, {"disk-sweep", "--version"}, {"--policy", "disk-sweep", "--version"}} {
+		var out bytes.Buffer
+		if Main(args, &out, io.Discard) != ExitOK || !strings.HasPrefix(out.String(), "agent-reaper ") {
+			t.Errorf("%v: missing version", args)
+		}
+	}
+}
+
+func TestDiskSweepGlobalOtherCommand(t *testing.T) {
+	var stderr bytes.Buffer
+	if code := Main([]string{"version", "--policy", "disk-sweep", "--unknown"}, io.Discard, &stderr); code != ExitUsage || !strings.Contains(stderr.String(), "unknown flag") {
+		t.Fatal("flag value redirected another command to sweep usage")
+	}
+}
+
+func TestDiskSweepGlobalBlockedOutput(t *testing.T) {
+	for _, flag := range []string{"--help", "--invalid", "--version"} {
+		t.Run(flag, func(t *testing.T) {
+			w := blockedSweepWriter{make(chan struct{}), make(chan struct{})}
+			defer close(w.release)
+			done := make(chan int, 1)
+			go func() {
+				done <- Main([]string{"--json", "disk-sweep", "--budget=20ms", flag}, w, w)
+			}()
+			select {
+			case code := <-done:
+				if code != ExitRuntime {
+					t.Fatalf("exit %d", code)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("blocked output exceeded budget")
+			}
+		})
+	}
+}

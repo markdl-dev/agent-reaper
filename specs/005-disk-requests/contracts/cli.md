@@ -34,6 +34,12 @@ never hide that F03 discarded stale state.
 [--below-bytes N | --pressure (warning | critical)]
 [--interval D --count N | --review] [--json]`
 
+Global flags may precede or follow `disk-sweep`. Output is always plain
+unless `--json` is set. The sweep accepts `--no-color`, checks that
+`--policy` has a nonempty path and that `--state-dir` has an absolute path,
+and accesses neither through those flags. Usage errors print only the
+fixed sweep help to stderr (exit 2).
+
 Use physical absolute paths. System scope starts at / on Linux and at
 /System/Volumes/Data then / on macOS. Stay within each root mount. Skip
 symlinks, special files, reserved trees and nested mounts, including Linux
@@ -60,8 +66,8 @@ when the filesystem returns a valid reading, even if a trigger skips the walk.
 The at field marks root scan completion. Check complete and gaps before
 using file totals. A timeout discards the sample. No value implies reclaimability.
 
-Each inventory, help or usage write gets a separate timeout equal to
-`--budget`. Help and usage use 10 seconds if parsing has yet to reach
+Each inventory, help, version or usage write gets a separate timeout equal to
+`--budget`. Help, version and usage use 10 seconds if parsing has yet to reach
 `--budget` or its value is invalid. Interrupt or
 termination stops the wait for output, including the first review prompt.
 A blocked write can leave a partial event. The command starts no further

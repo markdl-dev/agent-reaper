@@ -116,6 +116,12 @@ agent-reaper disk-sweep --root "$dir" --interval 1h --count 6 --pressure warning
 agent-reaper disk-sweep --root "$dir" --review
 ```
 
+Global flags can go before or after `disk-sweep`. For example,
+`agent-reaper --json disk-sweep --root "$dir"` prints one JSON object per line.
+The sweep checks the syntax of `--policy` and `--state-dir` but never opens
+either path through those flags. Usage errors print fixed help without
+repeating your arguments.
+
 For broader coverage, `--system` selects the root filesystem and, on macOS,
 the Data volume first. The sweep skips the system trees `/dev`, `/proc` and
 `/sys`, including their descendants. Ordinary directories such as
@@ -131,8 +137,8 @@ end of a directory. The current walk and later walks report an `entries`
 gap even if no files remain.
 Check `complete` and `gaps` before interpreting sizes. Narrow the scope to
 investigate incomplete results. A stalled syscall can outlive the deadline.
-The command stops polling on timeout. Each inventory, help or usage write
-gets a separate time limit equal to `--budget`. Help and usage default to
+The command stops polling on timeout. Each inventory, help, version or usage write
+gets a separate time limit equal to `--budget`. Help, version and usage default to
 10 seconds if the budget is invalid or hasn't been parsed yet.
 Interrupting the command also stops the wait
 for blocked output. If the reader closes the stdout pipe, the next write

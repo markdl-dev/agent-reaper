@@ -32,7 +32,7 @@ const sweepHelp = sweepUsage + `
 
   --entries 10000   total traversal budget (1..10000)
   --depth 16        maximum depth (1..64)
-  --budget 10s      time per scan and per inventory, help or usage write (maximum 60s)
+  --budget 10s      time per scan and per inventory, help, version or usage write (maximum 60s)
   --pressure LEVEL  warning includes critical, critical selects only critical
   --below-bytes N   walk only where available bytes are below N (N > 0)
   --interval 1h --count 2   repeat in foreground (minimum 1m, maximum 1440 checks)
@@ -79,6 +79,42 @@ func (e sweepEvent) String() string {
 	}
 	b.WriteString(e.Action)
 	return b.String()
+}
+
+// Find the command before parse can quote a private argument in an error.
+// Skip flag values even when they happen to be named disk-sweep.
+func sweepArgs(args []string) ([]string, bool) {
+	validPrefix := true
+	consumedSweep := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "disk-sweep" {
+			if !validPrefix {
+				return nil, true // Fixed usage only. Never promote a misplaced --system.
+			}
+			return append(args[:i:i], args[i+1:]...), true
+		}
+		if arg == "--" || arg == "-" || !strings.HasPrefix(arg, "-") {
+			break
+		}
+		name, _, inline := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		switch name {
+		case "policy", "state-dir":
+		case "json", "no-color", "help", "h", "version":
+			validPrefix = validPrefix && !inline
+		default:
+			validPrefix = false
+		}
+		if valueFlags[name] && !inline {
+			i++
+			if i < len(args) && args[i] == "disk-sweep" {
+				consumedSweep = true
+			}
+		}
+	}
+	// A missing path can consume the command before a private flag.
+	// In that ambiguous case, show fixed usage without running a sweep.
+	return nil, consumedSweep && !validPrefix
 }
 
 func runSweep(args []string, in io.Reader, out, errOut io.Writer) int {
@@ -131,10 +167,25 @@ func sweepCommand(ctx context.Context, args []string, in io.Reader, out, errOut 
 	})
 	system := fs.Bool("system", false, "")
 	machine := fs.Bool("json", false, "")
+	fs.Bool("no-color", false, "")
+	// Sweep uses neither policy nor persistent state. Validate syntax only.
+	fs.Func("policy", "", func(path string) error {
+		if path == "" {
+			return fmt.Errorf("missing policy path")
+		}
+		return nil
+	})
+	fs.Func("state-dir", "", func(path string) error {
+		if !filepath.IsAbs(path) {
+			return fmt.Errorf("invalid state directory")
+		}
+		return nil
+	})
+	version := fs.Bool("version", false, "")
 	review := fs.Bool("review", false, "")
 	interval := fs.Duration("interval", 0, "")
 	count := fs.Int("count", 1, "")
-	help := func(w io.Writer, code int) int {
+	writeText := func(w io.Writer, text string, code int) int {
 		budget := limits.Budget
 		if budget <= 0 || budget > time.Minute {
 			budget = defaultSweepBudget
@@ -142,7 +193,7 @@ func sweepCommand(ctx context.Context, args []string, in io.Reader, out, errOut 
 		writeCtx, cancel := context.WithTimeout(ctx, budget)
 		defer cancel()
 		if !writeSweep(writeCtx, func() bool {
-			_, err := fmt.Fprint(w, sweepHelp)
+			_, err := fmt.Fprint(w, text)
 			return err == nil
 		}) {
 			return ExitRuntime
@@ -151,12 +202,15 @@ func sweepCommand(ctx context.Context, args []string, in io.Reader, out, errOut 
 	}
 	err := fs.Parse(args)
 	if err == flag.ErrHelp {
-		return help(out, ExitOK)
+		return writeText(out, sweepHelp, ExitOK)
+	}
+	if err == nil && fs.NArg() == 0 && *version {
+		return writeText(out, versionText(), ExitOK)
 	}
 	if err != nil || fs.NArg() != 0 || !limits.Valid() || *system == (len(roots) > 0) || *count < 1 || *count > 1440 ||
 		(*interval != 0 && *interval < time.Minute) || (*count > 1) != (*interval > 0) ||
 		*review && (*count != 1 || len(roots) != 1) {
-		return help(errOut, ExitUsage)
+		return writeText(errOut, sweepHelp, ExitUsage)
 	}
 	if *system {
 		roots = []string{"/"}

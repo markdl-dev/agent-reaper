@@ -56,6 +56,11 @@ func buildInfo() (commit, date string) {
 	return commit, date
 }
 
+func versionText() string {
+	commit, date := buildInfo()
+	return fmt.Sprintf("agent-reaper %s commit %s built %s (%s/%s)\n", Version, commit, date, runtime.GOOS, runtime.GOARCH)
+}
+
 // Exit codes.
 const (
 	ExitOK       = 0
@@ -310,8 +315,8 @@ func contains(list []string, v string) bool {
 
 // Main runs the CLI and returns the exit code.
 func Main(args []string, stdout, stderr io.Writer) int {
-	if len(args) > 0 && args[0] == "disk-sweep" {
-		return runSweep(args[1:], os.Stdin, stdout, stderr)
+	if sweep, ok := sweepArgs(args); ok {
+		return runSweep(sweep, os.Stdin, stdout, stderr)
 	}
 	o, err := parse(args)
 	if err != nil {
@@ -326,8 +331,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if o.version || o.cmd == "version" {
-		commit, date := buildInfo()
-		fmt.Fprintf(stdout, "agent-reaper %s commit %s built %s (%s/%s)\n", Version, commit, date, runtime.GOOS, runtime.GOARCH)
+		fmt.Fprint(stdout, versionText())
 		return ExitOK
 	}
 	if o.help || o.cmd == "" || o.cmd == "help" {
