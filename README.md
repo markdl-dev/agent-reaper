@@ -150,10 +150,11 @@ The report includes filesystem usage and available bytes, observed logical
 and allocated regular-file bytes, usage groups and up to ten large files.
 For each root, `capacity_at` records when the filesystem returned capacity
 and `at` records when the scan finished. The two readings can be seconds apart.
-IDs are hexadecimal device and inode pairs. Match them locally with file
-metadata. No paths or contents appear. Ordinary files count alongside
+Ordinary sweeps count each multiply linked file once per root. Root and
+file IDs are hexadecimal device and inode pairs. Match them locally with
+file metadata. No paths or contents appear. Ordinary files count alongside
 agent-related files. Directory names are hints. Agent, project and session
-remain unknown without fresh corroboration. Hard links count once per root.
+remain unknown without fresh corroboration.
 Snapshots, shared storage and open deleted files complicate accounting.
 
 The first check runs immediately. Repeats wait at least one minute after
@@ -203,6 +204,11 @@ The checksum catches copying errors. Anyone can make a token, so resume
 only your own output. Agent Reaper saves nothing. Drop the token to start
 over. Repeat the ordered roots or `--system` and the same depth. Leave
 triggers, repeats and review off.
+
+Incremental sweeps skip files with more than one hard link and report a
+`hardlink` gap for each name encountered. The root's `identity` is a
+SHA-256 digest of its device, inode and mount ID, truncated to 32
+hexadecimal digits. File IDs still show the device and inode numbers.
 
 Read `files` and byte counts as observations from this call. For progress
 across calls, check each root's `historical_pass`. Its totals can include

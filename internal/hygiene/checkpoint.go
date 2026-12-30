@@ -141,6 +141,7 @@ func (p *checkpoint) decode(token string, depth int) bool {
 			return false
 		}
 		c.ranges = make([]inodeRange, count)
+		remaining := uint64(t.Files)
 		for j := range c.ranges {
 			var buf [16]byte
 			_, _ = b.Read(buf[:])
@@ -148,7 +149,15 @@ func (p *checkpoint) decode(token string, depth int) bool {
 			if span.first > span.last || j > 0 && c.ranges[j-1].last >= span.first {
 				return false
 			}
+			// Check the difference before adding one for the inclusive end.
+			if span.last-span.first >= remaining {
+				return false
+			}
+			remaining -= span.last - span.first + 1
 			c.ranges[j] = span
+		}
+		if remaining != 0 {
+			return false
 		}
 	}
 	return b.Len() == 0

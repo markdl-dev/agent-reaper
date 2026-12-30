@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -404,21 +406,57 @@ func TestIncrementalChurn(t *testing.T) {
 	}
 }
 
+func TestIncrementalHardLinks(t *testing.T) {
+	d := tree(t) + "/.claude"
+	if err := os.Link(d+"/private-name", d+"/duplicate"); err != nil {
+		t.Fatal(err)
+	}
+	roots := []string{d}
+	o := fixtureSlice(3)
+	ordinary := Sweep(t.Context(), roots, o.Limits).Roots[0]
+	if ordinary.Files != 1 || ordinary.Logical != 4 {
+		t.Fatal(ordinary)
+	}
+	s, err := Incremental(t.Context(), roots, o, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := s.Roots[0]
+	if r.Files != 0 || r.Logical != 0 || r.Gaps["hardlink"] != 2 || r.Complete {
+		t.Fatal(r)
+	}
+	if digest, err := hex.DecodeString(r.Identity); err != nil || len(digest) != 16 || r.Identity == ordinary.Identity {
+		t.Fatalf("unexpected root IDs %q and %q", ordinary.Identity, r.Identity)
+	}
+}
+
 func TestIncrementalHostileRecords(t *testing.T) {
 	var root [32]byte
 	root[0] = 1
-	for _, c := range []cursor{
+	files := func(n int64, spans ...inodeRange) cursor {
+		return cursor{progress: progress{Started: 1, Root: root, Totals: totals{Entries: n, Files: n}}, ranges: spans}
+	}
+	for i, c := range []cursor{
 		{progress: progress{Started: 1, Root: root, Totals: totals{Logical: -1}}},
 		{progress: progress{Started: 1, Root: root}, stack: make([]frame, 3)},
 		{progress: progress{Started: 1, Root: root}, stack: []frame{{position: position{Offset: maxNames + 1}}}},
 		{progress: progress{Started: 1, Root: root}, stack: []frame{{queue: make([]component, pageDirs+1)}}},
-		{progress: progress{Started: 1, Root: root, Totals: totals{Entries: 2, Files: 2}}, ranges: []inodeRange{{1, 5}, {4, 8}}},
+		files(10, inodeRange{1, 5}, inodeRange{4, 8}),
+		files(1, inodeRange{0, math.MaxUint64}),
+		files(1),
+		files(3, inodeRange{1, 2}, inodeRange{5, 6}),
+		files(4, inodeRange{1, 2}, inodeRange{5, 5}),
 	} {
 		p := checkpoint{Roots: []cursor{c}}
 		out := checkpoint{Roots: make([]cursor, 1)}
 		if out.decode(p.encode(), 2) {
-			t.Fatal("accepted malformed record with valid checksum")
+			t.Errorf("accepted malformed record %d with valid checksum", i)
 		}
+	}
+	p := checkpoint{Roots: []cursor{files(3, inodeRange{0, 0}, inodeRange{math.MaxUint64 - 1, math.MaxUint64})}}
+	out := checkpoint{Roots: make([]cursor, 1)}
+	if !out.decode(p.encode(), 2) {
+		t.Fatal("rejected valid inode ranges")
 	}
 }
 
