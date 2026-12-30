@@ -209,11 +209,18 @@ func localReview(ctx context.Context, in io.Reader, emit func(sweepEvent) bool, 
 		case line = <-input:
 		case <-ctx.Done():
 		}
-		if line != step.input+" "+id || ctx.Err() != nil || !time.Now().Before(deadline) {
+		if ctx.Err() == context.DeadlineExceeded || !time.Now().Before(deadline) {
 			event.Stage = "unresolved"
-			event.Action = "Invalid, interrupted or expired response. Recheck pressure and review locally."
-			if line == "refuse "+id {
+			event.Action = "Response deadline expired. Recheck pressure and review locally."
+			emit(event)
+			return ExitRuntime
+		}
+		if ctx.Err() != nil || line != step.input+" "+id {
+			event.Stage = "unresolved"
+			event.Action = "Invalid or interrupted response. Recheck pressure and review locally."
+			if ctx.Err() == nil && line == "refuse "+id {
 				event.Stage = "refused"
+				event.Action = "Local review refused. Recheck pressure and review locally."
 			}
 			if !emit(event) {
 				return ExitRuntime

@@ -76,6 +76,16 @@ go test -mod=readonly -race -count=1 ./internal/hygiene ./internal/cli -run '^Te
   with no inventory output, including after a valid level or with a byte threshold.
 - TestDiskReviewWrongID checks approval, acknowledgment and claim separately.
   A mismatched ID stops review at that step with exit 5 and no remeasurement.
+- TestDiskReviewDeadline uses a virtual clock to expire each prompt exactly
+  one hour after preview. The command emits unresolved and exits 1 without
+  remeasurement. TestDiskReview checks that a timely refusal exits 5.
+- The sweep CLI tests compare the entire disposable tree, including the
+  isolated home and state directory. They check paths, file identities,
+  modes, modification times, contents and link targets. The replacement
+  case checks both directories after the test swaps the root.
+- Quickstart checks in sh and zsh stopped before mkdir on failed or empty
+  mktemp and pwd results, failed cd and mismatched paths. A stub command
+  checked the fixture contents and command order on success.
 - The coverage fixture supplies its own category hints so a temporary
   directory under an agent directory cannot merge both groups.
 

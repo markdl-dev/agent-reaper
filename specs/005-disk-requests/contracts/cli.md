@@ -57,7 +57,9 @@ claim → completion-claimed → unresolved with independent comparison.
 Keep the preview directory open through review to prevent inode reuse.
 Check the reopened directory against the original mount, device and inode
 before reading capacity or entries. Refuse a replacement without scanning it.
-refuse ends the review. Input expires after one hour. No transport or store.
+A timely refuse ends review with exit 5. All prompts share one deadline,
+one hour after the preview timestamp. At expiry the command emits unresolved
+and exits 1 without accepting a late reply. No transport or store.
 comparison.verified stays false. The free-space tier is a fresh observation
 without history. Exit 0 for a report or completed comparison, 1 on timeout
 or output failure, 2 on usage error, 5 on refused or incomparable review.

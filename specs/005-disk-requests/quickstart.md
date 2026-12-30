@@ -24,14 +24,19 @@ prefix, change the other checkout's feature pointer or run setup there.
 Use a disposable fixture and the locally built binary.
 
 ```sh
-dir=$(mktemp -d)
-dir=$(cd "$dir" && pwd -P)
-mkdir "$dir/.codex"
-printf ordinary > "$dir/example"
-printf tool > "$dir/.codex/example"
-agent-reaper disk-sweep --root "$dir" --json
-agent-reaper disk-sweep --root "$dir" --entries 1
-agent-reaper disk-sweep --root "$dir" --review
+(
+  tmp=$(mktemp -d /tmp/agent-reaper.XXXXXXXX) || exit 1
+  case "$tmp" in /tmp/agent-reaper.????????) ;; *) exit 1 ;; esac
+  dir=$(cd "$tmp" && pwd -P) || exit 1
+  [ -n "$dir" ] || exit 1
+  [ "$dir" -ef "$tmp" ] || exit 1
+  mkdir "$dir/.codex" || exit 1
+  printf ordinary > "$dir/example" || exit 1
+  printf tool > "$dir/.codex/example" || exit 1
+  agent-reaper disk-sweep --root "$dir" --json || exit 1
+  agent-reaper disk-sweep --root "$dir" --entries 1 || exit 1
+  agent-reaper disk-sweep --root "$dir" --review
+)
 ```
 
 Expect 12 logical bytes across two groups, then incomplete coverage.
