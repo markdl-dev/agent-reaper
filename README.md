@@ -94,16 +94,12 @@ lock at start (for example during `apply`) exits 6 without writing a token. Remo
 
 Run `agent-reaper disk-preview` or `agent-reaper disk-preview --json` to inspect
 available bytes, free-space and time-to-full alerts, and configured fill-rate alerts.
-The preview uses the same thresholds and recorded history as `status`. It skips
-agent collection and the optional gateway probe. Transitions are provisional.
-The preview checks device identity back to the start of each active alert.
-A remount or missing entry sample marks that filesystem's history as uncertain.
-Available bytes reflect the current reading. The tier may still reflect the
-previous volume until recovery.
-A sustained alert has stayed in its current tier for the configured persistence
-interval with continuous observations on the same device. A return to readable
-at the exact start of the interval counts. A missing reading,
-a gap longer than `monitor.max_gap` or a reboot breaks that evidence.
+The preview uses the same thresholds and history window as `status`. It skips
+agent collection and the optional gateway probe. Available bytes come from
+the current sample. F03 tiers and transitions are provisional. A tier can carry
+over from a previous volume at the same path, even after a downgrade to warning.
+Sample history quality describes the recording stream only. This preview cannot
+verify device continuity, sustained pressure or incident recovery.
 Missing history can leave time-to-full unknown. Use `watch` to collect history.
 
 Follow up manually. The preview cannot inventory artifacts, identify owners, record

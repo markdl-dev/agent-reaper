@@ -129,24 +129,13 @@ func Evaluate(p *policy.Policy, s Sample, hv HistoryView, interval time.Duration
 // Status runs one read-only status sample (FR-037). stateDir may be empty
 // when no state directory exists.
 func Status(ctx context.Context, p *policy.Policy, c *HostCollector, stateDir string) View {
-	return status(ctx, p, c, stateDir, HistoryWindow(p))
-}
-
-// DiskPreview includes the preceding sample that can bracket the
-// persistence boundary, even when it lies outside the usual rate window.
-func DiskPreview(ctx context.Context, p *policy.Policy, c *HostCollector, stateDir string) View {
-	window := max(HistoryWindow(p), p.Monitor.Persistence+p.Monitor.MaxGap)
-	return status(ctx, p, c, stateDir, window)
-}
-
-func status(ctx context.Context, p *policy.Policy, c *HostCollector, stateDir string, window time.Duration) View {
 	s := c.Collect(ctx)
 	hv := HistoryView{Reason: "no state directory yet (history comes from `agent-reaper watch`)"}
 	if stateDir != "" {
 		// The future cutoff is the read time: a concurrent watch may record
 		// after this sample's collection started (derivation still ignores
 		// samples not older than s).
-		hv = OpenHistory(stateDir, s.Time.Add(-window), time.Now().UTC())
+		hv = OpenHistory(stateDir, s.Time.Add(-HistoryWindow(p)), time.Now().UTC())
 	}
 	return Evaluate(p, s, hv, 0)
 }

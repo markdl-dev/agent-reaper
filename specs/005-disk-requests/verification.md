@@ -1,8 +1,9 @@
 # Issue 43 verification
 
-Local development evidence, 2026-12-30. Three independent reviews raised four P2 findings and two P3 findings.
-All six findings were corrected with regressions. A fourth full independent review
-found no actionable regression. Exact-head CI and aggregate acceptance remain pending. Source version 0.1.0-alpha.2. No release.
+Local development evidence, 2026-12-30. Review of commit 4e82cea identified a remount
+followed by partial recovery that invalidated the preview's continuity claim.
+The simplified preview needs fresh review and exact-head CI. Source version
+0.1.0-alpha.2. No release.
 
 ## Readiness
 
@@ -19,14 +20,14 @@ provider follows from a checklist pass.
 
 | Issue bullet | Local evidence | Outstanding |
 |---|---|---|
-| 1 | TestPreviewTrace, TestSustainedPressure and TestPreviewRestartAndRecovery use F03 | Recorded incident lifecycle |
+| 1 | TestPreviewTrace and TestPreviewRestartAndRecovery display F03 alerts | C must verify FR-001 persistence and device continuity before contact |
 | 2 | Preview uses existing sample and history bounds | T008 storage, retention and full-disk handling |
 | 3–4 | TestReviewEvidence rejects incomplete, conflicting, busy and changed evidence | T009 validated inventory, attribution and race tests |
 | 5 | TestDiskPreview exercises text and JSON on injected sources with an empty fixture home | T009 positive authorization and delivery |
 | 6 | TestReply checks ordering and replay rejection | T008 durable correlation, concurrency and restart |
 | 7 | TestReply checks recipient mismatch, deferral, refusal, deadline and claim | Transport authentication, durable transitions and reasons |
 | 8 | TestReply checks signed deltas, volume and candidate mismatch, unknown evidence and quarantine | Independent collection and integrated accounting |
-| 9 | Recovery transition and false claims tested separately | T010 closure and escalation |
+| 9 | Recovery transition and false claims tested separately | C/T010 and T014 must prove FR-009 recovery and escalation before enabling contact |
 | 10 | Focused fixtures pass | Full adverse matrix and aggregate gates |
 
 The decision functions in internal/hygiene/request.go have no live caller. Test inputs
@@ -59,61 +60,33 @@ The controller applied the canonical helper changes and verified doctor, text an
 JSON preview, unchanged state and rejection of missing state-directory arguments.
 Evidence survived helper cleanup. This run preceded the second review fixes.
 
-## Review regressions
+## Delivery correction and regression evidence
 
-The first two cases failed before the fixes and passed under the race detector afterward.
+Critical-to-warning recovery resets the F03 tier start time. Following that
+timestamp can miss the original volume even if every available reading since
+the downgrade agrees. DR-026 moves persistence and device lineage verification
+to C. Earlier window, boundary and device inference tests concerned a retired
+evaluator. The native and helper results above predate this change.
 
-- TestDiskPreviewPersistenceBoundary records samples aged 70, 55, 40, 25 and 10
-  minutes on a disposable volume fixture. A 60-minute persistence setting and
-  20-minute maximum gap need 80 minutes of preview history. Status keeps its
-  previous 65-minute window in this example.
-- TestPreviewSimultaneousTransitions checks text and JSON for a suppressed
-  availability restoration followed by an unsuppressed critical transition.
+TestPreviewNeverVerifiesPressure failed against the earlier preview. It now
+checks both output formats on missing history, uninterrupted pressure, a healthy
+remount and a replacement at 16% free. The last trace preserves the downgrade
+and subsequent warning while reporting current available bytes. No trace
+emits a sustained flag or per-volume history verdict. All explicitly mark tiers
+provisional and persistence and lineage checks unavailable.
 
-## Second review regressions
+TestPreviewTrace and TestPreviewRestartAndRecovery retain threshold, cooldown,
+hysteresis, time-to-full and recovery coverage. TestPreviewSimultaneousTransitions
+and TestPreviewSuppressedTierAcrossAvailability check event order and independent
+suppression. TestDiskPreview checks both CLI formats and unchanged fixture home.
 
-Both tests reproduced the findings before the fixes.
-
-- TestPreviewDeviceEvidence covers a healthy replacement inheriting a critical tier,
-  a critical replacement, missing or ambiguous device evidence and unavailable
-  readings. It checks text and JSON uncertainty, preserves provisional evidence
-  and keeps the unaffected filesystem eligible for a sustained indication.
-- TestPreviewRestorationBoundary uses F03 availability events. Restoration at
-  the exact boundary qualifies. Becoming unreadable then or restoring later
-  blocks sustained pressure.
-
-After the fixes the race tests passed for internal/hygiene and internal/alert,
-the CLI disk preview tests and the monitor observation, recorder, fill rate,
-filesystem target and future-sample tests. Formatting, go vet ./... and
-git diff --check passed. These are focused results only.
-
-## Third review regressions
-
-Both traces failed before the correction.
-
-- TestPreviewCarriedTierIdentity records a critical sample followed by a healthy
-  replacement device. The second healthy observation still carries the critical
-  tier under a three-sample recovery rule. The preview reports the current bytes
-  and uncertain history until the third healthy observation clears the tier.
-  Controls cover unchanged pressure, unchanged recovery, a missing entry sample,
-  an unknown entry device and discarded history for an OK tier.
-- TestPreviewSuppressedTierAcrossAvailability re-enters warning during cooldown.
-  Text shows one suppression marker on tier entry and retains it during the
-  unsuppressed availability loss and restoration events.
-
-Increment C remains blocked on accepted safety, ownership and delivery providers.
-These preview corrections enable no incident writes, requests or cleanup.
-
-The worker's focused race rerun passed for internal/hygiene, internal/alert,
-CLI TestDiskPreview and TestDiskPreviewPersistenceBoundary, and monitor tests
-matching Test(Observe|Recorder|FillRate|NotFilling|FSTargets|FutureDated).
-All four earlier review regressions passed. go vet ./..., gofmt -l . and
-git diff --check passed.
+Focused race tests passed for internal/hygiene, internal/alert, test/lint, CLI
+TestDiskPreview and monitor tests matching Test(Observe|Recorder|FillRate|NotFilling|FSTargets|FutureDated).
+Formatting, go vet ./..., git diff --check and CGO-disabled builds for darwin/arm64,
+darwin/amd64 and linux/amd64 passed. No new full sandbox suite was run.
 
 ## Increment gate
 
-A and B are ready for PR review, not aggregate feature acceptance. The canonical
-verification update is a targeted preview addition, not a completed whole-map audit.
-The new recipe passed live with run-owned state; omission of state was refused.
-No provider, transport, incident store or cleanup was enabled. T008–T015 retain the
-integration and aggregate gates. Keep issue 43 open.
+The revised verification recipe needs application and live verification against
+the provisional schema. No provider, transport, incident store or cleanup is
+enabled. T008–T015 retain integration and aggregate acceptance. Keep issue 43 open.

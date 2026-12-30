@@ -55,6 +55,7 @@ resolution arguments live with each review.
 | DR-023 | 2026-12-18 | roadmap documentation | Keep one roadmap and link it from the README | Recommendation approved | approved | n/a |
 | DR-024 | 2026-12-30 | F12 governance | Bounded records and explicit review requests | Recommendation approved | implementing | Delivery blocked on provider acceptance |
 | DR-025 | 2026-12-30 | State directory fixture | Compare ancestor modes under the inherited umask | Delegated project choice | verified locally | Full suite pending |
+| DR-026 | 2026-12-30 | F12 preview | Keep provisional F03 display separate from incident verification | Delegated project choice | implementing | Continuity and recovery required in C |
 
 ## Entries
 
@@ -759,3 +760,15 @@ flush assertion. This avoids changing a process-wide umask or widening runtime
 permissions. The original assertion failed locally under 077 and the revised race
 test passed. Revisit if the ancestor creation policy changes. See
 [issue 43 verification](../../specs/005-disk-requests/verification.md).
+
+### DR-026 — Provisional disk pressure display
+
+A replacement volume at 16% free can inherit a critical tier and step down to
+warning without crossing the 15% warning threshold. F03 then resets the tier
+start time. Following that timestamp through bounded samples can lose the remount.
+Extending the preview window cannot guarantee the original identity survives.
+Increment A therefore uses ordinary status history, reports available bytes and
+labels F03 tiers provisional. It makes no persistence or device lineage decision
+and has no effects. Revisit in C when durable incident evidence can establish
+continuity. FR-001 and FR-009 remain mandatory before contact is enabled.
+See [the regression traces](../../specs/005-disk-requests/verification.md).

@@ -61,7 +61,7 @@ func runStatus(o *options, stdout, stderr io.Writer) int {
 	if o.cmd == "disk-preview" {
 		c.Agents = nil
 		c.Probe = nil
-		report := hygiene.Preview(pol, monitor.DiskPreview(ctx, pol, c, stateDir))
+		report := hygiene.Preview(pol, monitor.Status(ctx, pol, c, stateDir))
 		if o.json {
 			return writeJSON(stdout, stderr, report)
 		}

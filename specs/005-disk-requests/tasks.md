@@ -11,7 +11,7 @@
 ## Phase 3 — US1 preview
 
 - [x] T003 [US1] Test threshold traces and isolated read-only output in internal/hygiene/preview_test.go and internal/cli/preview_test.go (FR-001,010).
-- [x] T004 [US1] Render operator fallback in internal/hygiene/preview.go and internal/cli/{cli,monitor}.go per contracts/cli.md (FR-001–005,009).
+- [x] T004 [US1] Render provisional F03 evidence and operator fallback in internal/hygiene/preview.go and internal/cli/{cli,monitor}.go per contracts/cli.md (FR-001–005,009).
 - [x] T005 [US1] Update README.md, VERSION, CHANGELOG.md and docs/decisions/decision-register.md and run project gates (FR-010).
 
 ## Phase 4 — US2 and US3 decisions
@@ -23,7 +23,7 @@
 
 - [ ] T008 [US2] Test crash, retention, replay, full disk and hostile paths before implementing data-model.md Storage.snapshot and Request.key reservations and audit in internal/state and internal/audit (FR-002,006,007,010).
 - [ ] T009 [US2] Test unavailable helpers, identity races and delivery failures before wiring accepted F05/F09/F08 evidence and authenticated route per data-model.md Delivery.payload in internal/hygiene and internal/cli. Require F06 for builds and worktrees (FR-001,003–007,010).
-- [ ] T010 [US3] Test restart and independent rescan before enabling contact and recovery in internal/hygiene and internal/cli. Verify deadlines and escalation per spec.md (FR-001–010).
+- [ ] T010 [US3] Test restart, device changes across partial recovery and independent rescan. Require stable identity, FR-001 persistence and FR-009 recovery checks before enabling contact in internal/hygiene and internal/cli. Verify deadlines and escalation per spec.md (FR-001–010).
 
 ## Phase 6 — Polish
 
@@ -41,5 +41,5 @@ Repeat local gates and independent review with exact-head CI for every increment
 
 - [ ] T012 [US2] CRITICAL — Complete C/T008 in internal/state and internal/audit. Prove one durable reservation across crash, retry and concurrency per FR-002 and FR-006 (missing).
 - [ ] T013 [US2] CRITICAL — Complete C/T009 in internal/hygiene and internal/cli. Verify accepted providers, exact authorization and authenticated recipient binding per FR-003–007 (missing).
-- [ ] T014 [US3] HIGH — Complete C/T010 in internal/hygiene. Connect fresh independent measurements, deadlines and recorded F03 recovery per FR-001 and FR-007–009 (partial).
+- [ ] T014 [US3] HIGH — Complete C/T010 in internal/hygiene. Prove device continuity through remounts, downgrades and truncated history. Require confirmed persistence before contact, independent measurements, deadlines and fresh recorded F03 recovery before closure per FR-001 and FR-007–009 (pending).
 - [ ] T015 HIGH — Rerun A/T005 on a fixture-capable host, add outstanding C negative tests and record D/T011 results in verification.md per FR-010 and SC-001–003 (partial).
