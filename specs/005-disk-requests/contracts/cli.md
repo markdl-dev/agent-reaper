@@ -67,10 +67,12 @@ Triggers check current available bytes or default F03 free
 tier before walking. `--count`, `--entries`, `--depth` and `--below-bytes`
 take positive decimal integers. Each `--below-bytes` value must be at most
 9223372036854775807. Leading zeros keep their decimal meaning.
-Base prefixes and digit separators are invalid. Each `--pressure` value must
-be `warning` or `critical`. Every numeric, duration and pressure value must
-pass validation. An invalid occurrence causes a usage error even if a later
-value is valid. Otherwise the last value of each of these flags takes effect.
+Base prefixes and digit separators are invalid. The sum of all components
+of a `--budget` or `--interval` duration must fit in a signed 64-bit
+nanosecond count. Each `--pressure` value must be `warning` or `critical`.
+Every numeric, duration and pressure value must pass validation. An invalid
+occurrence causes a usage error even if a later value is valid. Otherwise
+the last value of each of these flags takes effect.
 A skipped walk has incomplete coverage.
 
 Text is default. JSON emits one object per line. Inventory events carry
@@ -87,9 +89,10 @@ stop without starting another sample.
 No value implies reclaimability.
 
 Each inventory, help, version or usage write gets a separate timeout equal to
-`--budget`. Help, version and usage use 10 seconds if parsing has yet to reach
-`--budget` or its value is invalid. Interrupt or
-termination stops the wait for output, including the first review prompt.
+`--budget`. Help, version and usage writes default to 10 seconds until the
+parser reaches `--budget`. A missing or invalid budget restores that default
+even after a valid `--budget`. Interrupt or termination stops the wait for
+output, including the first review prompt.
 A blocked write can leave a partial event. The command starts no further
 writes or scans after output failure. A broken stdout pipe counts as an
 output failure (exit 1).

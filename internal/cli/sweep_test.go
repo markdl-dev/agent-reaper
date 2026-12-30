@@ -620,6 +620,11 @@ func TestDiskSweepBlockedHelpAndUsage(t *testing.T) {
 		{[]string{"--budget=1s"}, time.Second},
 		{[]string{"--budget=2h"}, 10 * time.Second},
 		{[]string{"--budget=1s", "--budget=0"}, 10 * time.Second},
+		{[]string{"--budget=60s", "--budget"}, 10 * time.Second},
+		{[]string{"--budget=60s", "-budget"}, 10 * time.Second},
+		{[]string{"--budget=1s", "--depth", "--budget"}, time.Second},
+		{[]string{"--budget=1s", "--invalid", "--budget"}, time.Second},
+		{[]string{"--budget=+1s.5ms500µs", "--help"}, time.Second + time.Millisecond},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -817,6 +822,12 @@ func TestDiskSweepInvalidNumericFlags(t *testing.T) {
 		{"--count=0", "--count=1"},
 		{"--count=1441", "--count=2", "--interval=1m"},
 		{"--below-bytes=0", "--below-bytes=1"},
+		{"--budget=9223372036854775808ns9223372036854775808ns1s"},
+		{"--budget=1s-1s1s"},
+		{"--budget=1s0"},
+		{"--interval=9223372036854775807ns1ns", "--count=2"},
+		{"--interval=9223372036854775808ns9223372036854775808ns1s", "--count=2"},
+		{"--interval=9223372036854775808ns9223372036854775808ns1m", "--count=2"},
 		{"--budget=0", "--budget=1s"},
 		{"--budget", "61s", "--budget=10s"},
 		{"--interval=0", "--interval=1m", "--count=2"},

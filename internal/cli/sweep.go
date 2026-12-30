@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -136,6 +137,33 @@ func runSweep(args []string, in io.Reader, out, errOut io.Writer) int {
 		}
 	})
 }
+
+// sweepDuration returns zero for invalid or nonpositive durations. Parse one
+// component at a time because time.ParseDuration can wrap a compound sum
+// before checking its range when two components each equal 1<<63 ns.
+func sweepDuration(s string) time.Duration {
+	const digits = "0123456789."
+	s = strings.TrimPrefix(s, "+")
+	var total time.Duration
+	for s != "" {
+		unit := strings.TrimLeft(s, digits)
+		if unit == "" || len(unit) == len(s) {
+			return 0
+		}
+		end := len(s)
+		if i := strings.IndexAny(unit, digits); i >= 0 {
+			end = len(s) - len(unit) + i
+		}
+		part, err := time.ParseDuration(s[:end])
+		if err != nil || part > math.MaxInt64-total {
+			return 0
+		}
+		total += part
+		s = s[end:]
+	}
+	return total
+}
+
 func sweepCommand(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer, wait func(context.Context, time.Duration) bool) int {
 	fs := flag.NewFlagSet("disk-sweep", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -171,8 +199,8 @@ func sweepCommand(ctx context.Context, args []string, in io.Reader, out, errOut 
 	decimal("depth", &limits.Depth, hygiene.MaxSweepDepth)
 	decimal("entries", &limits.Entries, hygiene.MaxSweepEntries)
 	fs.Func("budget", "", func(s string) error {
-		d, err := time.ParseDuration(s)
-		if err != nil || d <= 0 || d > hygiene.MaxSweepBudget {
+		d := sweepDuration(s)
+		if d <= 0 || d > hygiene.MaxSweepBudget {
 			limits.Budget = defaultSweepBudget // Bound usage output even after an earlier valid budget.
 			return fmt.Errorf("invalid budget")
 		}
@@ -181,8 +209,8 @@ func sweepCommand(ctx context.Context, args []string, in io.Reader, out, errOut 
 	})
 	var interval time.Duration
 	fs.Func("interval", "", func(s string) error {
-		d, err := time.ParseDuration(s)
-		if err != nil || d < time.Minute {
+		d := sweepDuration(s)
+		if d < time.Minute {
 			return fmt.Errorf("expected interval of at least one minute")
 		}
 		interval = d
@@ -226,6 +254,11 @@ func sweepCommand(ctx context.Context, args []string, in io.Reader, out, errOut 
 		return code
 	}
 	err := fs.Parse(args)
+	// flag skips the callback for a missing argument. Match its diagnostic
+	// because a trailing "--budget" can also be another flag's value.
+	if err != nil && err.Error() == "flag needs an argument: -budget" {
+		limits.Budget = defaultSweepBudget
+	}
 	if err == flag.ErrHelp {
 		return writeText(out, sweepHelp, ExitOK)
 	}
