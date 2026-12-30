@@ -164,10 +164,19 @@ func TestDiskSweep(t *testing.T) {
 			t.Fatal(b.String())
 		}
 	}
-	for _, n := range []string{"1", "9223372036854775807"} {
+	for _, n := range []int64{1, 9223372036854775807} {
 		var b bytes.Buffer
-		if Main([]string{"disk-sweep", "--root", d, "--json", "--below-bytes", n}, &b, &b) != 0 || !json.Valid(b.Bytes()) || strings.Contains(b.String(), "private-name") || strings.Contains(b.String(), d) || strings.Contains(b.String(), "largest") != (len(n) > 1) {
+		if Main([]string{"disk-sweep", "--root", d, "--json", "--below-bytes", fmt.Sprint(n)}, &b, &b) != 0 || !json.Valid(b.Bytes()) || strings.Contains(b.String(), "private-name") || strings.Contains(b.String(), d) {
 			t.Fatal(b.String())
+		}
+		var event sweepEvent
+		if err := json.Unmarshal(b.Bytes(), &event); err != nil || event.Report == nil || len(event.Report.Roots) != 1 {
+			t.Fatal(b.String())
+		}
+		r := event.Report.Roots[0]
+		walk := r.Available < n
+		if !r.CapacityKnown || (len(r.Largest) > 0) != walk || (r.Gaps["threshold_not_met"] > 0) == walk {
+			t.Fatalf("threshold %d: %s", n, b.String())
 		}
 		check()
 	}
@@ -789,6 +798,34 @@ func TestDiskSweepGlobalBlockedOutput(t *testing.T) {
 				t.Fatal("blocked output exceeded budget")
 			}
 		})
+	}
+}
+
+func TestDiskSweepDecimalLimits(t *testing.T) {
+	root := sweepFixture(t)
+	defer checkSweepTree(t, filepath.Dir(root))()
+	wait := func(context.Context, time.Duration) bool { return true }
+	for flag, over := range map[string]string{"--count": "01441", "--entries": "010001", "--depth": "065"} {
+		for _, value := range []string{"010", "008", over, "0x8", "0o10", "0b10", "1_0"} {
+			args := []string{"--root", root, flag, value}
+			wantReports := 1
+			if flag == "--count" {
+				args = append(args, "--interval=1m")
+				wantReports = 10
+				if value == "008" {
+					wantReports = 8
+				}
+			}
+			var out, stderr bytes.Buffer
+			code := sweepCommand(t.Context(), args, nil, &out, &stderr, wait)
+			if value == "010" || value == "008" {
+				if code != ExitOK || strings.Count(out.String(), "complete=true") != wantReports {
+					t.Errorf("%s %s: exit %d, want %d complete reports", flag, value, code, wantReports)
+				}
+			} else if code != ExitUsage || out.Len() != 0 || stderr.String() != sweepHelp {
+				t.Errorf("%s %s: exit %d, expected only fixed usage", flag, value, code)
+			}
+		}
 	}
 }
 

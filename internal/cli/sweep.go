@@ -37,6 +37,7 @@ const sweepHelp = sweepUsage + `
   --below-bytes N   walk only where available bytes are below N (positive decimal N)
   --interval 1h --count 2   repeat in foreground (minimum 1m, maximum 1440 checks)
   --review          interactive local review of one root, once
+All integer flags use decimal values, including those with leading zeros.
 No owner contact, deletion, authenticated replies or incident closure.
 `
 
@@ -144,7 +145,7 @@ func sweepCommand(ctx context.Context, args []string, in io.Reader, out, errOut 
 		roots = append(roots, s)
 		return nil
 	})
-	var limits hygiene.Limits
+	limits := hygiene.Limits{Depth: 16, Entries: 10000}
 	fs.Func("pressure", "", func(s string) error {
 		if s != "warning" && s != "critical" {
 			return fmt.Errorf("expected warning or critical")
@@ -152,8 +153,20 @@ func sweepCommand(ctx context.Context, args []string, in io.Reader, out, errOut 
 		limits.Pressure = s
 		return nil
 	})
-	fs.IntVar(&limits.Depth, "depth", 16, "")
-	fs.IntVar(&limits.Entries, "entries", 10000, "")
+	// flag.IntVar interprets leading zeros as octal.
+	decimal := func(name string, dst *int) {
+		fs.Func(name, "", func(s string) error {
+			n, err := strconv.Atoi(s)
+			if err == nil {
+				*dst = n
+			}
+			return err
+		})
+	}
+	count := 1
+	decimal("count", &count)
+	decimal("depth", &limits.Depth)
+	decimal("entries", &limits.Entries)
 	fs.DurationVar(&limits.Budget, "budget", defaultSweepBudget, "")
 	fs.Func("below-bytes", "", func(s string) error {
 		n, err := strconv.ParseInt(s, 10, 64)
@@ -182,7 +195,6 @@ func sweepCommand(ctx context.Context, args []string, in io.Reader, out, errOut 
 	version := fs.Bool("version", false, "")
 	review := fs.Bool("review", false, "")
 	interval := fs.Duration("interval", 0, "")
-	count := fs.Int("count", 1, "")
 	writeText := func(w io.Writer, text string, code int) int {
 		budget := limits.Budget
 		if budget <= 0 || budget > time.Minute {
@@ -205,9 +217,9 @@ func sweepCommand(ctx context.Context, args []string, in io.Reader, out, errOut 
 	if err == nil && fs.NArg() == 0 && *version {
 		return writeText(out, versionText(), ExitOK)
 	}
-	if err != nil || fs.NArg() != 0 || !limits.Valid() || *system == (len(roots) > 0) || *count < 1 || *count > 1440 ||
-		(*interval != 0 && *interval < time.Minute) || (*count > 1) != (*interval > 0) ||
-		*review && (*count != 1 || len(roots) != 1) {
+	if err != nil || fs.NArg() != 0 || !limits.Valid() || *system == (len(roots) > 0) || count < 1 || count > 1440 ||
+		(*interval != 0 && *interval < time.Minute) || (count > 1) != (*interval > 0) ||
+		*review && (count != 1 || len(roots) != 1) {
 		return writeText(errOut, sweepHelp, ExitUsage)
 	}
 	if *system {
@@ -223,7 +235,7 @@ func sweepCommand(ctx context.Context, args []string, in io.Reader, out, errOut 
 		_, err := fmt.Fprintln(out, e)
 		return err == nil
 	}
-	for i := 0; i < *count; i++ {
+	for i := 0; i < count; i++ {
 		if i > 0 && (!wait(ctx, *interval) || ctx.Err() != nil) {
 			return ExitOK
 		}

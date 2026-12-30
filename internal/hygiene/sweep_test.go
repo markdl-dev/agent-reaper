@@ -73,6 +73,11 @@ func TestSweepCoverage(t *testing.T) {
 }
 
 func TestSweepTriggers(t *testing.T) {
+	full := Inventory{Total: 100, Available: 0, CapacityKnown: true}
+	if !full.trigger(Limits{BelowBytes: 1}) {
+		t.Fatal("zero available bytes must trigger a one-byte threshold")
+	}
+
 	for _, tc := range []struct {
 		free int64
 		tier string
