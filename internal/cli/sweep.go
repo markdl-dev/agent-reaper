@@ -27,11 +27,16 @@ const sweepUsage = `disk-sweep (--root <absolute-dir> ... | --system) [--json]
       [--entries <n>] [--depth <n>] [--budget <dur>]
       [--below-bytes <n> | --pressure (warning | critical)]
       [--interval <dur> --count <n> | --review]
+      [--incremental --json [--resume] [--dir-timeout <dur>] [--throttle <dur>]]
       --review requires one explicit --root and cannot be combined with --system.`
 
 const sweepHelp = sweepUsage + `
 
-  --entries 10000   total traversal budget (1..10000)
+  --incremental     one JSON slice, no review, pressure trigger or repetition
+  --resume          read your own private checkpoint from stdin through EOF
+  --dir-timeout 2s  incremental directory deadline (maximum 60s)
+  --throttle D      incremental delay per new entry (maximum 1s)
+  --entries 10000   new entries per slice or total ordinary traversal budget (1..10000)
   --depth 16        maximum depth (1..64)
   --budget 10s      time per scan and per inventory, help, version or usage write (maximum 60s)
   --pressure LEVEL  warning includes critical, critical selects only critical
@@ -224,6 +229,21 @@ func sweepCommand(ctx context.Context, args []string, in io.Reader, out, errOut 
 		limits.BelowBytes = n
 		return nil
 	})
+	incremental := fs.Bool("incremental", false, "")
+	resume := fs.Bool("resume", false, "")
+	var opts hygiene.SliceOptions
+	duration := func(name string, dst *time.Duration, max time.Duration) {
+		fs.Func(name, "", func(s string) error {
+			d := sweepDuration(s)
+			if d <= 0 || d > max {
+				return fmt.Errorf("invalid duration")
+			}
+			*dst = d
+			return nil
+		})
+	}
+	duration("dir-timeout", &opts.DirectoryTimeout, hygiene.MaxSweepBudget)
+	duration("throttle", &opts.Throttle, time.Second)
 	system := fs.Bool("system", false, "")
 	machine := fs.Bool("json", false, "")
 	fs.Bool("no-color", false, "")
@@ -265,7 +285,9 @@ func sweepCommand(ctx context.Context, args []string, in io.Reader, out, errOut 
 	if err == nil && fs.NArg() == 0 && *version {
 		return writeText(out, versionText(), ExitOK)
 	}
-	if err != nil || fs.NArg() != 0 || !limits.Valid() || *system == (len(roots) > 0) ||
+	if !*incremental && (*resume || opts.DirectoryTimeout != 0 || opts.Throttle != 0) ||
+		*incremental && (!*machine || *review || count != 1 || limits.Pressure != "" || limits.BelowBytes != 0) ||
+		err != nil || fs.NArg() != 0 || !limits.Valid() || *system == (len(roots) > 0) ||
 		(count > 1) != (interval > 0) ||
 		*review && (count != 1 || len(roots) != 1) {
 		return writeText(errOut, sweepHelp, ExitUsage)
@@ -275,6 +297,50 @@ func sweepCommand(ctx context.Context, args []string, in io.Reader, out, errOut 
 		if runtime.GOOS == "darwin" {
 			roots = []string{"/System/Volumes/Data", "/"}
 		}
+	}
+	if *incremental {
+		opts.Limits, opts.System = limits, *system
+		if opts.DirectoryTimeout == 0 {
+			opts.DirectoryTimeout = 2 * time.Second
+		}
+		var token string
+		if *resume {
+			if in == nil {
+				return writeText(errOut, sweepHelp, ExitUsage)
+			}
+			readCtx, cancel := context.WithTimeout(ctx, limits.Budget)
+			defer cancel()
+			data := make(chan string, 1)
+			go func() {
+				b, err := io.ReadAll(io.LimitReader(sweepInput{readCtx, in}, hygiene.MaxCheckpoint+1))
+				if err != nil || len(b) > hygiene.MaxCheckpoint {
+					data <- ""
+					return
+				}
+				data <- strings.TrimSuffix(string(b), "\n")
+			}()
+			select {
+			case token = <-data:
+				if readCtx.Err() != nil {
+					return ExitRuntime
+				}
+				if token == "" {
+					return writeText(errOut, sweepHelp, ExitUsage)
+				}
+			case <-readCtx.Done():
+				return ExitRuntime
+			}
+		}
+		report, err := hygiene.Incremental(ctx, roots, opts, token)
+		if err != nil {
+			return writeText(errOut, sweepHelp, ExitUsage)
+		}
+		writeCtx, cancel := context.WithTimeout(ctx, limits.Budget)
+		defer cancel()
+		if !writeSweep(writeCtx, func() bool { return json.NewEncoder(out).Encode(report) == nil }) || report.TimedOut {
+			return ExitRuntime
+		}
+		return ExitOK
 	}
 	emit := func(e sweepEvent) bool {
 		if *machine {

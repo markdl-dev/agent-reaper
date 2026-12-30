@@ -40,3 +40,10 @@ Audit intent and outcome separately. Retain no raw arguments, credentials or pat
   Each capacity timestamp must be present and no later than its scan completion.
   The local claim receipt time must fall strictly between completion of the
   first scan and the second capacity reading.
+
+- Checkpoint.cursor binds the version, ordered scope, depth and next root.
+  Each root carries a mount and identity digest, a stack of directory
+  pages, inode ranges, pass totals, start time and metadata digests.
+  A page stores a hashed component and inode, directory stamp, name
+  count and digest, EOF flag and up to 32 child hints. No raw names.
+  Fixed-width records bound decoding. See the [CLI limits](contracts/cli.md#increment-f).

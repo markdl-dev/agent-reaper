@@ -11,7 +11,7 @@
 >
 > The software is provided "AS IS" under Apache-2.0, without warranty.
 
-Source version [0.1.0-alpha.3](VERSION) · [Changelog](CHANGELOG.md).
+Source version [0.1.0-alpha.5](VERSION) · [Changelog](CHANGELOG.md).
 This version identifies the development source. No binary release has been tagged.
 
 Agent Reaper helps you inspect and clean up processes on hosts that run AI
@@ -132,8 +132,8 @@ check mount boundaries, coverage is incomplete. Repeat `--root`
 up to 16 times in place of `--system`. Results follow argument order.
 Roots share a 10,000-entry and 10-second default budget, with depth 16.
 Avoid overlapping roots and never add volume totals across roots.
-At the entry limit the sweep stops reading names, even to check for the
-end of a directory. The current walk and later walks report an `entries`
+Ordinary sweeps stop reading names at the entry limit, even to check
+for the end of a directory. The current walk and later walks report an `entries`
 gap even if no files remain.
 Check `complete` and `gaps` before interpreting sizes. Narrow the scope to
 investigate incomplete results. A stalled syscall can outlive the deadline.
@@ -150,10 +150,11 @@ The report includes filesystem usage and available bytes, observed logical
 and allocated regular-file bytes, usage groups and up to ten large files.
 For each root, `capacity_at` records when the filesystem returned capacity
 and `at` records when the scan finished. The two readings can be seconds apart.
-IDs are hexadecimal device and inode pairs. Match them locally with file
-metadata. No paths or contents appear. Ordinary files count alongside
+Ordinary sweeps count each multiply linked file once per root. Root and
+file IDs are hexadecimal device and inode pairs. Match them locally with
+file metadata. No paths or contents appear. Ordinary files count alongside
 agent-related files. Directory names are hints. Agent, project and session
-remain unknown without fresh corroboration. Hard links count once per root.
+remain unknown without fresh corroboration.
 Snapshots, shared storage and open deleted files complicate accounting.
 
 The first check runs immediately. Repeats wait at least one minute after
@@ -184,6 +185,47 @@ The review stays unresolved. Nothing is sent, persisted or deleted.
 When review ends, the command waits up to 100 ms for the directory to
 close. A close error or timeout causes exit 1.
 [CLI details and exit codes](specs/005-disk-requests/contracts/cli.md).
+
+### Resume a large inventory
+
+For a large root, run one slice at a time. This example uses `jq` and
+keeps the checkpoint in your shell. Turn off shell tracing first.
+
+```sh
+report=$(agent-reaper disk-sweep --root "$dir" --incremental --json)
+printf '%s\n' "$report" | jq '.roots'
+next=$(printf '%s\n' "$report" | jq -er '.checkpoint' |
+  agent-reaper disk-sweep --root "$dir" --incremental --json --resume)
+printf '%s\n' "$next" | jq '.roots'
+```
+
+Keep the latest checkpoint private. Its hashes can reveal guessed names.
+The checksum catches copying errors. Anyone can make a token, so resume
+only your own output. Agent Reaper saves nothing. Drop the token to start
+over. Repeat the ordered roots or `--system` and the same depth. Leave
+triggers, repeats and review off.
+
+Incremental sweeps skip files with more than one hard link and report a
+`hardlink` gap for each name encountered. The root's `identity` is a
+SHA-256 digest of its device, inode and mount ID, truncated to 32
+hexadecimal digits. File IDs still show the device and inode numbers.
+
+Read `files` and byte counts as observations from this call. For progress
+across calls, check each root's `historical_pass`. Its totals can include
+files that have since changed or disappeared. Never add reports together.
+When `exhausted` is true, check `skipped` for gaps. The next turn starts
+a fresh pass for that root and rereads files, including nested edits.
+A pass across calls always leaves `complete` false. A `changed` gap can
+mean that a parent directory changed while the sweep visited its children.
+Check that directory again on the next pass. If you see `workers_busy`,
+resume with the latest checkpoint in a new process.
+
+Roots share up to 10,000 entry attempts per call. The first turn rotates.
+A directory page gets up to 2 seconds by default. Adjust `--dir-timeout`
+for slow storage or add `--throttle 1ms` to delay each new entry lookup.
+Restarting a wide directory costs name reads. At a `limit` gap, narrow
+the scope. See the [slice contract](specs/005-disk-requests/contracts/cli.md#increment-f)
+for counters and caps. No slice grants cleanup authority.
 
 ## Host monitoring
 

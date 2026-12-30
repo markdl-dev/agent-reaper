@@ -57,3 +57,12 @@ T016–018 passed the local fixtures in verification.md. T019 has local
 SC-004 evidence and documentation, with the full race gate outstanding.
 The complete suite includes real host collectors outside this verification scope.
 Independent review, exact-head CI and integrated acceptance remain pending.
+
+## Phase 9, F on 7cd8f1d after E
+
+- [x] T020 [US1] Test and implement fair slices, deadlines, pacing and pass revalidation per data-model.md Checkpoint.cursor in internal/hygiene/incremental{,_test}.go (FR-015–016).
+- [x] T021 [US1] Test and wire bounded JSON restart and isolation per data-model.md Checkpoint.cursor in internal/cli/sweep{,_test}.go (FR-015–017).
+- [ ] T022 [US1] Document custody and limits in README.md, VERSION, CHANGELOG.md, the decision register and feature docs. Record SC-005 fixtures and project gates in verification.md (FR-015–017).
+
+Run in order. Accept F independently on SC-005, review and exact-head CI.
+Rollback and aggregate D follow plan.md. C and E gates remain open.
