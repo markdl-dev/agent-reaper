@@ -76,6 +76,8 @@ Usage:
   agent-reaper doctor [--json]
   agent-reaper status [--json]
   agent-reaper disk-preview [--json]
+  agent-reaper disk-sweep (--root <absolute-dir> ... | --system) [--json] [--review]
+      [--entries <n>] [--depth <n>] [--budget <dur>] [--below-bytes <n>] [--interval <dur> --count <n>]
   agent-reaper watch [--interval <dur>] [--count <n>] [--json]
   agent-reaper plan [--only <pid>[,<pid>...]] [--runaway <pid>[,<pid>...]] [--json]
   agent-reaper plan --escalate <plan-id> [--json]
@@ -309,6 +311,9 @@ func contains(list []string, v string) bool {
 
 // Main runs the CLI and returns the exit code.
 func Main(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "disk-sweep" {
+		return runSweep(args[1:], os.Stdin, stdout, stderr)
+	}
 	o, err := parse(args)
 	if err != nil {
 		return usageErr(stderr, err.Error())

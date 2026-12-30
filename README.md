@@ -105,6 +105,50 @@ Missing history can leave time-to-full unknown. Use `watch` to collect history.
 Follow up manually. The preview cannot inventory artifacts, identify owners, record
 incidents, contact agents, verify cleanup or delete anything. It writes no state.
 
+## Disk inventory and local review
+
+Use `agent-reaper disk-sweep --help` for limits. Start with a small physical
+directory you control. Each root must be absolute and free of symlink components.
+
+```sh
+agent-reaper disk-sweep --root "$dir" --depth 8 --entries 5000 --budget 5s --json
+agent-reaper disk-sweep --root "$dir" --interval 1h --count 6 --pressure warning
+agent-reaper disk-sweep --root "$dir" --review
+```
+
+For broader coverage, `--system` selects the root filesystem and, on macOS,
+the Data volume first. Other mounts require explicit roots. Repeat `--root`
+up to 16 times in place of `--system`. Results follow argument order.
+Roots share a 10,000-entry and 10-second default budget, with depth 16.
+Avoid overlapping roots and never add volume totals across roots.
+This is a bounded sample. Large trees can exhaust the budget early.
+Check `complete` and `gaps` before interpreting sizes. Narrow the scope to
+investigate incomplete results. A stalled syscall can outlive the deadline.
+The command stops polling on timeout.
+
+The report includes filesystem usage and available bytes, observed logical
+and allocated regular-file bytes, usage groups and up to ten large files.
+IDs are hexadecimal device and inode pairs. Match them locally with file
+metadata. No paths or contents appear. Ordinary files count alongside
+agent-related files. Directory names are hints. Agent, project and session
+remain unknown without fresh corroboration. Hard links count once per root.
+Snapshots, shared storage and open deleted files complicate accounting.
+
+The first check runs immediately. Repeats wait at least one minute after
+each check. Choose either `--below-bytes N` for strictly less than N available
+bytes or `--pressure warning` (includes critical) or `--pressure critical`.
+These use current capacity and built-in F03 defaults without history or
+local policy overrides. The command stays in the foreground. `watch` is unchanged.
+
+For one complete root, `--review` displays an exact report ID. Type
+`approve ID`, then `ack ID`, then `claim ID`, using the printed ID each time.
+Use `refuse ID` to stop. The local request lasts at most one hour in memory.
+The claim triggers a fresh scan even if pressure has fallen. Compare signed
+allocation and available-space changes and the provisional free-space tier.
+A gain cannot prove removal or incident recovery. Check `disk-preview` again.
+The review stays unresolved. Nothing is sent, persisted or deleted.
+[CLI details and exit codes](specs/005-disk-requests/contracts/cli.md).
+
 ## Host monitoring
 
 ```sh

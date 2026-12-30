@@ -27,3 +27,31 @@ persistence. No per-volume history verdict or sustained flag is emitted.
 The JSON history_stale and history_incomplete flags are independent. When both
 apply, sample_history is stale and text preserves both flags. Incomplete records
 never hide that F03 discarded stale state.
+
+## Increment E
+
+`disk-sweep (--system | --root PATH ...) [--entries N] [--depth N] [--budget D]
+[--below-bytes N | --pressure warning|critical] [--interval D --count N]
+[--review] [--json]`
+
+Use physical absolute paths. System scope starts at / on Linux and at
+/System/Volumes/Data then / on macOS. Stay on each root device. Skip
+symlinks, special files, reserved trees and device crossings. Scope limits
+follow data-model.md Sweep.bounds. Default depth 16, budget 10s, entries
+10000. The first sample runs immediately. Wait at least 1m between samples,
+up to 1440 total. Triggers check current available bytes or default F03 free
+tier before walking. A skipped walk has incomplete coverage.
+
+Text is default. JSON emits one object per line. Inventory events carry
+report.roots in input order. Check capacity_known before interpreting
+capacity_bytes, available_bytes and used_bytes. Check complete and gaps before
+using file totals. A timeout discards the sample. No value implies reclaimability.
+
+Review requires one explicit root and one complete scan. The preview prints
+the SHA-256 ID of the timestamped report. Enter one newline-terminated verb,
+space and full ID per prompt. approve → requested, ack → acknowledged,
+claim → completion-claimed → unresolved with independent comparison.
+refuse ends the review. Input expires after one hour. No transport or store.
+comparison.verified stays false. The free-space tier is a fresh observation
+without history. Exit 0 for a report or completed comparison, 1 on timeout
+or output failure, 2 on usage error, 5 on refused or incomparable review.

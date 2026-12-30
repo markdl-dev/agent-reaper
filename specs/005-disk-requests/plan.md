@@ -63,3 +63,13 @@ first and preserving records and audit. Never replay pending sends on downgrade.
 
 No new dependencies. A and B can be reviewed together. C must keep effects disabled
 until all safety and audit controls are present. Only D can close issue 43.
+
+## E — Read-only extension before C
+
+Base main with A/B. T016–T019 cover FR-011–014 and SC-004 in one independently
+reviewable increment. Use x/sys descriptor-relative traversal in internal/hygiene,
+foreground orchestration in internal/cli and no changes to watch or state.
+Run mixed-tree, budget, evidence, response and rescan fixtures plus project gates.
+Revert E independently. Include SC-004 in D after C, with the same review and CI.
+I–II and VII allow only in-memory observation here. III–VI keep uncertain evidence
+local and private. VIII–X remain as above. No exception or provider activation.

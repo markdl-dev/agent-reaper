@@ -3,6 +3,12 @@
 [VERSION](VERSION) tracks the development source. The default Makefile build
 uses Git metadata for its version. The alpha entry covers source only.
 
+## 0.1.0-alpha.3 - 2026-12-30
+
+- Added bounded native disk inventory, foreground scheduling and pressure triggers.
+- Added in-memory operator review with explicit approval, acknowledgement and an
+  independent rescan. Owner contact and automated cleanup remain disabled.
+
 ## 0.1.0-alpha.2 - 2026-12-30
 
 - Added a read-only disk pressure preview in text and JSON. Follow-up remains manual.

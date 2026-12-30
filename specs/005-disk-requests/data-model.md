@@ -26,3 +26,12 @@ Audit intent and outcome separately. Retain no raw arguments, credentials or pat
 - Measurement.identity must match the request's volume and candidate and the original
   baseline time. An after-reading must follow the claim and precede the deadline.
   Unknown allocation, removal, quarantine or availability cannot verify a claim.
+
+- Sweep.bounds applies the scan ceilings above across up to 16 roots, depth
+  1–64, ten largest files per root. A skipped entry makes coverage incomplete.
+- Attribution.sources joins a fresh unique record to matching live process
+  identity and working directory or handle evidence for the same target.
+  Usage categories carry no authority.
+- Review.id binds a single foreground snapshot and scope to approval and
+  subsequent local responses. Stop after one hour or on invalid input.
+  Local comparison requires complete observations and matching root identities.

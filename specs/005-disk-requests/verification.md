@@ -99,3 +99,49 @@ the summary prioritizes staleness. These flags describe sample quality only,
 not device lineage or incident continuity. Full native race verification passed
 before this small display change; affected race tests must pass on the final head,
 and the PR must supply the independent full review and exact-head CI receipts.
+
+## E — Local extension evidence, 2026-12-30
+
+Source version 0.1.0-alpha.3 on feat/43-system-sweep, unstaged.
+Used the installed Claude 1.4.5 phase instructions in direct mode without
+runs or hooks. Used paths-only resolution and manual prerequisite checks
+to avoid writing feature.json or replacing existing artifacts. The two
+checklists still pass 16/16 and 8/8. Analysis covered FR-001–014, with
+Sweep.bounds, Attribution.sources and Review.id mapped to T016–018.
+T012–015 track existing gaps in T008–011. Local acknowledgement is separate
+from authenticated recipient evidence. No new authority or dependency.
+
+- TestSweepCoverage, TestSweepProtectedAndBounded and TestSweepTriggers
+  cover mixed usage, privacy, hard links, ancestor links, protected trees,
+  shared budgets, cancellation, timeout and F03 warning and critical tiers.
+- TestSweepEvidence and TestSweepAttributionJoin exercise corroboration and
+  ambiguity. TestSweepReviewDecisions links fixture observations to the existing
+  authorization, ordered acknowledgement, claim and independent assessment
+  decisions. Only synthetic evidence exercises the positive owner path.
+- TestDiskSweep, TestDiskPeriodic and TestDiskReview cover CLI validation,
+  skipped traversal, repeats, refusal, claims and rescan. TestSweepComparison
+  and TestSweepPressureRecheck cover changed identities, gaps, signed deltas,
+  partial recovery and unconfirmed gains.
+- Built the CLI with make build and VERSION from this tree. Used only a fresh
+  disposable directory with two regular files. Text and JSON hid names and
+  paths. JSON showed two groups and 12 logical bytes. One entry forced partial
+  coverage. A wrong approval ID exited 5. Exact approval, acknowledgement and
+  claim produced a second observation with zero allocation change and an
+  unresolved result. File listing, inode, size and modification times matched.
+
+Formatting, git diff --check, go vet ./..., staticcheck v0.7.0 ./... built
+from the cached module, and CGO-disabled builds for darwin/arm64, darwin/amd64
+and linux/amd64 passed. Used disposable build and analysis caches offline.
+Race tests passed for internal alert, audit, classify, history, hygiene, paths,
+plan, policy, redact, report, state and test/lint. CLI and monitor race tests
+passed with the following filter.
+
+```sh
+go test -race -count=1 ./internal/cli ./internal/monitor -run '^Test(Disk|Observe|Recorder|FillRate|NotFilling|FSTargets|FutureDated)'
+```
+
+Full go test -race ./... was excluded because the collector integration tests,
+testfixture and e2e paths enumerate real processes and TestCollectRealHostSmoke
+samples the host. No live system sweep, provider integration, durable workflow,
+incident closure, independent review or CI evidence. SC-004 has local fixture
+evidence only. Keep T019, C and D open.

@@ -1,0 +1,324 @@
+package hygiene
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/monitor"
+	"github.com/markdl-dev/agent-reaper/internal/policy"
+	"golang.org/x/sys/unix"
+)
+
+type Limits struct {
+	Pressure       string
+	Entries, Depth int
+	Budget         time.Duration
+	BelowBytes     int64
+}
+
+func (l Limits) Valid() bool {
+	return (l.Pressure == "" || (l.BelowBytes == 0 && (l.Pressure == "warning" || l.Pressure == "critical"))) && l.Entries > 0 && l.Entries <= 10000 && l.Depth > 0 && l.Depth <= 64 && l.Budget > 0 && l.Budget <= time.Minute && l.BelowBytes >= 0
+}
+
+type Snapshot struct {
+	Roots    []Inventory `json:"roots"`
+	TimedOut bool        `json:"timed_out"`
+}
+type Item struct {
+	ID          string      `json:"id"`
+	Group       string      `json:"group"`
+	Logical     int64       `json:"logical_bytes"`
+	Allocated   int64       `json:"allocated_bytes"`
+	Attribution Attribution `json:"attribution"`
+}
+type Inventory struct {
+	Tier          string           `json:"provisional_free_tier,omitempty"`
+	Identity      string           `json:"identity"`
+	At            time.Time        `json:"at"`
+	Total         int64            `json:"capacity_bytes"`
+	Used          int64            `json:"used_bytes"`
+	Available     int64            `json:"available_bytes"`
+	CapacityKnown bool             `json:"capacity_known"`
+	Complete      bool             `json:"complete"`
+	Gaps          map[string]int   `json:"gaps,omitempty"`
+	Entries       int              `json:"entries"`
+	Files         int              `json:"files"`
+	Logical       int64            `json:"logical_bytes"`
+	Allocated     int64            `json:"allocated_bytes"`
+	Groups        map[string]int64 `json:"group_allocated_bytes,omitempty"`
+	Largest       []Item           `json:"largest,omitempty"`
+	Advice        string           `json:"recommendation"`
+}
+
+func (r *Inventory) gap(reason string) {
+	r.Complete = false
+	if r.Gaps == nil {
+		r.Gaps = make(map[string]int)
+	}
+	r.Gaps[reason]++
+}
+
+// Sweep returns on budget expiry even if a filesystem syscall stalls.
+// A timed-out caller must stop polling, so workers never pile up.
+func Sweep(parent context.Context, roots []string, l Limits) Snapshot {
+	if !l.Valid() || len(roots) == 0 || len(roots) > 16 {
+		return Snapshot{Roots: []Inventory{{Gaps: map[string]int{"invalid_scope": 1}}}}
+	}
+	ctx, cancel := context.WithTimeout(parent, l.Budget)
+	defer cancel()
+	done := make(chan Snapshot, 1)
+	go func() {
+		var s Snapshot
+		left := l.Entries
+		for _, root := range roots {
+			if ctx.Err() != nil {
+				return
+			}
+			r := inventory(ctx, root, l, &left)
+			r.At = time.Now().UTC()
+			r.Attribute(nil)
+			r.Advice = recommend(r)
+			s.Roots = append(s.Roots, r)
+		}
+		done <- s
+	}()
+	select {
+	case s := <-done:
+		if ctx.Err() == nil {
+			return s
+		}
+	case <-ctx.Done():
+	}
+	s := Snapshot{TimedOut: true}
+	for range roots {
+		s.Roots = append(s.Roots, Inventory{Gaps: map[string]int{"timeout_or_cancel": 1}, Advice: "stop and retry with narrower scope"})
+	}
+	return s
+}
+
+const directoryFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC | unix.O_NONBLOCK
+
+// Pin every ancestor, including those above an explicitly supplied root.
+func openRoot(path string) (int, error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || len(path) > 4096 {
+		return -1, unix.EINVAL
+	}
+	fd, err := unix.Open("/", directoryFlags, 0)
+	if err != nil || path == "/" {
+		return fd, err
+	}
+	for _, part := range strings.Split(path[1:], "/") {
+		next, e := unix.Openat(fd, part, directoryFlags, 0)
+		unix.Close(fd)
+		if e != nil {
+			return -1, e
+		}
+		fd = next
+	}
+	return fd, nil
+}
+
+func identity(st unix.Stat_t) string { return fmt.Sprintf("%x-%x", uint64(st.Dev), st.Ino) }
+
+func inventory(ctx context.Context, path string, l Limits, left *int) Inventory {
+	var r Inventory
+	kind := "ordinary-or-unknown"
+	for _, part := range strings.Split(path, "/") {
+		kind = group(kind, part)
+		if kind == "protected" {
+			r.gap("protected")
+			return r
+		}
+	}
+	fd, err := openRoot(path)
+	if err != nil {
+		r.gap("root_unavailable")
+		return r
+	}
+	f := os.NewFile(uintptr(fd), "root")
+	defer f.Close()
+	var st unix.Stat_t
+	var fs unix.Statfs_t
+	if unix.Fstat(fd, &st) != nil {
+		r.gap("identity")
+		return r
+	}
+	r.Identity = identity(st)
+	if unix.Fstatfs(fd, &fs) != nil || fs.Bsize <= 0 || fs.Blocks == 0 || fs.Bfree > fs.Blocks || fs.Bavail > fs.Bfree || uint64(fs.Blocks) > math.MaxInt64/uint64(fs.Bsize) {
+		r.gap("capacity")
+		return r
+	}
+	r.CapacityKnown = true
+	r.Total = int64(fs.Blocks) * int64(fs.Bsize)
+	r.Available = int64(fs.Bavail) * int64(fs.Bsize)
+	r.Used = int64(fs.Blocks-fs.Bfree) * int64(fs.Bsize)
+	if !r.trigger(l) {
+		r.gap("threshold_not_met")
+		return r
+	}
+	r.Complete = true
+	r.Groups = make(map[string]int64)
+	w := walk{ctx: ctx, left: left, seen: make(map[string]bool), report: &r}
+	w.dir(f, st, l.Depth, kind)
+	// A rename or replacement must invalidate comparisons.
+	check, err := openRoot(path)
+	if err != nil {
+		r.gap("changed")
+	} else {
+		defer unix.Close(check)
+		if unix.Fstat(check, &st) != nil || identity(st) != r.Identity {
+			r.gap("changed")
+		}
+	}
+	return r
+}
+
+type walk struct {
+	ctx    context.Context
+	left   *int
+	seen   map[string]bool
+	report *Inventory
+}
+
+func group(parent, name string) string {
+	switch strings.ToLower(name) {
+	case ".git", ".trash", "backups.backupdb", ".timemachine", "proc", "sys", "dev":
+		return "protected"
+	case ".claude", ".codex", ".openclaw", ".hermes":
+		return "agent-hint"
+	case ".cache", "caches", "node_modules", "target", "build":
+		return "cache-or-build-hint"
+	}
+	return parent
+}
+
+func (w *walk) dir(f *os.File, base unix.Stat_t, depth int, kind string) {
+	r := w.report
+	fd := int(f.Fd())
+	id := identity(base)
+	if w.seen[id] {
+		r.gap("alias")
+		return
+	}
+	w.seen[id] = true
+	for w.ctx.Err() == nil {
+		names, err := f.Readdirnames(1)
+		if err == io.EOF {
+			break
+		}
+		if err != nil || len(names) != 1 {
+			r.gap("unreadable")
+			return
+		}
+		if *w.left == 0 {
+			r.gap("entries")
+			return
+		}
+		*w.left--
+		r.Entries++
+		name := names[0]
+		var st unix.Stat_t
+		if unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
+			r.gap("unreadable")
+			continue
+		}
+		if st.Dev != base.Dev {
+			r.gap("mount")
+			continue
+		}
+		k := group(kind, name)
+		if strings.EqualFold(name, "Volumes") {
+			k = "protected"
+		}
+		if k == "protected" {
+			r.gap("protected")
+			continue
+		}
+		switch st.Mode & unix.S_IFMT {
+		case unix.S_IFDIR:
+			if depth <= 1 {
+				r.gap("depth")
+				continue
+			}
+			child, e := unix.Openat(fd, name, directoryFlags, 0)
+			if e != nil {
+				r.gap("unreadable")
+				continue
+			}
+			var actual unix.Stat_t
+			sub := os.NewFile(uintptr(child), "child")
+			if unix.Fstat(child, &actual) != nil || identity(actual) != identity(st) {
+				r.gap("changed")
+			} else {
+				w.dir(sub, actual, depth-1, k)
+			}
+			sub.Close()
+		case unix.S_IFREG:
+			w.file(st, k)
+		case unix.S_IFLNK:
+			r.gap("link")
+		default:
+			r.gap("special")
+		}
+	}
+	var end unix.Stat_t
+	if unix.Fstat(fd, &end) != nil || end.Mtim != base.Mtim || end.Ctim != base.Ctim {
+		r.gap("changed")
+	}
+}
+
+func (w *walk) file(st unix.Stat_t, k string) {
+	r := w.report
+	id := identity(st)
+	if st.Nlink != 1 {
+		r.gap("hardlink")
+	}
+	if w.seen[id] {
+		return
+	}
+	w.seen[id] = true
+	if st.Size < 0 || st.Blocks < 0 || st.Size > math.MaxInt64-r.Logical || st.Blocks > (math.MaxInt64-r.Allocated)/512 {
+		r.gap("size")
+		return
+	}
+	size := st.Blocks * 512
+	r.Files++
+	r.Logical += st.Size
+	r.Allocated += size
+	r.Groups[k] += size
+	r.Largest = append(r.Largest, Item{ID: id, Group: k, Logical: st.Size, Allocated: size})
+	sort.Slice(r.Largest, func(i, j int) bool {
+		a, b := r.Largest[i], r.Largest[j]
+		if a.Allocated == b.Allocated {
+			return a.ID < b.ID
+		}
+		return a.Allocated > b.Allocated
+	})
+	if len(r.Largest) > 10 {
+		r.Largest = r.Largest[:10]
+	}
+}
+
+// Use a fresh F03 observation for scheduling only. Never inherit a prior
+// volume's alert history or infer recovery from this provisional tier.
+func (r *Inventory) trigger(l Limits) bool {
+	if !r.CapacityKnown || r.Total <= 0 {
+		return false
+	}
+	p := policy.Default()
+	f := monitor.Filesystem{Key: "root", Available: monitor.Num(float64(r.Available)), FreeShare: monitor.Num(float64(r.Available) / float64(r.Total))}
+	s := monitor.Sample{Time: time.Now(), Filesystems: []monitor.Filesystem{f}}
+	v := monitor.Evaluate(p, s, monitor.HistoryView{}, 0)
+	r.Tier = Preview(p, v).Filesystems[0].Free.Tier
+	if l.Pressure != "" {
+		return r.Tier == "critical" || l.Pressure == "warning" && r.Tier == "warning"
+	}
+	return l.BelowBytes == 0 || r.Available < l.BelowBytes
+}
