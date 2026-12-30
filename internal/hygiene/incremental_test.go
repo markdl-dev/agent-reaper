@@ -430,6 +430,44 @@ func TestIncrementalHardLinks(t *testing.T) {
 	}
 }
 
+func TestIncrementalInvalidFileMetadata(t *testing.T) {
+	for _, field := range []string{"size", "blocks"} {
+		t.Run(field, func(t *testing.T) {
+			roots := []string{tree(t) + "/.claude"}
+			o := fixtureSlice(1)
+			ops := sliceFS()
+			ops.statChild = func(ctx context.Context, fd int, name string, st *unix.Stat_t) error {
+				err := statChild(ctx, fd, name, st)
+				if err == nil && name == "private-name" {
+					if field == "size" {
+						st.Size = -1
+					} else {
+						st.Blocks = -1
+					}
+				}
+				return err
+			}
+			first, err := ops.run(t.Context(), roots, o, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := first.Roots[0]
+			if r.Gaps["size"] != 1 || r.Errors != 1 || r.Files != 0 || r.Pending != 1 || first.Checkpoint == "" {
+				t.Fatal(r)
+			}
+			next, err := Incremental(t.Context(), roots, o, first.Checkpoint)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r = next.Roots[0]
+			h := r.History
+			if r.Complete || !h.Exhausted || h.Entries != 1 || h.Skipped != 1 || h.Files != 0 || h.Logical != 0 || h.Allocated != 0 {
+				t.Fatal(r)
+			}
+		})
+	}
+}
+
 func TestIncrementalHostileRecords(t *testing.T) {
 	var root [32]byte
 	root[0] = 1

@@ -186,4 +186,9 @@ timeout for the call. The completed pass and single-root checkpoint
 stay unchanged. FinalTimeout also checks that rollback preserves a
 partial checkpoint. The focused race command above passed on darwin/arm64.
 
+TestIncrementalInvalidFileMetadata reproduced a rejected checkpoint on
+b3a876b with either a negative file size or a negative block count.
+After the fix, both one-entry slices resume and finish the pass with
+one skip, zero files and zero bytes. The focused race command above passed.
+
 The full race suite, CI and independent review remain open.

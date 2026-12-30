@@ -690,7 +690,9 @@ func (a *pageAccount) addPage(b batch, unstable, atRoot bool) {
 			r.gap("alias")
 		case len(a.ranges)+len(a.newIDs) >= a.capacity:
 			r.gap("limit")
-		case st.Size > math.MaxInt64-a.Totals.Logical-r.Logical || st.Blocks > (math.MaxInt64-a.Totals.Allocated-r.Allocated)/512:
+		case st.Size < 0 || st.Blocks < 0 ||
+			st.Size > math.MaxInt64-a.Totals.Logical-r.Logical ||
+			st.Blocks > (math.MaxInt64-a.Totals.Allocated-r.Allocated)/512:
 			r.gap("size")
 		default:
 			a.newIDs[st.Ino] = true
