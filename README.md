@@ -11,7 +11,7 @@
 >
 > The software is provided "AS IS" under Apache-2.0, without warranty.
 
-Source version [0.1.0-alpha.4](VERSION) · [Changelog](CHANGELOG.md).
+Source version [0.1.0-alpha.5](VERSION) · [Changelog](CHANGELOG.md).
 This version identifies the development source. No binary release has been tagged.
 
 Agent Reaper helps you inspect and clean up processes on hosts that run AI
@@ -209,7 +209,10 @@ across calls, check each root's `historical_pass`. Its totals can include
 files that have since changed or disappeared. Never add reports together.
 When `exhausted` is true, check `skipped` for gaps. The next turn starts
 a fresh pass for that root and rereads files, including nested edits.
-A pass across calls always leaves `complete` false.
+A pass across calls always leaves `complete` false. A `changed` gap can
+mean that a parent directory changed while the sweep visited its children.
+Check that directory again on the next pass. If you see `workers_busy`,
+resume with the latest checkpoint in a new process.
 
 Roots share up to 10,000 entry attempts per call. The first turn rotates.
 A directory page gets up to 2 seconds by default. Adjust `--dir-timeout`

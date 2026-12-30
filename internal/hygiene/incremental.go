@@ -57,6 +57,9 @@ func sliceFS() sliceOps {
 // Stuck system calls retain a slot until close returns. Never queue another
 // goroutine behind them, even across repeated calls in the same process.
 var directorySlots = make(chan struct{}, 8)
+
+// A saturated walk still needs to validate its root before returning progress.
+var validationSlots = make(chan struct{}, 1)
 var errBusy = errors.New("directory workers busy")
 
 func (ops sliceOps) bounded(parent context.Context, path string, d *directory, limit int, o SliceOptions) batch {
@@ -65,17 +68,26 @@ func (ops sliceOps) bounded(parent context.Context, path string, d *directory, l
 	if ctx.Err() != nil {
 		return batch{err: context.DeadlineExceeded}
 	}
+	slots := directorySlots
 	select {
-	case directorySlots <- struct{}{}:
+	case slots <- struct{}{}:
 	default:
-		return batch{err: errBusy}
+		if limit != 0 || len(d.branch) != 0 {
+			return batch{err: errBusy}
+		}
+		slots = validationSlots
+		select {
+		case slots <- struct{}{}:
+		default:
+			return batch{err: errBusy}
+		}
 	}
 	var attempts atomic.Int32
 	done := make(chan batch, 1)
 	go func() {
 		b := ops.read(ctx, path, d, limit, o.Throttle, &attempts)
 		b.attempted = int(attempts.Load())
-		<-directorySlots
+		<-slots
 		done <- b
 	}()
 	select {
@@ -220,16 +232,15 @@ func (ops sliceOps) read(ctx context.Context, path string, d *directory, limit i
 				b.err = errRoot
 				return
 			}
-			if limit == 0 {
-				return
+			if limit > 0 {
+				if b.err = ops.statChild(ctx, fd, ".", &unix.Stat_t{}); b.err != nil || ctx.Err() != nil {
+					return
+				}
+				if b.err = ops.fstatfs(fd, &b.fs); b.err != nil || ctx.Err() != nil {
+					return
+				}
+				b.capacityAt = time.Now().UTC()
 			}
-			if b.err = ops.statChild(ctx, fd, ".", &unix.Stat_t{}); b.err != nil || ctx.Err() != nil {
-				return
-			}
-			if b.err = ops.fstatfs(fd, &b.fs); b.err != nil || ctx.Err() != nil {
-				return
-			}
-			b.capacityAt = time.Now().UTC()
 		} else if m != mount {
 			b.err = unix.EXDEV
 			return
@@ -238,6 +249,9 @@ func (ops sliceOps) read(ctx context.Context, path string, d *directory, limit i
 			return
 		}
 		if level == len(d.branch) {
+			if limit == 0 {
+				return
+			}
 			break
 		}
 		name := d.names[level]
@@ -443,7 +457,8 @@ func (r *SliceRoot) finish(c *cursor) {
 
 // Descend through queued siblings before continuing a wide parent.
 // Only the active branch and unvisited siblings survive a restart.
-func (c *cursor) advance() {
+func (c *cursor) advance(checkParent func()) {
+	leaf := len(c.stack)
 	for len(c.stack) > 0 {
 		f := &c.stack[len(c.stack)-1]
 		if len(f.queue) > 0 {
@@ -454,6 +469,9 @@ func (c *cursor) advance() {
 		}
 		if !f.EOF {
 			return
+		}
+		if len(c.stack) < leaf && f.Stamp != ([32]byte{}) {
+			checkParent()
 		}
 		c.stack = c.stack[:len(c.stack)-1]
 	}
@@ -469,7 +487,10 @@ func (ops sliceOps) scan(ctx context.Context, path string, o SliceOptions, share
 	prior := *c
 	prior.stack = append([]frame(nil), c.stack...)
 	if len(c.stack) == 0 {
-		*c = cursor{progress: progress{Root: c.Root, Previous: c.Digest}, stack: []frame{{}}}
+		*c = cursor{progress: progress{Root: c.Root, Previous: c.Previous}, stack: []frame{{}}}
+		if prior.Started != 0 {
+			c.Previous = prior.Digest
+		}
 		r.Complete = true
 	}
 	r.Groups = make(map[string]int64)
@@ -483,7 +504,42 @@ func (ops sliceOps) scan(ctx context.Context, path string, o SliceOptions, share
 		cursor: c, root: r, names: names, newIDs: newIDs, depth: o.Depth, capacity: capacity,
 		walk: walk{seen: make(map[string]bool), report: &r.Inventory},
 	}
-	for pages := 0; len(c.stack) > 0 && r.Attempted < share && pages < min(512, share+1); pages++ {
+	currentDirectory := func() *directory {
+		d := &directory{root: c.Root, pos: c.stack[len(c.stack)-1].position, skips: &skips}
+		for _, f := range c.stack[1:] {
+			d.branch = append(d.branch, f.Component)
+			d.names = append(d.names, names[f.Component])
+		}
+		return d
+	}
+	// EOF can precede an entire subtree. Check the parent again after
+	// its last child. The final root check covers the outermost frame.
+	var rootStampAtEOF [32]byte
+	rootChanged := false
+	checkParent := func() {
+		if rootChanged {
+			return
+		}
+		d := currentDirectory()
+		if len(d.branch) == 0 {
+			rootStampAtEOF = d.pos.Stamp
+			return
+		}
+		// Leave time for the final root check even on a short turn.
+		opts := o
+		opts.DirectoryTimeout = min(o.DirectoryTimeout, time.Until(stopAt))
+		check := ops.bounded(ctx, path, d, 0, opts)
+		if check.err == errRoot {
+			rootChanged = true
+		} else if check.err == errNames {
+			r.gap("limit")
+		} else if check.err != nil {
+			r.gap(failure(check.err))
+		} else if fileStamp(check.base) != d.pos.Stamp {
+			r.gap("changed")
+		}
+	}
+	for pages := 0; !rootChanged && len(c.stack) > 0 && r.Attempted < share && pages < min(512, share+1); pages++ {
 		if ctx.Err() != nil {
 			r.gap("timeout")
 			break
@@ -492,11 +548,7 @@ func (ops sliceOps) scan(ctx context.Context, path string, o SliceOptions, share
 			break
 		}
 		top := &c.stack[len(c.stack)-1]
-		d := &directory{root: c.Root, pos: top.position, skips: &skips}
-		for _, f := range c.stack[1:] {
-			d.branch = append(d.branch, f.Component)
-			d.names = append(d.names, names[f.Component])
-		}
+		d := currentDirectory()
 		opts := o
 		opts.DirectoryTimeout = min(o.DirectoryTimeout, time.Until(deadline)/2)
 		limit := share - r.Attempted
@@ -514,24 +566,23 @@ func (ops sliceOps) scan(ctx context.Context, path string, o SliceOptions, share
 			b.err = unix.EOVERFLOW
 		}
 		if b.err == errRoot {
-			*c = cursor{}
-			r.Inventory = Inventory{Gaps: r.Gaps}
-			r.gap("changed")
-			return
+			rootChanged = true
+			break
 		}
 		unstable := b.err == unix.ESTALE && len(b.entries) > 0
 		if unstable {
-			// Keep only child hints. Each must pass a fresh open and identity
-			// check. The changed directory contributes no file sizes.
+			// Keep lookup failures and child hints. Recheck each child
+			// before descent and discard file sizes from this page.
 			r.gap("changed")
 			b.pos.EOF = true
+			b.pos.Stamp = [32]byte{}
 		} else if b.err != nil {
 			r.gap(failure(b.err))
 			if b.err == errBusy || ctx.Err() != nil || c.Started == 0 {
 				break
 			}
 			top.EOF = true
-			c.advance()
+			c.advance(checkParent)
 			continue
 		}
 		if c.Started == 0 {
@@ -557,13 +608,19 @@ func (ops sliceOps) scan(ctx context.Context, path string, o SliceOptions, share
 			r.gap("limit")
 		}
 		account.addPage(b, unstable, path == "/" && len(d.branch) == 0)
-		c.advance()
+		c.advance(checkParent)
+	}
+	if rootChanged {
+		*c = cursor{}
+		r.Inventory = Inventory{Gaps: r.Gaps}
+		r.gap("changed")
+		return
 	}
 	if c.Started == 0 {
 		c.stack = nil
 		return
 	}
-	if r.CapacityKnown {
+	if r.CapacityKnown || rootStampAtEOF != ([32]byte{}) {
 		check := ops.bounded(ctx, path, &directory{root: c.Root}, 0, o)
 		if check.err != nil {
 			*c = prior
@@ -573,6 +630,9 @@ func (ops sliceOps) scan(ctx context.Context, path string, o SliceOptions, share
 			r.Inventory = Inventory{Gaps: r.Gaps}
 			r.gap(failure(check.err))
 			return
+		}
+		if rootStampAtEOF != ([32]byte{}) && fileStamp(check.base) != rootStampAtEOF {
+			r.gap("changed")
 		}
 	}
 	c.merge(newIDs)
@@ -596,7 +656,7 @@ func (a *pageAccount) addPage(b batch, unstable, atRoot bool) {
 	top := &a.stack[len(a.stack)-1]
 	for _, x := range b.entries {
 		st := x.st
-		if unstable && st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		if unstable && x.err == nil && st.Mode&unix.S_IFMT != unix.S_IFDIR {
 			continue
 		}
 		r.Entries++

@@ -805,8 +805,13 @@ mounts under the supplied root. The next pass measures files again because
 a nested edit need not change any directory timestamp. Keep prior bytes
 out of current observations even when no change is visible.
 
-Rotate root shares and cap stalled workers at eight. Limit the token to
-13 MiB and skip untrackable files when the inode table fills. Revisit
+Rotate root shares. Allow eight traversal workers and reserve one extra
+slot for final root checks. Without that slot, eight stalled opens could
+force every restart to repeat the same timeouts. A stalled final check
+still costs the current slice. Recheck exhausted parents after descent
+because a new sibling can appear after the last directory read.
+
+Limit the token to 13 MiB. Skip files the inode table cannot track. Revisit
 directory offsets and storage costs if name reads or sparse inode numbers
 regularly exhaust these limits. See the [contract](../../specs/005-disk-requests/contracts/cli.md#increment-f)
 and [fixture evidence](../../specs/005-disk-requests/verification.md).

@@ -3,6 +3,13 @@
 [VERSION](VERSION) tracks the development source. The default Makefile build
 uses Git metadata for its version. The alpha entry covers source only.
 
+## 0.1.0-alpha.5 - 2026-12-30
+
+- Incremental sweeps now flag parent directories that change during descent
+  and count failed lookups even when the page changes.
+- A full set of stalled directory workers no longer blocks the final root
+  check. Failed starts preserve the last pass for comparison.
+
 ## 0.1.0-alpha.4 - 2026-12-30
 
 - Added opt-in JSON slices to `disk-sweep`. Operators can carry a private

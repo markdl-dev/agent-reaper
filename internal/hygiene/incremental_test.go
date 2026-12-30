@@ -498,3 +498,187 @@ func TestIncrementalFinalTimeout(t *testing.T) {
 		t.Fatal(err, c.Roots)
 	}
 }
+
+func TestIncrementalAncestorChange(t *testing.T) {
+	for _, sub := range []string{"root", "nested"} {
+		t.Run(sub, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			parent := root
+			if sub == "nested" {
+				parent += "/nested"
+			}
+			if err := os.MkdirAll(parent+"/child", 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(parent+"/child/trigger", nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			ops := sliceFS()
+			ops.statChild = func(ctx context.Context, fd int, name string, st *unix.Stat_t) error {
+				if name == "trigger" {
+					if err := os.WriteFile(parent+"/late", []byte("x"), 0600); err != nil {
+						return err
+					}
+				}
+				return statChild(ctx, fd, name, st)
+			}
+			s, err := ops.run(t.Context(), []string{root}, fixtureSlice(20), "")
+			if err != nil || s.Roots[0].Complete || s.Roots[0].Gaps["changed"] != 1 || s.Roots[0].History.Skipped != 1 {
+				t.Fatal(err, s.Roots)
+			}
+			next, err := Incremental(t.Context(), []string{root}, fixtureSlice(20), s.Checkpoint)
+			if err != nil || !next.Roots[0].Complete || next.Roots[0].Files != 2 {
+				t.Fatal(err, next.Roots)
+			}
+		})
+	}
+}
+
+func TestIncrementalSaturatedResume(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range cap(directorySlots) + 1 {
+		dir := fmt.Sprintf("%s/%d", root, i)
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dir+"/file", []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ops := sliceFS()
+	release := make(chan struct{})
+	var calls atomic.Int32
+	ops.openDir = func(int, string, int) (int, error) {
+		calls.Add(1)
+		<-release
+		return -1, unix.EIO
+	}
+	o := fixtureSlice(50)
+	o.DirectoryTimeout = 100 * time.Millisecond
+	s, err := ops.run(t.Context(), []string{root}, o, "")
+	close(release)
+	deadline := time.Now().Add(time.Second)
+	for len(directorySlots) != 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if err != nil || int(calls.Load()) != cap(directorySlots) || s.Roots[0].Timeouts != cap(directorySlots) || s.Roots[0].Gaps["workers_busy"] != 1 || s.Roots[0].Pending != 1 {
+		t.Fatal(err, s.Roots)
+	}
+	next, err := Incremental(t.Context(), []string{root}, o, s.Checkpoint)
+	if err != nil || next.Roots[0].Files != 1 || !next.Roots[0].History.Exhausted || next.Roots[0].Complete {
+		t.Fatal(err, next.Roots)
+	}
+}
+
+func TestIncrementalFailedStart(t *testing.T) {
+	roots := []string{tree(t)}
+	o := fixtureSlice(10)
+	s, err := Incremental(t.Context(), roots, o, "")
+	if err != nil || !s.Roots[0].Complete {
+		t.Fatal(err, s.Roots)
+	}
+	ops := sliceFS()
+	ops.openat = func(int, string, int, uint32) (int, error) { return -1, unix.EACCES }
+	for range 2 {
+		s, err = ops.run(t.Context(), roots, o, s.Checkpoint)
+		if err != nil || s.Roots[0].Permission != 1 || s.Roots[0].Pending != 1 || s.Roots[0].History.Exhausted {
+			t.Fatal(err, s.Roots)
+		}
+	}
+	if err := os.WriteFile(roots[0]+"/.claude/private-name", []byte("edited"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Incremental(t.Context(), roots, o, s.Checkpoint)
+	if err != nil || !s.Roots[0].History.Compared || !s.Roots[0].History.Changed || s.Roots[0].Logical != 14 {
+		t.Fatal(err, s.Roots)
+	}
+}
+
+func TestIncrementalUnstableErrors(t *testing.T) {
+	root := tree(t)
+	ops := sliceFS()
+	ops.statChild = func(ctx context.Context, fd int, name string, st *unix.Stat_t) error {
+		switch name {
+		case "private-name":
+			if err := os.WriteFile(root+"/late", nil, 0600); err != nil {
+				return err
+			}
+			return unix.EACCES
+		case ".claude":
+			return unix.EIO
+		}
+		return statChild(ctx, fd, name, st)
+	}
+	s, err := ops.run(t.Context(), []string{root}, fixtureSlice(10), "")
+	if err != nil || s.Roots[0].Permission != 1 || s.Roots[0].Errors != 2 || s.Roots[0].Gaps["changed"] != 1 || s.Roots[0].Skipped != 3 || s.Roots[0].Files != 0 {
+		t.Fatal(err, s.Roots)
+	}
+}
+
+func TestIncrementalFinalTimeoutIsolation(t *testing.T) {
+	root := tree(t)
+	o := fixtureSlice(20)
+	o.DirectoryTimeout = 100 * time.Millisecond
+	ops := sliceFS()
+	release := make(chan struct{})
+	defer close(release)
+	var visits atomic.Int32
+	ops.openat = func(fd int, name string, flags int, mode uint32) (int, error) {
+		// Both fixtures end in build. Stall the first root's final check.
+		if name == filepath.Base(root) && visits.Add(1) == 3 {
+			<-release
+		}
+		return unix.Openat(fd, name, flags, mode)
+	}
+	s, err := ops.run(t.Context(), []string{root, tree(t)}, o, "")
+	if err != nil || s.Roots[0].Timeouts != 1 || s.Roots[0].Files != 0 || !s.Roots[1].Complete {
+		t.Fatal(err, s.Roots)
+	}
+}
+
+func TestIncrementalAncestorTimeout(t *testing.T) {
+	root := tree(t)
+	if err := os.Mkdir(root+"/.claude/child", 0700); err != nil {
+		t.Fatal(err)
+	}
+	ops := sliceFS()
+	release := make(chan struct{})
+	defer close(release)
+	var visits atomic.Int32
+	ops.openDir = func(fd int, name string, flags int) (int, error) {
+		if name == ".claude" && visits.Add(1) == 3 {
+			<-release
+			return -1, unix.EIO
+		}
+		return openChild(fd, name, flags)
+	}
+	o := fixtureSlice(20)
+	o.Budget = 400 * time.Millisecond
+	s, err := ops.run(t.Context(), []string{root}, o, "")
+	if err != nil || s.TimedOut || s.Roots[0].Complete || s.Roots[0].Timeouts != 1 || s.Roots[0].History.Files != 2 {
+		t.Fatal(err, s.Roots)
+	}
+}
+
+func TestIncrementalAncestorRestart(t *testing.T) {
+	root := tree(t)
+	roots := []string{root}
+	// The root reaches EOF before the last entry consumes the slice.
+	first, err := Incremental(t.Context(), roots, fixtureSlice(3), "")
+	if err != nil || first.Roots[0].Pending != 1 {
+		t.Fatal(err, first.Roots)
+	}
+	if err := os.WriteFile(root+"/late", []byte("added"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	next, err := Incremental(t.Context(), roots, fixtureSlice(10), first.Checkpoint)
+	if err != nil || next.Roots[0].Gaps["changed"] != 1 || !next.Roots[0].History.Exhausted || next.Roots[0].History.Files != 2 || next.Roots[0].Files != 0 {
+		t.Fatal(err, next.Roots)
+	}
+}

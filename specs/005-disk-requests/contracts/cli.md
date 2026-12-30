@@ -155,7 +155,8 @@ Capacity requires a fresh reading. Check `capacity_known`.
   `compared` indicates a prior digest was available. When true,
   `changed_since_previous_pass` reports a difference in the sequence of
   metadata observations. Changes in order, page sizes or gaps can also
-  cause differences. Matching digests cannot prove freshness.
+  cause differences. Matching digests cannot prove freshness. If the
+  first page fails, retries keep the last pass digest for comparison.
 
 The starting root rotates. Each turn shares remaining time and entry
 attempts among remaining roots. Each page reads up to the remaining
@@ -170,17 +171,22 @@ of previously measured files.
 
 A changed root identity clears its pass. A stalled final root check
 discards the slice and keeps the prior position for retry.
-A changed directory loses the
-unverified page and remaining tail. Already discovered children still
-require fresh checks. F excludes all multiply linked files. It counts
+When a directory changes during a page read, discard file sizes and the
+remaining tail. Count observed lookup failures and recheck each queued
+child. After visiting the last child of an exhausted directory, check
+the parent's timestamps again. A mismatch adds a `changed` gap. A failed
+check also leaves coverage incomplete. These checks cannot provide an
+atomic snapshot. F excludes all multiply linked files. It counts
 each file inode once per root per pass, so a move or inode reuse can
 undercount. The next pass remeasures files even if directory times match.
 
 The per-page deadline defaults to 2s, maximum 60s. A short turn can cut
 it further. Optional positive `--throttle` up to 1s delays each new entry
 lookup. A timeout discards the page. Other directories can proceed.
-Eight blocked workers exhaust the process allowance and cause a
-`workers_busy` gap. Retry when storage responds.
+Eight blocked traversal workers cause a `workers_busy` gap. One extra
+slot is available only for final root checks. If the check succeeds,
+the checkpoint retains progress past the stalled directories. Resume
+in a new process to reach pending siblings.
 
 Each directory stops at two million entries. Each root gets four million
 extra name reads per call to locate ancestors and check page positions.

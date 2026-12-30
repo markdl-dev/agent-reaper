@@ -1,7 +1,7 @@
 # Issue 43 verification
 
 Local development evidence, 2026-12-30. The current sweep source is
-0.1.0-alpha.4. These source versions are unreleased.
+0.1.0-alpha.5. These source versions are unreleased.
 
 ## Historical preview verification (0.1.0-alpha.2)
 
@@ -161,3 +161,22 @@ No live system scan or Linux kernel mount test ran. The full race suite
 includes live collectors outside this fixture scope. T022 remains open
 for the full gate. Independent review, CI and aggregate acceptance remain
 pending. F does not clear earlier tasks.
+
+## Increment F corrections (0.1.0-alpha.5)
+
+The four regression cases failed on 7c0e284 before the fixes. The focused
+race command above passed locally on darwin/arm64 after the fixes, including
+the 100,003-file walk and CLI restart. All filesystem fixtures were disposable.
+
+- TestIncrementalAncestorChange adds a sibling during a descendant lookup
+  at two depths. Both reports flag the change. The next pass finds the file.
+  AncestorRestart checks the parent stamp across calls.
+- SaturatedResume blocks eight opens and checks that the next call reaches
+  just the remaining sibling. FinalTimeoutIsolation keeps a second root
+  usable while the first root's final check stalls. AncestorTimeout checks
+  that a slow parent leaves time for root validation.
+- FailedStart denies two attempts before a nested edit. The next pass
+  compares against the last completed pass.
+- UnstableErrors checks both permission and I/O errors on a changed page.
+
+The full race suite, CI and independent review remain open.
