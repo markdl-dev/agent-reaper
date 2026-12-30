@@ -190,7 +190,7 @@ func TestSweepCapacityObservation(t *testing.T) {
 	root := tree(t)
 	left := 10
 	start := time.Now()
-	r := inventory(t.Context(), root, Limits{Depth: 3}, &left, nil, nil)
+	r := sweepFS{openat: unix.Openat, statChild: statChild}.inventory(t.Context(), root, Limits{Depth: 3}, &left, nil, nil)
 	if !r.Complete || r.CapacityAt.Before(start) || r.CapacityAt.After(time.Now()) || !r.At.IsZero() {
 		t.Fatalf("capacity must be recorded before scan completion: %+v", r)
 	}
@@ -299,5 +299,71 @@ func TestSweepVolumes(t *testing.T) {
 	_, r := walkSweepFixture(t, d, l.Entries, true)
 	if r.Gaps["protected"] != 1 || r.Logical != 12 {
 		t.Fatal(r)
+	}
+}
+
+func TestSweepCancelDuringRootLookup(t *testing.T) {
+	root := filepath.Join(tree(t), ".claude")
+	for _, component := range []string{"build", ".claude"} {
+		t.Run(component, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var callsAfterCancel int
+			ops := sweepFS{openat: func(fd int, name string, flags int, mode uint32) (int, error) {
+				if ctx.Err() != nil {
+					callsAfterCancel++
+				}
+				next, err := unix.Openat(fd, name, flags, mode)
+				if name == component {
+					cancel()
+				}
+				return next, err
+			}}
+			fd, err := ops.openRoot(ctx, root)
+			if fd >= 0 {
+				unix.Close(fd)
+			}
+			if err != context.Canceled || fd >= 0 || callsAfterCancel != 0 {
+				t.Fatalf("fd=%d err=%v later lookups=%d", fd, err, callsAfterCancel)
+			}
+		})
+	}
+}
+
+func TestSweepCancelDuringChildLookup(t *testing.T) {
+	root := filepath.Join(tree(t), ".claude")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	started, resume := make(chan struct{}), make(chan struct{})
+	reopens := 0
+	ops := sweepFS{
+		openat: func(fd int, name string, flags int, mode uint32) (int, error) {
+			if ctx.Err() != nil {
+				reopens++
+			}
+			return unix.Openat(fd, name, flags, mode)
+		},
+		statChild: func(fd int, name string, st *unix.Stat_t) error {
+			err := statChild(fd, name, st)
+			close(started)
+			<-resume
+			return err
+		},
+	}
+	done := make(chan Inventory, 1)
+	go func() {
+		left := 10
+		done <- ops.inventory(ctx, root, Limits{Depth: 3}, &left, nil, nil)
+	}()
+	select {
+	case <-started:
+	case r := <-done:
+		t.Fatalf("lookup never started: %+v", r)
+	}
+	cancel()
+	close(resume)
+	r := <-done
+	if reopens != 0 || r.Complete || r.Files != 0 || r.Gaps["timeout_or_cancel"] == 0 {
+		t.Fatalf("later lookups=%d inventory=%+v", reopens, r)
 	}
 }

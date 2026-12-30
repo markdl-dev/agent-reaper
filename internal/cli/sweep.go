@@ -41,6 +41,7 @@ No owner contact, deletion, authenticated replies or incident closure.
 `
 
 type sweepEvent struct {
+	ClaimedAt  time.Time           `json:"claimed_at,omitzero"`
 	Stage      string              `json:"stage"`
 	ID         string              `json:"id,omitempty"`
 	Deadline   *time.Time          `json:"deadline,omitempty"`
@@ -54,6 +55,9 @@ func (e sweepEvent) String() string {
 	fmt.Fprintf(&b, "%s %s\n", e.Stage, e.ID)
 	if e.Deadline != nil {
 		fmt.Fprintf(&b, "deadline %s\n", e.Deadline.Format(time.RFC3339))
+	}
+	if !e.ClaimedAt.IsZero() {
+		fmt.Fprintf(&b, "claimed_at %s\n", e.ClaimedAt.Format(time.RFC3339Nano))
 	}
 	if e.Report != nil {
 		for i, r := range e.Report.Roots {
@@ -316,7 +320,8 @@ func localReview(parent context.Context, in io.Reader, emit func(sweepEvent) boo
 		case line = <-input:
 		case <-ctx.Done():
 		}
-		if ctx.Err() == context.DeadlineExceeded || !time.Now().Before(deadline) {
+		received := time.Now().UTC()
+		if ctx.Err() == context.DeadlineExceeded || !received.Before(deadline) {
 			event.Stage = "unresolved"
 			event.Action = "Response deadline expired. Recheck pressure and review locally."
 			// The response window is closed. Bound the final notice separately.
@@ -339,7 +344,9 @@ func localReview(parent context.Context, in io.Reader, emit func(sweepEvent) boo
 		}
 		event.Stage = step.stage
 		event.Action = step.action
-		if step.input != "claim" {
+		if step.input == "claim" {
+			event.ClaimedAt = received
+		} else {
 			event.Action += id + " or refuse " + id + "."
 		}
 		if !send(event) {
@@ -347,7 +354,7 @@ func localReview(parent context.Context, in io.Reader, emit func(sweepEvent) boo
 		}
 	}
 	after := pin.Remeasure(ctx, l)
-	comparison := hygiene.Compare(before, after.Roots[0])
+	comparison := hygiene.Compare(before, after.Roots[0], event.ClaimedAt)
 	event.Report = &after
 	event.Comparison = &comparison
 	event.Stage = "unresolved"

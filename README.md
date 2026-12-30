@@ -137,7 +137,9 @@ end of a directory. The current walk and later walks report an `entries`
 gap even if no files remain.
 Check `complete` and `gaps` before interpreting sizes. Narrow the scope to
 investigate incomplete results. A stalled syscall can outlive the deadline.
-The command stops polling on timeout. Each inventory, help, version or usage write
+The command stops polling on timeout. The worker checks for cancellation
+between root path components and before reopening the root after traversal.
+Each inventory, help, version or usage write
 gets a separate time limit equal to `--budget`. Help, version and usage default to
 10 seconds if the budget is invalid or hasn't been parsed yet.
 Interrupting the command also stops the wait
@@ -168,7 +170,10 @@ command displays an exact report ID. Type
 `approve ID`, then `ack ID`, then `claim ID`, using the printed ID each time.
 Use `refuse ID` to stop. The local request lasts at most one hour in memory.
 Review keeps the original directory open. A claim triggers a fresh scan even
-if pressure has fallen. If the path no longer identifies the original root,
+if pressure has fallen. Review records the local receipt time as `claimed_at`.
+If the claim falls at or before preview completion, or the next capacity
+reading falls at or before the claim, review refuses the comparison (exit 5).
+If the path no longer identifies the original root,
 review stops before scanning the replacement. Compare signed
 allocation and available-space changes and the provisional free-space tier.
 A gain cannot prove removal or incident recovery. Check `disk-preview` again.

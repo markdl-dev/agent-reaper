@@ -25,35 +25,41 @@ func TestSweepEvidence(t *testing.T) {
 func TestSweepComparison(t *testing.T) {
 	a := Inventory{Complete: true, Identity: "a", CapacityKnown: true, Total: 100, Available: 20, Allocated: 50, At: time.Now()}
 	a.CapacityAt = a.At.Add(-time.Second)
+	claim := a.At.Add(500 * time.Millisecond)
 	b := a
 	b.At = b.At.Add(time.Second)
 	b.CapacityAt = b.At
 	b.Available += 20
 	b.Allocated -= 10
-	if c := Compare(a, b); !c.Comparable || c.FreeDelta != 20 || c.AllocationDelta != -10 || c.Verified {
+	if c := Compare(a, b, claim); !c.Comparable || c.FreeDelta != 20 || c.AllocationDelta != -10 || c.Verified {
 		t.Fatal(c)
 	}
-	for _, at := range []time.Time{{}, a.CapacityAt, a.At, b.At.Add(time.Second)} {
+	for _, receipt := range []time.Time{{}, a.At.Add(-time.Second), a.At, b.CapacityAt, b.CapacityAt.Add(time.Second)} {
+		if c := Compare(a, b, receipt); c.Comparable || c.FreeDelta != 0 || c.AllocationDelta != 0 || c.Pressure != "unknown" {
+			t.Fatalf("invalid claim time %v: %+v", receipt, c)
+		}
+	}
+	for _, at := range []time.Time{{}, claim.Add(-time.Nanosecond), claim, a.CapacityAt, a.At, b.At.Add(time.Second)} {
 		x := b
 		x.CapacityAt = at
-		if Compare(a, x).Comparable {
+		if Compare(a, x, claim).Comparable {
 			t.Fatal("unordered capacity", at)
 		}
 	}
 	for _, at := range []time.Time{{}, a.At.Add(time.Second)} {
 		x := a
 		x.CapacityAt = at
-		if Compare(x, b).Comparable {
+		if Compare(x, b, claim).Comparable {
 			t.Fatal("invalid baseline capacity time", at)
 		}
 	}
 	b.Identity = "b"
-	if Compare(a, b).Comparable {
+	if Compare(a, b, claim).Comparable {
 		t.Fatal("replacement")
 	}
 	b.Identity = "a"
 	b.Complete = false
-	if Compare(a, b).Comparable {
+	if Compare(a, b, claim).Comparable {
 		t.Fatal("partial")
 	}
 }
@@ -61,22 +67,23 @@ func TestSweepComparison(t *testing.T) {
 func TestSweepPressureRecheck(t *testing.T) {
 	a := Inventory{Complete: true, Identity: "a", At: time.Now(), CapacityKnown: true, Total: 100, Available: 4, Allocated: 50, Tier: "critical"}
 	a.CapacityAt = a.At.Add(-time.Second)
+	claim := a.At.Add(500 * time.Millisecond)
 	b := a
 	b.At = b.At.Add(time.Minute)
 	b.CapacityAt = b.At
 	b.Available = 12
 	b.Tier = "warning"
-	if c := Compare(a, b); c.Pressure != "still elevated" || c.Verified {
+	if c := Compare(a, b, claim); c.Pressure != "still elevated" || c.Verified {
 		t.Fatal(c)
 	}
 	b.Tier = "ok"
 	b.Available = 20
 	b.Allocated = 10
-	if c := Compare(a, b); c.Pressure != "below alert tier on rescan" || c.Verified {
+	if c := Compare(a, b, claim); c.Pressure != "below alert tier on rescan" || c.Verified {
 		t.Fatal(c)
 	}
 	b.CapacityKnown = false
-	if Compare(a, b).Comparable {
+	if Compare(a, b, claim).Comparable {
 		t.Fatal("unknown capacity")
 	}
 }

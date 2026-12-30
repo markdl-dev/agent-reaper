@@ -256,7 +256,7 @@ func TestDiskReview(t *testing.T) {
 			if _, err := fmt.Fprintln(send, verb, m.ID); err != nil {
 				t.Fatal(err)
 			}
-			var claimSent time.Time
+			var claimSent, claimedAt time.Time
 			var states []string
 			for {
 				var s sweepEvent
@@ -279,12 +279,20 @@ func TestDiskReview(t *testing.T) {
 					if _, err := fmt.Fprintln(send, next, m.ID); err != nil {
 						t.Fatal(err)
 					}
+				case "completion-claimed":
+					claimedAt = s.ClaimedAt
+					if claimedAt.Before(claimSent) || claimedAt.After(time.Now()) {
+						t.Fatal("invalid claim receipt", claimedAt)
+					}
 				case "unresolved":
+					if !s.ClaimedAt.Equal(claimedAt) {
+						t.Fatal("claim timestamp changed")
+					}
 					if reply == "approve" || reply == "replace" {
 						checkRemeasurement(t, s, reply == "replace")
 						if reply == "approve" {
 							before, after := m.Report.Roots[0], s.Report.Roots[0]
-							if !claimSent.After(before.At) || !after.CapacityAt.After(claimSent) || after.At.Before(after.CapacityAt) {
+							if !claimSent.After(before.At) || !after.CapacityAt.After(claimedAt) || after.At.Before(after.CapacityAt) {
 								t.Fatal("remeasurement out of order")
 							}
 						}

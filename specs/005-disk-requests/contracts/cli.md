@@ -64,7 +64,10 @@ report.roots in input order. Check capacity_known before interpreting
 capacity_bytes, available_bytes and used_bytes. Each root records capacity_at
 when the filesystem returns a valid reading, even if a trigger skips the walk.
 The at field marks root scan completion. Check complete and gaps before
-using file totals. A timeout discards the sample. No value implies reclaimability.
+using file totals. A timeout discards the sample. A pending lookup can
+outlast the timeout. Check cancellation between root path components, after
+a child lookup and before reopening the root after traversal.
+No value implies reclaimability.
 
 Each inventory, help, version or usage write gets a separate timeout equal to
 `--budget`. Help, version and usage use 10 seconds if parsing has yet to reach
@@ -79,6 +82,10 @@ combined with `--system` or repeated scans. The preview prints
 the SHA-256 ID of the timestamped report. Enter one newline-terminated verb,
 space and full ID per prompt. approve → requested, ack → acknowledged,
 claim → completion-claimed → unresolved with independent comparison.
+The completion-claimed and final unresolved events carry the same claimed_at
+timestamp in UTC. It records local receipt of the valid claim. Require
+preview at < claimed_at < rescan capacity_at. If the wall clock breaks
+this order, report an incomparable result and exit 5.
 Keep the preview directory open through review to prevent inode reuse.
 Check the reopened directory against the original mount, device and inode
 before reading capacity or entries. Refuse a replacement without scanning it.

@@ -117,12 +117,13 @@ func sweep(parent context.Context, roots []string, l Limits, expected *ReviewRoo
 		if review {
 			pin = &ReviewRoot{path: roots[0]}
 		}
+		ops := sweepFS{openat: unix.Openat, statChild: statChild}
 		left := l.Entries
 		for _, root := range roots {
 			if ctx.Err() != nil {
 				return
 			}
-			r := inventory(ctx, root, l, &left, expected, pin)
+			r := ops.inventory(ctx, root, l, &left, expected, pin)
 			r.At = time.Now().UTC()
 			r.Attribute(nil)
 			r.Advice = recommend(r)
@@ -158,24 +159,40 @@ func sweep(parent context.Context, roots []string, l Limits, expected *ReviewRoo
 
 const directoryFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC | unix.O_NONBLOCK
 
+type sweepFS struct {
+	openat    func(int, string, int, uint32) (int, error)
+	statChild func(int, string, *unix.Stat_t) error
+}
+
 // Pin every ancestor, including those above an explicitly supplied root.
-func openRoot(path string) (int, error) {
+func (ops sweepFS) openRoot(ctx context.Context, path string) (int, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || len(path) > 4096 {
 		return -1, unix.EINVAL
 	}
+	if err := ctx.Err(); err != nil {
+		return -1, err
+	}
 	fd, err := unix.Open("/", directoryFlags, 0)
-	if err != nil || path == "/" {
+	if err != nil {
 		return fd, err
 	}
-	for _, part := range strings.Split(path[1:], "/") {
-		next, e := unix.Openat(fd, part, directoryFlags, 0)
+	remaining := path[1:]
+	for {
+		if err := ctx.Err(); err != nil {
+			unix.Close(fd)
+			return -1, err
+		}
+		if remaining == "" {
+			return fd, nil
+		}
+		part, rest, _ := strings.Cut(remaining, "/")
+		next, e := ops.openat(fd, part, directoryFlags, 0)
 		unix.Close(fd)
 		if e != nil {
 			return -1, e
 		}
-		fd = next
+		fd, remaining = next, rest
 	}
-	return fd, nil
 }
 
 func identity(st unix.Stat_t) string { return fmt.Sprintf("%x-%x", uint64(st.Dev), st.Ino) }
@@ -191,14 +208,14 @@ func rootGroup(path string) string {
 	return kind
 }
 
-func inventory(ctx context.Context, path string, l Limits, left *int, expected, pin *ReviewRoot) Inventory {
+func (ops sweepFS) inventory(ctx context.Context, path string, l Limits, left *int, expected, pin *ReviewRoot) Inventory {
 	var r Inventory
 	kind := rootGroup(path)
 	if kind == "protected" {
 		r.gap("protected")
 		return r
 	}
-	fd, err := openRoot(path)
+	fd, err := ops.openRoot(ctx, path)
 	if err != nil {
 		r.gap("root_unavailable")
 		return r
@@ -240,10 +257,14 @@ func inventory(ctx context.Context, path string, l Limits, left *int, expected, 
 	}
 	r.Complete = true
 	r.Groups = make(map[string]int64)
-	w := walk{statChild: statChild, ctx: ctx, left: left, seen: make(map[string]bool), report: &r}
+	w := walk{statChild: ops.statChild, ctx: ctx, left: left, seen: make(map[string]bool), report: &r}
 	w.dir(f, st, l.Depth, kind, path == "/")
+	if ctx.Err() != nil {
+		r.gap("timeout_or_cancel")
+		return r
+	}
 	// A rename or replacement must invalidate comparisons.
-	check, err := openRoot(path)
+	check, err := ops.openRoot(ctx, path)
 	if err != nil {
 		r.gap("changed")
 	} else {
@@ -311,6 +332,9 @@ func (w *walk) dir(f *os.File, base unix.Stat_t, depth int, kind string, atRoot 
 			return
 		}
 		names, err := f.Readdirnames(1)
+		if w.ctx.Err() != nil {
+			return
+		}
 		if err == io.EOF {
 			break
 		}
@@ -325,6 +349,9 @@ func (w *walk) dir(f *os.File, base unix.Stat_t, depth int, kind string, atRoot 
 		if err := w.statChild(fd, name, &st); err != nil {
 			r.childError(err)
 			continue
+		}
+		if w.ctx.Err() != nil {
+			return
 		}
 		if st.Dev != base.Dev {
 			r.gap("mount")
@@ -351,6 +378,10 @@ func (w *walk) dir(f *os.File, base unix.Stat_t, depth int, kind string, atRoot 
 			}
 			var actual unix.Stat_t
 			sub := os.NewFile(uintptr(child), "child")
+			if w.ctx.Err() != nil {
+				sub.Close()
+				return
+			}
 			if unix.Fstat(child, &actual) != nil || identity(actual) != identity(st) {
 				r.gap("changed")
 			} else {
@@ -364,6 +395,9 @@ func (w *walk) dir(f *os.File, base unix.Stat_t, depth int, kind string, atRoot 
 		default:
 			r.gap("special")
 		}
+	}
+	if w.ctx.Err() != nil {
+		return
 	}
 	var end unix.Stat_t
 	if unix.Fstat(fd, &end) != nil || end.Mtim != base.Mtim || end.Ctim != base.Ctim {

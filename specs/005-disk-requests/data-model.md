@@ -38,4 +38,5 @@ Audit intent and outcome separately. Retain no raw arguments, credentials or pat
   subsequent local responses. Stop after one hour or on invalid input.
   Local comparison requires complete observations and matching root identities.
   Each capacity timestamp must be present and no later than its scan completion.
-  The second capacity reading must follow completion of the first scan.
+  The local claim receipt time must fall strictly between completion of the
+  first scan and the second capacity reading.
