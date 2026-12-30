@@ -23,7 +23,7 @@ import (
 const sweepHelp = `disk-sweep (--root ABSOLUTE_DIRECTORY ... | --system) [--json]
   --entries 10000   total traversal budget (1..10000)
   --depth 16        maximum depth (1..64)
-  --budget 10s      time per scan (maximum 60s)
+  --budget 10s      time per scan and separately per inventory write (maximum 60s)
   --pressure LEVEL  walk on F03 default warning or critical pressure
   --below-bytes N   walk only where available bytes are below N (N > 0)
   --interval 1h --count 2   repeat in foreground (minimum 1m, maximum 1440 checks)
@@ -48,9 +48,9 @@ func (e sweepEvent) String() string {
 	}
 	if e.Report != nil {
 		for i, r := range e.Report.Roots {
-			fmt.Fprintf(&b, "root %d %s at %s complete=%t gaps=%v\n", i+1, r.Identity, r.At.Format(time.RFC3339), r.Complete, r.Gaps)
+			fmt.Fprintf(&b, "root %d %s at %s complete=%t gaps=%v\n", i+1, r.Identity, r.At.Format(time.RFC3339Nano), r.Complete, r.Gaps)
 			if r.CapacityKnown {
-				fmt.Fprintf(&b, "capacity=%d used=%d available=%d bytes provisional=%s\n", r.Total, r.Used, r.Available, r.Tier)
+				fmt.Fprintf(&b, "capacity=%d used=%d available=%d bytes provisional=%s capacity_at=%s\n", r.Total, r.Used, r.Available, r.Tier, r.CapacityAt.Format(time.RFC3339Nano))
 			} else {
 				b.WriteString("capacity unavailable\n")
 			}
@@ -73,7 +73,9 @@ func (e sweepEvent) String() string {
 }
 
 func runSweep(args []string, in io.Reader, out, errOut io.Writer) int {
-	return sweepCommand(args, in, out, errOut, func(ctx context.Context, d time.Duration) bool {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return sweepCommand(ctx, args, in, out, errOut, func(ctx context.Context, d time.Duration) bool {
 		select {
 		case <-ctx.Done():
 			return false
@@ -82,7 +84,7 @@ func runSweep(args []string, in io.Reader, out, errOut io.Writer) int {
 		}
 	})
 }
-func sweepCommand(args []string, in io.Reader, out, errOut io.Writer, wait func(context.Context, time.Duration) bool) int {
+func sweepCommand(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer, wait func(context.Context, time.Duration) bool) int {
 	fs := flag.NewFlagSet("disk-sweep", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var roots []string
@@ -117,16 +119,23 @@ func sweepCommand(args []string, in io.Reader, out, errOut io.Writer, wait func(
 	review := fs.Bool("review", false, "")
 	interval := fs.Duration("interval", 0, "")
 	count := fs.Int("count", 1, "")
+	help := func(w io.Writer, code int) int {
+		if !writeSweep(ctx, func() bool {
+			_, err := fmt.Fprint(w, sweepHelp)
+			return err == nil
+		}) {
+			return ExitRuntime
+		}
+		return code
+	}
 	err := fs.Parse(args)
 	if err == flag.ErrHelp {
-		fmt.Fprint(out, sweepHelp)
-		return ExitOK
+		return help(out, ExitOK)
 	}
 	if err != nil || fs.NArg() != 0 || !limits.Valid() || *system == (len(roots) > 0) || *count < 1 || *count > 1440 ||
 		(*interval != 0 && *interval < time.Minute) || (*count > 1) != (*interval > 0) ||
 		*review && (*count != 1 || len(roots) != 1) {
-		fmt.Fprint(errOut, sweepHelp)
-		return ExitUsage
+		return help(errOut, ExitUsage)
 	}
 	if *system {
 		roots = []string{"/"}
@@ -134,8 +143,6 @@ func sweepCommand(args []string, in io.Reader, out, errOut io.Writer, wait func(
 			roots = []string{"/System/Volumes/Data", "/"}
 		}
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	emit := func(e sweepEvent) bool {
 		if *machine {
 			return json.NewEncoder(out).Encode(e) == nil
@@ -159,7 +166,10 @@ func sweepCommand(args []string, in io.Reader, out, errOut io.Writer, wait func(
 			defer pin.Close()
 			return localReview(ctx, in, emit, e, pin, limits)
 		}
-		if !emit(e) {
+		writeCtx, cancel := context.WithTimeout(ctx, limits.Budget)
+		ok := writeSweep(writeCtx, func() bool { return emit(e) })
+		cancel()
+		if !ok {
 			return ExitRuntime
 		}
 		if s.TimedOut {
@@ -172,20 +182,39 @@ func sweepCommand(args []string, in io.Reader, out, errOut io.Writer, wait func(
 	return ExitOK
 }
 
+// A Writer cannot always be interrupted. On cancellation the command exits
+// without starting another write, even if this one is still blocked.
+func writeSweep(ctx context.Context, write func() bool) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	done := make(chan bool, 1)
+	go func() { done <- write() }()
+	select {
+	case ok := <-done:
+		return ok && ctx.Err() == nil
+	case <-ctx.Done():
+		return false
+	}
+}
+
 // localReview has no transport. Its input belongs to the local operator and
 // never enters the authenticated Request.Accept state machine.
-func localReview(ctx context.Context, in io.Reader, emit func(sweepEvent) bool, e sweepEvent, pin *hygiene.ReviewRoot, l hygiene.Limits) int {
+func localReview(parent context.Context, in io.Reader, emit func(sweepEvent) bool, e sweepEvent, pin *hygiene.ReviewRoot, l hygiene.Limits) int {
 	before := e.Report.Roots[0]
 	deadline := before.At.Add(time.Hour)
-	ctx, cancel := context.WithDeadline(ctx, deadline)
+	ctx, cancel := context.WithDeadline(parent, deadline)
 	defer cancel()
+	send := func(event sweepEvent) bool {
+		return writeSweep(ctx, func() bool { return emit(event) })
+	}
 	payload, _ := json.Marshal(e.Report)
 	id := fmt.Sprintf("%x", sha256.Sum256(payload))
 	e.ID = id
 	e.Deadline = &deadline
 	e.Stage = "preview"
 	e.Action += " Type approve " + id + " to request local review."
-	if !emit(e) {
+	if !send(e) {
 		return ExitRuntime
 	}
 	reader := bufio.NewReaderSize(in, 256)
@@ -212,7 +241,10 @@ func localReview(ctx context.Context, in io.Reader, emit func(sweepEvent) bool, 
 		if ctx.Err() == context.DeadlineExceeded || !time.Now().Before(deadline) {
 			event.Stage = "unresolved"
 			event.Action = "Response deadline expired. Recheck pressure and review locally."
-			emit(event)
+			// The response window is closed. Bound the final notice separately.
+			notice, stop := context.WithTimeout(parent, 100*time.Millisecond)
+			writeSweep(notice, func() bool { return emit(event) })
+			stop()
 			return ExitRuntime
 		}
 		if ctx.Err() != nil || line != step.input+" "+id {
@@ -222,7 +254,7 @@ func localReview(ctx context.Context, in io.Reader, emit func(sweepEvent) bool, 
 				event.Stage = "refused"
 				event.Action = "Local review refused. Recheck pressure and review locally."
 			}
-			if !emit(event) {
+			if !send(event) {
 				return ExitRuntime
 			}
 			return ExitRefused
@@ -232,7 +264,7 @@ func localReview(ctx context.Context, in io.Reader, emit func(sweepEvent) bool, 
 		if step.input != "claim" {
 			event.Action += id + " or refuse " + id + "."
 		}
-		if !emit(event) {
+		if !send(event) {
 			return ExitRuntime
 		}
 	}
@@ -242,7 +274,7 @@ func localReview(ctx context.Context, in io.Reader, emit func(sweepEvent) bool, 
 	event.Comparison = &comparison
 	event.Stage = "unresolved"
 	event.Action = "Unverified. Moves, open files, snapshots, shared extents and concurrent writes can distort results. Recheck disk-preview. No incident closed."
-	if !emit(event) {
+	if !send(event) {
 		return ExitRuntime
 	}
 	if after.TimedOut {

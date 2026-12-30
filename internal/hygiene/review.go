@@ -88,7 +88,7 @@ type Comparison struct {
 
 // Aggregate changes cannot establish removals, quarantine or causality.
 func Compare(a, b Inventory) Comparison {
-	if !a.Complete || !b.Complete || !a.CapacityKnown || !b.CapacityKnown || a.Identity == "" || a.Identity != b.Identity || a.Total != b.Total || a.At.IsZero() || !b.At.After(a.At) {
+	if !a.Complete || !b.Complete || !a.CapacityKnown || !b.CapacityKnown || a.Identity == "" || a.Identity != b.Identity || a.Total != b.Total || !orderedMeasurements(a.CapacityAt, a.At, b.CapacityAt, b.At) {
 		return Comparison{Pressure: "unknown", Finding: "coverage, identity or time uncertain; inspect and repeat"}
 	}
 	c := Comparison{Comparable: true, FreeDelta: b.Available - a.Available, AllocationDelta: b.Allocated - a.Allocated, Finding: "no matching reduction and space gain; investigate pressure"}

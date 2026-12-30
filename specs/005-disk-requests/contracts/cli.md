@@ -47,8 +47,15 @@ usage error. A skipped walk has incomplete coverage.
 
 Text is default. JSON emits one object per line. Inventory events carry
 report.roots in input order. Check capacity_known before interpreting
-capacity_bytes, available_bytes and used_bytes. Check complete and gaps before
+capacity_bytes, available_bytes and used_bytes. Each root records capacity_at
+when the filesystem returns a valid reading, even if a trigger skips the walk.
+The at field marks root scan completion. Check complete and gaps before
 using file totals. A timeout discards the sample. No value implies reclaimability.
+
+Each inventory write gets a separate timeout equal to --budget. Interrupt or
+termination stops the wait for output, including the first review prompt.
+A blocked write can leave a partial event. The command starts no further
+writes or scans after output failure.
 
 Review requires one explicit root and one complete scan. The preview prints
 the SHA-256 ID of the timestamped report. Enter one newline-terminated verb,
@@ -58,8 +65,10 @@ Keep the preview directory open through review to prevent inode reuse.
 Check the reopened directory against the original mount, device and inode
 before reading capacity or entries. Refuse a replacement without scanning it.
 A timely refuse ends review with exit 5. All prompts share one deadline,
-one hour after the preview timestamp. At expiry the command emits unresolved
-and exits 1 without accepting a late reply. No transport or store.
+one hour after preview scan completion. This deadline includes review output.
+If input expires, the command allows up to 100 ms to report unresolved and
+exits 1 without accepting a late reply. If output stalls until expiry, it
+exits 1 without attempting another write. No transport or store.
 comparison.verified stays false. The free-space tier is a fresh observation
 without history. Exit 0 for a report or completed comparison, 1 on timeout
 or output failure, 2 on usage error, 5 on refused or incomparable review.

@@ -126,10 +126,14 @@ Avoid overlapping roots and never add volume totals across roots.
 This is a bounded sample. Large trees can exhaust the budget early.
 Check `complete` and `gaps` before interpreting sizes. Narrow the scope to
 investigate incomplete results. A stalled syscall can outlive the deadline.
-The command stops polling on timeout.
+The command stops polling on timeout. Each inventory write gets a separate
+time limit equal to `--budget`. Interrupting the command also stops the wait
+for blocked output.
 
 The report includes filesystem usage and available bytes, observed logical
 and allocated regular-file bytes, usage groups and up to ten large files.
+For each root, `capacity_at` records when the filesystem returned capacity
+and `at` records when the scan finished. The two readings can be seconds apart.
 IDs are hexadecimal device and inode pairs. Match them locally with file
 metadata. No paths or contents appear. Ordinary files count alongside
 agent-related files. Directory names are hints. Agent, project and session

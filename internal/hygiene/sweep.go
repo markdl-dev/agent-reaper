@@ -41,7 +41,8 @@ type Item struct {
 type Inventory struct {
 	Tier          string           `json:"provisional_free_tier,omitempty"`
 	Identity      string           `json:"identity"`
-	At            time.Time        `json:"at"`
+	At            time.Time        `json:"at"` // root scan completion
+	CapacityAt    time.Time        `json:"capacity_at,omitzero"`
 	Total         int64            `json:"capacity_bytes"`
 	Used          int64            `json:"used_bytes"`
 	Available     int64            `json:"available_bytes"`
@@ -225,6 +226,7 @@ func inventory(ctx context.Context, path string, l Limits, left *int, expected, 
 		r.gap("capacity")
 		return r
 	}
+	r.CapacityAt = time.Now().UTC()
 	r.CapacityKnown = true
 	r.Total = int64(fs.Blocks) * int64(fs.Bsize)
 	r.Available = int64(fs.Bavail) * int64(fs.Bsize)
@@ -398,7 +400,7 @@ func (r *Inventory) trigger(l Limits) bool {
 	}
 	p := policy.Default()
 	f := monitor.Filesystem{Key: "root", Available: monitor.Num(float64(r.Available)), FreeShare: monitor.Num(float64(r.Available) / float64(r.Total))}
-	s := monitor.Sample{Time: time.Now(), Filesystems: []monitor.Filesystem{f}}
+	s := monitor.Sample{Time: r.CapacityAt, Filesystems: []monitor.Filesystem{f}}
 	v := monitor.Evaluate(p, s, monitor.HistoryView{}, 0)
 	r.Tier = Preview(p, v).Filesystems[0].Free.Tier
 	if l.Pressure != "" {

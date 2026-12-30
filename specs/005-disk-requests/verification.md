@@ -62,7 +62,7 @@ in TestSweepCoverage. The fixture fix is described below.
 Focused race tests passed on darwin/arm64 with disposable fixtures.
 
 ```sh
-go test -mod=readonly -race -count=1 ./internal/hygiene ./internal/cli -run '^Test(Sweep|Disk(Sweep|Periodic|Review))'
+go test -mod=readonly -race -count=1 ./internal/hygiene ./internal/cli -run '^Test(Sweep|Disk(Sweep|Periodic|Review)|Reply)'
 ```
 
 - TestSweepMountBoundary simulates EXDEV for a same-device directory and file.
@@ -79,6 +79,13 @@ go test -mod=readonly -race -count=1 ./internal/hygiene ./internal/cli -run '^Te
 - TestDiskReviewDeadline uses a virtual clock to expire each prompt exactly
   one hour after preview. The command emits unresolved and exits 1 without
   remeasurement. TestDiskReview checks that a timely refusal exits 5.
+- TestDiskSweepOutputCancellation and TestDiskSweepBlockedInventory cover
+  blocked text and JSON writers. TestDiskReviewBlockedOutput and
+  TestDiskReviewBlockedExpiryNotice cover the first prompt, later stages
+  and expiry with a stalled writer.
+- TestSweepCapacityObservation and TestDiskSweepCapacityTimes check capacity
+  timing for walked and skipped roots. TestSweepComparison rejects overlapping
+  scans. TestReply rejects a capacity reading taken before or at the claim.
 - The sweep CLI tests compare the entire disposable tree, including the
   isolated home and state directory. They check paths, file identities,
   modes, modification times, contents and link targets. The replacement

@@ -24,12 +24,28 @@ func TestSweepEvidence(t *testing.T) {
 }
 func TestSweepComparison(t *testing.T) {
 	a := Inventory{Complete: true, Identity: "a", CapacityKnown: true, Total: 100, Available: 20, Allocated: 50, At: time.Now()}
+	a.CapacityAt = a.At.Add(-time.Second)
 	b := a
 	b.At = b.At.Add(time.Second)
+	b.CapacityAt = b.At
 	b.Available += 20
 	b.Allocated -= 10
 	if c := Compare(a, b); !c.Comparable || c.FreeDelta != 20 || c.AllocationDelta != -10 || c.Verified {
 		t.Fatal(c)
+	}
+	for _, at := range []time.Time{{}, a.CapacityAt, a.At, b.At.Add(time.Second)} {
+		x := b
+		x.CapacityAt = at
+		if Compare(a, x).Comparable {
+			t.Fatal("unordered capacity", at)
+		}
+	}
+	for _, at := range []time.Time{{}, a.At.Add(time.Second)} {
+		x := a
+		x.CapacityAt = at
+		if Compare(x, b).Comparable {
+			t.Fatal("invalid baseline capacity time", at)
+		}
 	}
 	b.Identity = "b"
 	if Compare(a, b).Comparable {
@@ -44,8 +60,10 @@ func TestSweepComparison(t *testing.T) {
 
 func TestSweepPressureRecheck(t *testing.T) {
 	a := Inventory{Complete: true, Identity: "a", At: time.Now(), CapacityKnown: true, Total: 100, Available: 4, Allocated: 50, Tier: "critical"}
+	a.CapacityAt = a.At.Add(-time.Second)
 	b := a
 	b.At = b.At.Add(time.Minute)
+	b.CapacityAt = b.At
 	b.Available = 12
 	b.Tier = "warning"
 	if c := Compare(a, b); c.Pressure != "still elevated" || c.Verified {
@@ -98,8 +116,10 @@ func TestSweepReviewDecisions(t *testing.T) {
 		t.Fatal("claim")
 	}
 	a := Measurement{Volume: 1, Candidate: target, At: now, Available: 20, Allocated: 50, Complete: true}
+	a.CapacityAt = a.At.Add(-time.Second)
 	b := a
 	b.At = now.Add(3 * time.Minute)
+	b.CapacityAt = b.At
 	b.Available += 30
 	b.Allocated -= 30
 	if r.Assess(a, b).Verified {

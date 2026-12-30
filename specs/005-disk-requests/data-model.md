@@ -24,7 +24,9 @@ Audit intent and outcome separately. Retain no raw arguments, credentials or pat
 - Reply.sequence starts at one and advances by exactly one per authenticated reply.
   Bind the recipient and request identifier before considering sequence or status.
 - Measurement.identity must match the request's volume and candidate and the original
-  baseline time. An after-reading must follow the claim and precede the deadline.
+  baseline completion time. Record capacity before traversal and scan completion
+  separately. To verify a claim, the baseline scan must finish before the claim,
+  the next capacity reading must follow it and the scan must finish before expiry.
   Unknown allocation, removal, quarantine or availability cannot verify a claim.
 
 - Sweep.bounds applies the scan ceilings above across up to 16 roots, depth
@@ -35,3 +37,5 @@ Audit intent and outcome separately. Retain no raw arguments, credentials or pat
 - Review.id binds a single foreground snapshot and scope to approval and
   subsequent local responses. Stop after one hour or on invalid input.
   Local comparison requires complete observations and matching root identities.
+  Each capacity timestamp must be present and no later than its scan completion.
+  The second capacity reading must follow completion of the first scan.

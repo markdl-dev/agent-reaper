@@ -185,3 +185,13 @@ func TestSweepReviewMountReplacement(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestSweepCapacityObservation(t *testing.T) {
+	root := tree(t)
+	left := 10
+	start := time.Now()
+	r := inventory(t.Context(), root, Limits{Depth: 3}, &left, nil, nil)
+	if !r.Complete || r.CapacityAt.Before(start) || r.CapacityAt.After(time.Now()) || !r.At.IsZero() {
+		t.Fatalf("capacity must be recorded before scan completion: %+v", r)
+	}
+}

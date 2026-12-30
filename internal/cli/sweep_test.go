@@ -218,6 +218,7 @@ func TestDiskReview(t *testing.T) {
 			if _, err := fmt.Fprintln(send, verb, m.ID); err != nil {
 				t.Fatal(err)
 			}
+			var claimSent time.Time
 			var states []string
 			for {
 				var s sweepEvent
@@ -235,6 +236,7 @@ func TestDiskReview(t *testing.T) {
 					next := "ack"
 					if s.Stage == "acknowledged" {
 						next = "claim"
+						claimSent = time.Now()
 					}
 					if _, err := fmt.Fprintln(send, next, m.ID); err != nil {
 						t.Fatal(err)
@@ -242,6 +244,12 @@ func TestDiskReview(t *testing.T) {
 				case "unresolved":
 					if reply == "approve" || reply == "replace" {
 						checkRemeasurement(t, s, reply == "replace")
+						if reply == "approve" {
+							before, after := m.Report.Roots[0], s.Report.Roots[0]
+							if !claimSent.After(before.At) || !after.CapacityAt.After(claimSent) || after.At.Before(after.CapacityAt) {
+								t.Fatal("remeasurement out of order")
+							}
+						}
 					} else if s.Report != nil || s.Comparison != nil {
 						t.Fatal("unexpected remeasurement")
 					}
@@ -292,7 +300,7 @@ func TestDiskPeriodic(t *testing.T) {
 	var b bytes.Buffer
 	calls := 0
 	wait := func(ctx context.Context, d time.Duration) bool { calls++; return d == time.Minute }
-	if sweepCommand([]string{"--root", d, "--interval", "1m", "--count", "3"}, nil, &b, &b, wait) != 0 || calls != 2 || strings.Count(b.String(), "complete=true") != 3 {
+	if sweepCommand(t.Context(), []string{"--root", d, "--interval", "1m", "--count", "3"}, nil, &b, &b, wait) != 0 || calls != 2 || strings.Count(b.String(), "complete=true") != 3 {
 		t.Fatal(b.String())
 	}
 	check()
@@ -320,11 +328,11 @@ func TestDiskReviewDeadline(t *testing.T) {
 				var last string
 				emit := func(e sweepEvent) bool {
 					if e.Deadline == nil || !e.Deadline.Equal(at.Add(time.Hour)) {
-						t.Fatalf("wrong deadline at %s: %v", e.Stage, e.Deadline)
+						t.Errorf("wrong deadline at %s: %v", e.Stage, e.Deadline)
 					}
 					if e.Stage == "unresolved" {
 						if last != stage || e.Report != nil || e.Comparison != nil {
-							t.Fatalf("unexpected expiry after %s: %+v", last, e)
+							t.Errorf("unexpected expiry after %s: %+v", last, e)
 						}
 					} else if e.Stage != stage {
 						verb := map[string]string{"preview": "approve", "requested": "ack"}[e.Stage]
@@ -343,4 +351,177 @@ func TestDiskReviewDeadline(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestDiskReviewBlockedOutput(t *testing.T) {
+	for _, stage := range []string{"preview", "requested", "acknowledged", "completion-claimed", "unresolved"} {
+		t.Run(stage, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				at := time.Now()
+				report := hygiene.Snapshot{Roots: []hygiene.Inventory{{At: at}}}
+				var in bytes.Buffer
+				release := make(chan struct{})
+				defer close(release)
+				blocked := make(chan struct{})
+				emit := func(e sweepEvent) bool {
+					if e.Stage == stage {
+						close(blocked)
+						<-release
+						return false
+					}
+					if e.Stage == "preview" && stage != "unresolved" {
+						for _, verb := range []string{"approve", "ack", "claim"} {
+							fmt.Fprintln(&in, verb, e.ID)
+						}
+					}
+					return true
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				done := make(chan int, 1)
+				go func() {
+					done <- localReview(ctx, &in, emit, sweepEvent{Report: &report}, nil, hygiene.Limits{})
+				}()
+				<-blocked
+				wantElapsed := time.Hour
+				if stage != "preview" {
+					wantElapsed = 0
+					cancel()
+				}
+				select {
+				case code := <-done:
+					if code != ExitRuntime || time.Since(at) != wantElapsed {
+						t.Fatalf("exit %d after %v", code, time.Since(at))
+					}
+				case <-time.After(time.Hour + time.Second):
+					t.Fatal("blocked output stalled review")
+				}
+			})
+		})
+	}
+}
+
+func TestDiskSweepCapacityTimes(t *testing.T) {
+	root := sweepFixture(t)
+	defer checkSweepTree(t, filepath.Dir(root))()
+	var out bytes.Buffer
+	if runSweep([]string{"--root", root, "--json", "--below-bytes=1"}, nil, &out, io.Discard) != ExitOK {
+		t.Fatal(out.String())
+	}
+	var event struct {
+		Report struct {
+			Roots []struct {
+				CapacityAt time.Time `json:"capacity_at"`
+				At         time.Time
+			}
+		}
+	}
+	if err := json.Unmarshal(out.Bytes(), &event); err != nil {
+		t.Fatal(err)
+	}
+	if len(event.Report.Roots) != 1 {
+		t.Fatal(out.String())
+	}
+	r := event.Report.Roots[0]
+	if r.CapacityAt.IsZero() || r.CapacityAt.After(r.At) {
+		t.Fatal(out.String())
+	}
+}
+
+func TestDiskSweepBlockedInventory(t *testing.T) {
+	root := sweepFixture(t)
+	defer checkSweepTree(t, filepath.Dir(root))()
+	synctest.Test(t, func(t *testing.T) {
+		writer := blockedSweepWriter{make(chan struct{}), make(chan struct{})}
+		defer close(writer.release)
+		start := time.Now()
+		done := make(chan int, 1)
+		go func() {
+			done <- sweepCommand(t.Context(), []string{"--root", root, "--json", "--budget=1s"}, nil, writer, io.Discard, nil)
+		}()
+		<-writer.started
+		select {
+		case code := <-done:
+			if code != ExitRuntime || time.Since(start) != time.Second {
+				t.Fatalf("exit %d after %v", code, time.Since(start))
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("blocked inventory write exceeded budget")
+		}
+	})
+}
+
+type blockedSweepWriter struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (w blockedSweepWriter) Write(p []byte) (int, error) {
+	close(w.started)
+	<-w.release
+	return len(p), nil
+}
+
+func TestDiskSweepOutputCancellation(t *testing.T) {
+	root := sweepFixture(t)
+	defer checkSweepTree(t, filepath.Dir(root))()
+	for name, args := range map[string][]string{
+		"help":      {"--help"},
+		"usage":     {"--invalid"},
+		"inventory": {"--root", root},
+		"preview":   {"--root", root, "--review", "--json"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				w := blockedSweepWriter{make(chan struct{}), make(chan struct{})}
+				defer close(w.release)
+				done := make(chan int, 1)
+				go func() {
+					done <- sweepCommand(ctx, args, strings.NewReader(""), w, w, nil)
+				}()
+				<-w.started
+				cancel()
+				select {
+				case code := <-done:
+					if code != ExitRuntime {
+						t.Fatal(code)
+					}
+				case <-time.After(time.Second):
+					t.Fatal("cancellation did not stop write wait")
+				}
+			})
+		})
+	}
+}
+
+func TestDiskReviewBlockedExpiryNotice(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		at := time.Now()
+		report := hygiene.Snapshot{Roots: []hygiene.Inventory{{At: at}}}
+		in, send := io.Pipe()
+		defer send.Close()
+		defer in.Close()
+		release := make(chan struct{})
+		defer close(release)
+		emit := func(e sweepEvent) bool {
+			if e.Stage == "unresolved" {
+				<-release
+			}
+			return true
+		}
+		done := make(chan int, 1)
+		go func() {
+			done <- localReview(t.Context(), in, emit, sweepEvent{Report: &report}, nil, hygiene.Limits{})
+		}()
+		select {
+		case code := <-done:
+			if code != ExitRuntime || time.Since(at) < time.Hour {
+				t.Fatalf("exit %d after %v", code, time.Since(at))
+			}
+		case <-time.After(time.Hour + time.Second):
+			t.Fatal("blocked expiry notice stalled review")
+		}
+	})
 }
