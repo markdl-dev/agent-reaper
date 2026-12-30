@@ -1,11 +1,15 @@
 # Issue 43 verification
 
-Local development evidence, 2026-12-30. Review of commit 4e82cea identified a remount
-followed by partial recovery that invalidated the preview's continuity claim.
-The simplified preview needs fresh review and exact-head CI. Source version
-0.1.0-alpha.2. No release.
+Local development evidence, 2026-12-30. The current sweep source is
+0.1.0-alpha.3. Neither source version is a release.
 
-## Readiness
+## Historical preview verification (0.1.0-alpha.2)
+
+Review of commit 4e82cea identified a remount followed by partial recovery
+that invalidated the preview's continuity claim. At that point the simplified
+preview still needed fresh review and exact-head CI.
+
+### Readiness
 
 The installed 1.4.5 Bash scripts resolved specs/005-disk-requests in this checkout.
 The native Claude Markdown instructions were followed directly. No engine run,
@@ -16,7 +20,7 @@ task setup and prerequisite checks succeeded. Analysis mapped all ten requiremen
 to tasks. Constrained field references are in T006–009. No authority to enable a
 provider follows from a checklist pass.
 
-## Coverage and limits
+### Coverage and limits
 
 | Issue bullet | Local evidence | Outstanding |
 |---|---|---|
@@ -34,7 +38,7 @@ The decision functions in internal/hygiene/request.go have no live caller. Test 
 represent results a trusted provider would have to establish. No receiver accepts those
 fields from a peer. No production send, pending incident store or deletion path was added.
 
-## Worker sandbox checks
+### Worker sandbox checks
 
 - Focused race tests passed for internal/hygiene, internal/alert, test/lint and
   internal/cli TestDiskPreview.
@@ -46,56 +50,70 @@ fields from a peer. No production send, pending incident store or deletion path 
 - Native convergence found two missing and two partial areas. See T012–015.
   These refine the existing integration and verification tasks, without adding scope.
 
-## Controller evidence
+## Current sweep verification (0.1.0-alpha.3)
 
-The controller reported a full native pass of `go test -race -count=1 ./...`
-including the corrected state fixture (DR-025) and the 386-second end-to-end
-package. This pass preceded the third review changes. Native rerun of the
-affected race tests for hygiene, CLI, monitor and state passed on the revised tree.
-Formatting, native vet, Staticcheck and all three cross builds and cross-vet passed.
-Exact-head CI remains pending. The worker did not repeat
-the full suite.
+### Controller evidence
 
-The controller applied the canonical helper changes and verified doctor, text and
-JSON preview, unchanged state and rejection of missing state-directory arguments.
-Evidence survived helper cleanup. This run preceded the second review fixes.
+Vet, staticcheck and all three cross-builds passed. The full race suite failed
+in TestSweepCoverage. The fixture fix is described below.
 
-## Delivery correction and regression evidence
+### Independent review fixes
 
-Critical-to-warning recovery resets the F03 tier start time. Following that
-timestamp can miss the original volume even if every available reading since
-the downgrade agrees. DR-026 moves persistence and device lineage verification
-to C. Earlier window, boundary and device inference tests concerned a retired
-evaluator. The native and helper results above predate this change.
+Focused race tests passed on darwin/arm64 with disposable fixtures.
 
-TestPreviewNeverVerifiesPressure failed against the earlier preview. It now
-checks both output formats on missing history, uninterrupted pressure, a healthy
-remount and a replacement at 16% free. The last trace preserves the downgrade
-and subsequent warning while reporting current available bytes. No trace
-emits a sustained flag or per-volume history verdict. All explicitly mark tiers
-provisional and persistence and lineage checks unavailable.
+```sh
+go test -mod=readonly -race -count=1 ./internal/hygiene ./internal/cli -run '^Test(Sweep|Disk(Sweep|Periodic|Review)|Reply)'
+```
 
-TestPreviewTrace and TestPreviewRestartAndRecovery retain threshold, cooldown,
-hysteresis, time-to-full and recovery coverage. TestPreviewSimultaneousTransitions
-and TestPreviewSuppressedTierAcrossAvailability check event order and independent
-suppression. TestDiskPreview checks both CLI formats and unchanged fixture home.
+- TestSweepMountBoundary simulates EXDEV for a same-device directory and file.
+  Neither contributes file data. No live mounts were created or scanned.
+- TestSweepEntryLimitOnReturn checks that the next sibling remains unread.
+  TestSweepEntryLimitAcrossRoots covers an exact fit followed by empty
+  and populated roots. TestSweepVolumes models a walk from `/` and checks
+  that nested directories named `Volumes` contribute to file totals.
+- TestDiskSweepBlockedHelpAndUsage uses a virtual clock to check write
+  deadlines without cancellation, including an out-of-range budget.
+- TestSweepReviewPin, TestSweepClosedReview and TestSweepReviewMountReplacement
+  cover descriptor lifetime and a simulated mount change with matching device
+  and inode. TestDiskReview replaces the directory after preview and checks
+  that the claim exposes no replacement capacity, identity or entries.
+- TestDiskSweep rejects explicit zero with and without a pressure trigger.
+  TestDiskSweepDecimalThreshold covers leading zeros, the signed 64-bit
+  limit, overflow, base prefixes and digit separators.
+- TestSweepCancelDuringCapacity models a capacity read returning after
+  cancellation. It checks that no mount probe runs, the entry budget stays
+  intact and review receives no descriptor. TestSweepCancelDuringRootLookup
+  and TestSweepCancelDuringChildLookup cover path and traversal lookups.
+- TestDiskPeriodicCancelAtWakeup checks that cancellation wins when the
+  interval timer fires at the same time. TestDiskReviewCancelDuringPartialReply
+  checks that a partial reply triggers no further input reads after cancellation.
+- TestDiskSweepInvalidPressure checks that empty or unknown levels cause a
+  usage error without inventory output, even when followed by a valid level.
+- TestDiskSweepUsage checks both help screens for the trigger choices and
+  the requirement to review one explicit root.
+- On Linux, TestSweepFragmentSize uses different fragment and I/O sizes to
+  check capacity, the byte trigger, missing units and overflow.
+- TestDiskReviewWrongID checks approval, acknowledgment and claim separately.
+  A mismatched ID stops review at that step with exit 5 and no remeasurement.
+- TestDiskReviewDeadline uses a virtual clock to expire each prompt exactly
+  one hour after preview. The command emits unresolved and exits 1 without
+  remeasurement. TestDiskReview checks that a timely refusal exits 5.
+- TestDiskSweepOutputCancellation and TestDiskSweepBlockedInventory cover
+  blocked text and JSON writers. TestDiskReviewBlockedOutput and
+  TestDiskReviewBlockedExpiryNotice cover the first prompt, later stages
+  and expiry with a stalled writer.
+- TestSweepCapacityObservation and TestDiskSweepCapacityTimes check capacity
+  timing for walked and skipped roots. TestSweepComparison rejects overlapping
+  scans. TestReply rejects a capacity reading taken before or at the claim.
+- The sweep CLI tests compare the entire disposable tree, including the
+  isolated home and state directory. They check paths, file identities,
+  modes, modification times, contents and link targets. The replacement
+  case checks both directories after the test swaps the root.
+- Quickstart checks in sh and zsh stopped before mkdir on failed or empty
+  mktemp and pwd results, failed cd and mismatched paths. A stub command
+  checked the fixture contents and command order on success.
+- The coverage fixture supplies its own category hints so a temporary
+  directory under an agent directory cannot merge both groups.
 
-Focused race tests passed for internal/hygiene, internal/alert, test/lint, CLI
-TestDiskPreview and monitor tests matching Test(Observe|Recorder|FillRate|NotFilling|FSTargets|FutureDated).
-Formatting, go vet ./..., git diff --check and CGO-disabled builds for darwin/arm64,
-darwin/amd64 and linux/amd64 passed. No new full sandbox suite was run.
-
-## Increment gate
-
-The revised verification recipe needs application and live verification against
-the provisional schema. No provider, transport, incident store or cleanup is
-enabled. T008–T015 retain integration and aggregate acceptance. Keep issue 43 open.
-
-## Combined history degradation
-
-TestPreviewCombinedHistoryDegradation covers stale history together with skipped,
-damaged and in-progress records. Text and JSON retain both degradation flags;
-the summary prioritizes staleness. These flags describe sample quality only,
-not device lineage or incident continuity. Full native race verification passed
-before this small display change; affected race tests must pass on the final head,
-and the PR must supply the independent full review and exact-head CI receipts.
+Full gates for these changes remain with the controller. The focused run
+did not exercise Linux kernel mount enforcement.

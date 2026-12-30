@@ -43,3 +43,17 @@ Repeat local gates and independent review with exact-head CI for every increment
 - [ ] T013 [US2] CRITICAL — Complete C/T009 in internal/hygiene and internal/cli. Verify accepted providers, exact authorization and authenticated recipient binding per FR-003–007 (missing).
 - [ ] T014 [US3] HIGH — Complete C/T010 in internal/hygiene. Prove device continuity through remounts, downgrades and truncated history. Require confirmed persistence before contact, independent measurements, deadlines and fresh recorded F03 recovery before closure per FR-001 and FR-007–009 (pending).
 - [ ] T015 HIGH — Rerun A/T005 on a fixture-capable host, add outstanding C negative tests and record D/T011 results in verification.md per FR-010 and SC-001–003 (partial).
+
+## Phase 8 — E after A/B, independent of gated C
+
+- [x] T016 [US1] Test then implement native inventory and coverage per data-model.md Sweep.bounds in internal/hygiene/sweep{,_test}.go (FR-002,010,011).
+- [x] T017 [US2] Test and implement attribution and recommendations per data-model.md Attribution.sources in internal/hygiene/review{,_test}.go (FR-003–005,013).
+- [x] T018 [US2] [US3] Test then wire triggers, approval, local responses and independent comparison per data-model.md Review.id in internal/cli/sweep{,_test}.go and internal/hygiene/review.go (FR-007–009,012,014).
+- [ ] T019 Verify SC-004 with fixtures and project gates, update README.md, VERSION, CHANGELOG.md, docs/decisions/decision-register.md and verification.md (FR-010–014).
+
+Execute in order. T012–015 track gaps in T008–011. None is cleared by E.
+
+T016–018 passed the local fixtures in verification.md. T019 has local
+SC-004 evidence and documentation, with the full race gate outstanding.
+The complete suite includes real host collectors outside this verification scope.
+Independent review, exact-head CI and integrated acceptance remain pending.

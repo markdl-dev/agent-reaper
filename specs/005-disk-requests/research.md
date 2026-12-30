@@ -16,3 +16,10 @@ See issue 43 existing solutions and upstream inventory H09, H12, H15–17 and H2
 Spec Kit 1.4.5 uses the installed Markdown instructions and Bash helpers directly.
 Sequential selection is local to specs/. Use the full directory selector because F05
 has a different directory with the same numeric prefix on another branch.
+
+Increment E reuses the F03 default evaluator on descriptor-based capacity
+samples. F03 growth measurement discards partial results and has a separate
+pattern contract. E needs explicit gaps, shared entry accounting, ranked
+files and root identity checks, so it uses a separate metadata walker.
+The 1.4.5 prerequisite helper persists selection outside paths-only mode.
+Direct reconciliation used paths-only plus artifact inspection to avoid it.

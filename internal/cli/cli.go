@@ -56,6 +56,11 @@ func buildInfo() (commit, date string) {
 	return commit, date
 }
 
+func versionText() string {
+	commit, date := buildInfo()
+	return fmt.Sprintf("agent-reaper %s commit %s built %s (%s/%s)\n", Version, commit, date, runtime.GOOS, runtime.GOARCH)
+}
+
 // Exit codes.
 const (
 	ExitOK       = 0
@@ -76,6 +81,7 @@ Usage:
   agent-reaper doctor [--json]
   agent-reaper status [--json]
   agent-reaper disk-preview [--json]
+  agent-reaper ` + sweepUsage + `
   agent-reaper watch [--interval <dur>] [--count <n>] [--json]
   agent-reaper plan [--only <pid>[,<pid>...]] [--runaway <pid>[,<pid>...]] [--json]
   agent-reaper plan --escalate <plan-id> [--json]
@@ -97,7 +103,7 @@ Only apply signals processes, and only the revalidated members of one previewed 
 authorized by its id and full digest: a cleanup plan gets graceful stop requests (SIGTERM);
 forced termination (SIGKILL) happens only when applying a separately created and authorized
 escalation plan (plan --escalate) for survivors. scan,
-explain, doctor, status, disk-preview, plan list, plan show and audit change nothing; plan writes only its own
+explain, doctor, status, disk-preview, disk-sweep, plan list, plan show and audit change nothing; plan writes only its own
 plan file and audit records; watch (foreground) only appends its own monitoring history and
 prunes its own expired history segments in the state directory. Cleanup categories default to report mode (see the [cleanup] policy).
 serve (foreground) starts a read-only dashboard on loopback (default 127.0.0.1:7341) or this
@@ -109,6 +115,8 @@ directory, prints that file's path (never the token) and offers no actions.
 var newCollector = proc.NewCollector
 
 type options struct {
+	diagnostics cliDiagnostics
+
 	cmd        string
 	positional []string
 	policy     string
@@ -309,29 +317,34 @@ func contains(list []string, v string) bool {
 
 // Main runs the CLI and returns the exit code.
 func Main(args []string, stdout, stderr io.Writer) int {
+	if sweep, ok := sweepArgs(args); ok {
+		return runSweep(sweep, os.Stdin, stdout, stderr)
+	}
+	diagnostics := cliDiagnostics{args, stdout, stderr}
+	syntaxError := diagnostics.syntaxError
 	o, err := parse(args)
 	if err != nil {
-		return usageErr(stderr, err.Error())
+		return syntaxError(err.Error())
 	}
+	o.diagnostics = diagnostics
 	if allowed, known := commandFlags[o.cmd]; known {
 		for f := range o.set {
 			global := f == "help" || f == "h" || f == "version"
 			if !global && !allowed[f] {
-				return usageErr(stderr, fmt.Sprintf("flag --%s is not supported by %s", f, o.cmd))
+				return syntaxError(fmt.Sprintf("flag --%s is not supported by %s", f, o.cmd))
 			}
 		}
 	}
 	if o.version || o.cmd == "version" {
-		commit, date := buildInfo()
-		fmt.Fprintf(stdout, "agent-reaper %s commit %s built %s (%s/%s)\n", Version, commit, date, runtime.GOOS, runtime.GOARCH)
+		fmt.Fprint(stdout, versionText())
 		return ExitOK
 	}
-	if o.help || o.cmd == "" || o.cmd == "help" {
+	if o.help || o.cmd == "help" {
 		fmt.Fprint(stdout, usage)
-		if o.cmd == "" && !o.help {
-			return ExitUsage
-		}
 		return ExitOK
+	}
+	if o.cmd == "" {
+		return diagnostics.usageError(func() { fmt.Fprint(stdout, usage) })
 	}
 	// Syntax first: bad commands and arguments are usage errors (exit 2) even
 	// when the default policy path cannot be resolved.
@@ -339,12 +352,12 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	switch o.cmd {
 	case "scan", "doctor", "status", "disk-preview", "watch", "serve":
 		if len(o.positional) > 0 {
-			return usageErr(stderr, o.cmd+" takes no arguments")
+			return syntaxError(o.cmd + " takes no arguments")
 		}
 		if o.cmd == "serve" {
 			// --listen and --allow-host come first (contracts/serve.md),
 			// before anything that depends on the environment.
-			if code := validateServe(o, stderr); code != ExitOK {
+			if code := validateServe(o); code != ExitOK {
 				return code
 			}
 		}
@@ -354,33 +367,33 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		case o.positional[0] == "list" && len(o.positional) == 1:
 		case o.positional[0] == "show" && len(o.positional) == 2:
 		default:
-			return usageErr(stderr, "plan takes no arguments, or `list`, or `show <plan-id>`")
+			return syntaxError("plan takes no arguments, or `list`, or `show <plan-id>`")
 		}
 		if len(o.positional) > 0 && (len(o.only) > 0 || len(o.runaway) > 0 || o.set["policy"] || o.escalate != "") {
-			return usageErr(stderr, "--only, --runaway, --escalate and --policy apply only to plan creation")
+			return syntaxError("--only, --runaway, --escalate and --policy apply only to plan creation")
 		}
 		if o.escalate != "" && (len(o.only) > 0 || len(o.runaway) > 0) {
-			return usageErr(stderr, "--escalate cannot be combined with --only or --runaway")
+			return syntaxError("--escalate cannot be combined with --only or --runaway")
 		}
 	case "audit":
 		if len(o.positional) > 0 {
-			return usageErr(stderr, "audit takes no arguments")
+			return syntaxError("audit takes no arguments")
 		}
 	case "apply":
 		if len(o.positional) != 1 {
-			return usageErr(stderr, "apply needs exactly one <plan-id>")
+			return syntaxError("apply needs exactly one <plan-id>")
 		}
 	case "explain":
 		if len(o.positional) != 1 {
-			return usageErr(stderr, "explain needs exactly one <pid>")
+			return syntaxError("explain needs exactly one <pid>")
 		}
 		n, err := strconv.Atoi(o.positional[0])
 		if err != nil || n <= 0 {
-			return usageErr(stderr, "explain: <pid> must be a positive integer")
+			return syntaxError("explain: <pid> must be a positive integer")
 		}
 		pid = n
 	default:
-		return usageErr(stderr, "unknown command "+strconv.Quote(o.cmd))
+		return syntaxError("unknown command " + strconv.Quote(o.cmd))
 	}
 	needsPolicy := o.cmd != "audit" && !(o.cmd == "plan" && len(o.positional) > 0)
 	if !o.policySet && needsPolicy {
@@ -462,7 +475,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		}
 		return code
 	default:
-		return usageErr(stderr, "unknown command "+strconv.Quote(o.cmd))
+		return syntaxError("unknown command " + strconv.Quote(o.cmd))
 	}
 }
 
@@ -472,12 +485,28 @@ func errOut(stderr io.Writer, err error) {
 	fmt.Fprintf(stderr, "agent-reaper: %s\n", redact.New(home).String(err.Error()))
 }
 
-// usageErr prints a usage error; messages can echo user input, so they are
-// redacted like every other output.
-func usageErr(stderr io.Writer, msg string) int {
-	home, _ := os.UserHomeDir()
-	fmt.Fprintf(stderr, "agent-reaper: %s\n\n%s", redact.New(home).String(msg), usage)
+type cliDiagnostics struct {
+	args           []string
+	stdout, stderr io.Writer
+}
+
+// Malformed flags can obscure the command. Check the original arguments
+// only on failure so a flag value never redirects a valid command.
+func (u cliDiagnostics) usageError(diagnostic func()) int {
+	for _, arg := range u.args {
+		if arg == "disk-sweep" || (strings.HasPrefix(arg, "-") && strings.HasSuffix(arg, "=disk-sweep")) {
+			return runSweep(nil, os.Stdin, u.stdout, u.stderr)
+		}
+	}
+	diagnostic()
 	return ExitUsage
+}
+
+func (u cliDiagnostics) syntaxError(msg string) int {
+	return u.usageError(func() {
+		home, _ := os.UserHomeDir()
+		fmt.Fprintf(u.stderr, "agent-reaper: %s\n\n%s", redact.New(home).String(msg), usage)
+	})
 }
 
 func writeJSON(stdout, stderr io.Writer, v any) int {
@@ -499,8 +528,9 @@ func loadAndCollect(ctx context.Context, o *options, stderr io.Writer) (*classif
 	window := pol.SamplingWindow
 	if o.sample != nil {
 		if err := policy.CheckWindow(*o.sample, pol.IdleCPUPercent); err != nil {
-			fmt.Fprintf(stderr, "agent-reaper: --sample: %v\n", strings.TrimPrefix(err.Error(), "policy: "))
-			return nil, ExitUsage
+			return nil, o.diagnostics.usageError(func() {
+				fmt.Fprintf(stderr, "agent-reaper: --sample: %v\n", strings.TrimPrefix(err.Error(), "policy: "))
+			})
 		}
 		window = *o.sample
 	}

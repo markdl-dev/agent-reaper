@@ -97,3 +97,22 @@ Use a one-hour response deadline and operator-visible escalation on the next exp
 No background guarantee. F05 supplies candidate safety, F06 gates worktrees and builds,
 F09 supplies attribution and F08 supplies delivery. Each remains unavailable until accepted
 and verified. No new credentials. Transport requiring an account needs separate approval.
+
+## Approved extension to #43
+
+- FR-011 (US1) Inventory ordinary and agent-related usage across explicit roots or
+  system scope using native metadata. Show volume capacity, available space,
+  logical and allocated file totals, ranked contributors and all coverage gaps.
+  Bound elapsed time, traversal, output and depth. Skip links and mount crossings.
+- FR-012 (US1) Keep watch lightweight. Offer manual, periodic and low-space
+  sweeps in a separate foreground command with configurable limits.
+- FR-013 (US2) Separate usage hints from evidence for agent, project and session.
+  Expose confidence and unknowns without raw paths. Offer local review guidance.
+- FR-014 (US2/3) Require exact approval for an in-memory operator review request.
+  Bind local acknowledgement and claim to that review. Independently rescan and
+  report signed changes and uncertainty. Local input cannot authenticate an owner,
+  verify deletion, close an incident or grant cleanup authority.
+
+SC-004 Disposable mixed trees, hostile links, exhausted budgets, pressure traces,
+wrong approvals and false claims show coverage and unresolved outcomes with zero
+writes, sends or workload actions.

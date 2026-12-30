@@ -772,3 +772,19 @@ labels F03 tiers provisional. It makes no persistence or device lineage decision
 and has no effects. Revisit in C when durable incident evidence can establish
 continuity. FR-001 and FR-009 remain mandatory before contact is enabled.
 See [the regression traces](../../specs/005-disk-requests/verification.md).
+
+## DR-027 — Foreground disk inventory and operator review
+
+2026-12-30. Recommendation approved for #43. The CLI shape and limits are
+delegated project choices under review. Keep deep traversal out of the F03
+watch loop. A separate explicit sweep can check capacity before walking,
+bound the cost across roots and show coverage gaps. Use the existing x/sys
+directory operations and F03 default free-space evaluation. Inventory all
+regular-file usage in scope. Names alone cannot establish ownership.
+
+Keep approval, local acknowledgement and independent comparison in one
+foreground process. This avoids storing unauthenticated responses or
+mistaking a local statement for an owner reply. Restart loses the review.
+A measured gain can coexist with unrelated writes or moves. Revisit storage,
+delivery and verification when F05, F06, F08 and F09 and the C safety gates
+are accepted. See [fixture evidence](../../specs/005-disk-requests/verification.md).

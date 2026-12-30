@@ -71,14 +71,18 @@ func TestReply(t *testing.T) {
 	if r.Accept(m, r.Deadline) || r.FollowUp(r.Deadline) == "" || !r.Accept(m, now.Add(2*time.Minute)) {
 		t.Fatal("expiry or claim")
 	}
-	before := Measurement{Candidate: "fixture", Volume: 1, At: now, Allocated: 100, Available: 30, Complete: true}
-	after := Measurement{Candidate: "fixture", Volume: 1, At: now.Add(3 * time.Minute), Removed: 90, Allocated: 10, Available: 120, Complete: true}
+	before := Measurement{Candidate: "fixture", Volume: 1, CapacityAt: now.Add(-time.Second), At: now, Allocated: 100, Available: 30, Complete: true}
+	after := Measurement{Candidate: "fixture", Volume: 1, CapacityAt: now.Add(150 * time.Second), At: now.Add(3 * time.Minute), Removed: 90, Allocated: 10, Available: 120, Complete: true}
 	for i, mutate := range []func(*Measurement){
 		func(x *Measurement) { x.Volume++ },
 		func(x *Measurement) { x.Candidate = "different" },
 		func(x *Measurement) { x.Removed = 0 },
 		func(x *Measurement) { x.Removed = 91 },
 		func(x *Measurement) { x.At = now },
+		func(x *Measurement) { x.CapacityAt = time.Time{} },
+		func(x *Measurement) { x.CapacityAt = r.Updated },
+		func(x *Measurement) { x.CapacityAt = r.Updated.Add(-time.Second) },
+		func(x *Measurement) { x.CapacityAt = x.At.Add(time.Second) },
 		func(x *Measurement) { x.Complete = false },
 		func(x *Measurement) { x.Available = 30 },
 		func(x *Measurement) { x.Available = 20 },

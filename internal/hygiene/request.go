@@ -99,7 +99,7 @@ type Measurement struct {
 	Candidate                         string
 	Removed                           int64 // confirmed separately, never inferred from free space
 	Volume                            uint64
-	At                                time.Time
+	CapacityAt, At                    time.Time // capacity observation, then scan completion
 	Allocated, Available, Quarantined int64
 	Complete, Uncertain               bool
 }
@@ -114,14 +114,21 @@ func (r Request) Assess(before, after Measurement) Assessment {
 	if !before.Complete || !after.Complete || before.Volume == 0 || before.Volume != after.Volume ||
 		r.Volume != before.Volume || r.Candidate == "" || before.Candidate != r.Candidate || after.Candidate != r.Candidate ||
 		!r.Baseline.Equal(before.At) || after.Removed < 0 ||
-		before.At.IsZero() || !after.At.After(before.At) || before.Available < 0 || after.Available < 0 ||
+		!orderedMeasurements(before.CapacityAt, before.At, after.CapacityAt, after.At) || before.Available < 0 || after.Available < 0 ||
 		before.Allocated < 0 || after.Allocated < 0 || after.Quarantined < 0 {
 		return Assessment{}
 	}
 	delta := after.Available - before.Available
 	return Assessment{Comparable: true, FreeDelta: delta, Verified: r.State == Claimed &&
-		!r.Updated.IsZero() && before.At.Before(r.Updated) && after.At.After(r.Updated) &&
+		!r.Updated.IsZero() && before.At.Before(r.Updated) && after.CapacityAt.After(r.Updated) &&
 		after.At.Before(r.Deadline) && !before.Uncertain && !after.Uncertain &&
 		delta > 0 && after.Removed > 0 && before.Allocated-after.Allocated >= after.Removed &&
 		before.Allocated-after.Allocated-after.Removed >= after.Quarantined}
+}
+
+// Each capacity reading precedes or coincides with its scan completion.
+// The second reading must come strictly after the entire baseline scan.
+func orderedMeasurements(first, firstEnd, second, secondEnd time.Time) bool {
+	return !first.IsZero() && !firstEnd.IsZero() && !second.IsZero() && !secondEnd.IsZero() &&
+		!first.After(firstEnd) && second.After(firstEnd) && !second.After(secondEnd)
 }

@@ -46,6 +46,8 @@ targets are revalidated immediately before each action. The following operations
 - `serve`'s bounded write of its own owner-only dashboard login token (§7 SC-1).
 - Explicit foreground disk requests may maintain bounded private records and send only
   authorized review requests under constitution v1.5.0, Principles I and II.
+  The current disk sweep only inventories metadata and tracks local review
+  in memory. Authenticated delivery and durable incidents remain pending.
 
 ## 3. Product boundary
 

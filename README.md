@@ -11,7 +11,7 @@
 >
 > The software is provided "AS IS" under Apache-2.0, without warranty.
 
-Source version [0.1.0-alpha.2](VERSION) · [Changelog](CHANGELOG.md).
+Source version [0.1.0-alpha.3](VERSION) · [Changelog](CHANGELOG.md).
 This version identifies the development source. No binary release has been tagged.
 
 Agent Reaper helps you inspect and clean up processes on hosts that run AI
@@ -104,6 +104,86 @@ Missing history can leave time-to-full unknown. Use `watch` to collect history.
 
 Follow up manually. The preview cannot inventory artifacts, identify owners, record
 incidents, contact agents, verify cleanup or delete anything. It writes no state.
+
+## Disk inventory and local review
+
+Use `agent-reaper disk-sweep --help` for limits. Start with a small physical
+directory you control. Each root must be absolute and free of symlink components.
+
+```sh
+agent-reaper disk-sweep --root "$dir" --depth 8 --entries 5000 --budget 5s --json
+agent-reaper disk-sweep --root "$dir" --interval 1h --count 6 --pressure warning
+agent-reaper disk-sweep --root "$dir" --review
+```
+
+Global flags can go before or after `disk-sweep`. For example,
+`agent-reaper --json disk-sweep --root "$dir"` prints one JSON object per line.
+The sweep checks the syntax of `--policy` and `--state-dir` but never opens
+either path through those flags. Usage errors print fixed help without
+repeating your arguments.
+
+For broader coverage, `--system` selects the root filesystem and, on macOS,
+the Data volume first. The sweep skips the system trees `/dev`, `/proc` and
+`/sys`, including their descendants. Ordinary directories such as
+`~/dev/project` remain in scope. A walk from `/` skips `/Volumes` but includes
+ordinary nested directories named `Volumes`. Other mounts require explicit roots. Linux skips bind
+mounts of files and directories even on the same device. If the kernel cannot
+check mount boundaries, coverage is incomplete. Repeat `--root`
+up to 16 times in place of `--system`. Results follow argument order.
+Roots share a 10,000-entry and 10-second default budget, with depth 16.
+Avoid overlapping roots and never add volume totals across roots.
+At the entry limit the sweep stops reading names, even to check for the
+end of a directory. The current walk and later walks report an `entries`
+gap even if no files remain.
+Check `complete` and `gaps` before interpreting sizes. Narrow the scope to
+investigate incomplete results. A stalled syscall can outlive the deadline.
+The command stops polling on timeout. The worker checks for cancellation
+between root path components and before reopening the root after traversal.
+Each inventory, help, version or usage write
+gets a separate time limit equal to `--budget`. Help, version and usage default to
+10 seconds if the budget is invalid or hasn't been parsed yet.
+Interrupting the command also stops the wait
+for blocked output. If the reader closes the stdout pipe, the next write
+fails and the sweep exits 1.
+
+The report includes filesystem usage and available bytes, observed logical
+and allocated regular-file bytes, usage groups and up to ten large files.
+For each root, `capacity_at` records when the filesystem returned capacity
+and `at` records when the scan finished. The two readings can be seconds apart.
+IDs are hexadecimal device and inode pairs. Match them locally with file
+metadata. No paths or contents appear. Ordinary files count alongside
+agent-related files. Directory names are hints. Agent, project and session
+remain unknown without fresh corroboration. Hard links count once per root.
+Snapshots, shared storage and open deleted files complicate accounting.
+
+The first check runs immediately. Repeats wait at least one minute after
+each check. Omit `--interval` for a single check, including `--review`.
+An explicit zero interval is invalid. Choose either `--below-bytes N` for strictly less than N available
+bytes or `--pressure warning` (includes critical) or `--pressure critical`.
+`--below-bytes`, `--count`, `--entries` and `--depth` take positive decimal
+integers. Leading zeros are allowed, so `--count 010` means ten checks.
+If you repeat a numeric, duration or `--pressure` flag, every value must
+be valid. The last value takes effect. Both triggers use current capacity. Pressure uses built-in
+F03 defaults without history or local policy overrides. The command stays in
+the foreground. `watch` is unchanged.
+
+Use `--review` with one explicit `--root` and a single scan. It cannot be
+combined with `--system` or repeated scans. After a complete scan, the
+command displays an exact report ID. Type
+`approve ID`, then `ack ID`, then `claim ID`, using the printed ID each time.
+Use `refuse ID` to stop. The local request lasts at most one hour in memory.
+Review keeps the original directory open. A claim triggers a fresh scan even
+if pressure has fallen. Review records the local receipt time as `claimed_at`.
+If the claim falls at or before preview completion, or the next capacity
+reading falls at or before the claim, review refuses the comparison (exit 5).
+If the path no longer identifies the original root,
+review stops before scanning the replacement. Compare signed
+allocation and available-space changes and the provisional free-space tier.
+A gain cannot prove removal or incident recovery. Check `disk-preview` again.
+The review stays unresolved. Nothing is sent, persisted or deleted.
+When review ends, the command waits up to 100 ms for the directory to
+close. A close error or timeout causes exit 1.
+[CLI details and exit codes](specs/005-disk-requests/contracts/cli.md).
 
 ## Host monitoring
 
