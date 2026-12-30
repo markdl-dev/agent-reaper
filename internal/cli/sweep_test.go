@@ -11,7 +11,23 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/hygiene"
 )
+
+func TestDiskSweepEmptyPressure(t *testing.T) {
+	d, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, flags := range [][]string{{"--pressure="}, {"--pressure=warning", "--pressure="}, {"--pressure=", "--below-bytes=1"}} {
+		var out bytes.Buffer
+		args := append([]string{"--root", d, "--json"}, flags...)
+		if code := runSweep(args, nil, &out, io.Discard); code != ExitUsage || out.Len() != 0 {
+			t.Errorf("%v: exit %d, wrote %d bytes", flags, code, out.Len())
+		}
+	}
+}
 
 func TestDiskSweep(t *testing.T) {
 	d, err := filepath.EvalSymlinks(t.TempDir())
@@ -46,6 +62,52 @@ func TestDiskSweep(t *testing.T) {
 		t.Fatal(files, err)
 	}
 }
+
+func TestDiskReviewWrongID(t *testing.T) {
+	d, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits := hygiene.Limits{Entries: 10, Depth: 3, Budget: time.Second}
+	preview := hygiene.Sweep(t.Context(), []string{d}, limits)
+	if !preview.Roots[0].Complete {
+		t.Fatal("incomplete fixture preview")
+	}
+	for _, tc := range []struct{ verb, stages string }{
+		{"approve", "preview,unresolved"},
+		{"ack", "preview,requested,unresolved"},
+		{"claim", "preview,requested,acknowledged,unresolved"},
+	} {
+		t.Run(tc.verb, func(t *testing.T) {
+			var input bytes.Buffer
+			var stages []string
+			emit := func(e sweepEvent) bool {
+				stages = append(stages, e.Stage)
+				if e.Stage == "preview" {
+					for _, verb := range []string{"approve", "ack", "claim"} {
+						id := e.ID
+						if verb == tc.verb {
+							id = "0" + e.ID[1:]
+							if id == e.ID {
+								id = "1" + e.ID[1:]
+							}
+						}
+						fmt.Fprintln(&input, verb, id)
+					}
+				} else if e.Report != nil || e.Comparison != nil {
+					t.Error("unexpected remeasurement")
+				}
+				return true
+			}
+			// A nil pin makes any attempt to remeasure fail the test.
+			code := localReview(t.Context(), &input, emit, sweepEvent{Report: &preview}, nil, limits)
+			if code != ExitRefused || strings.Join(stages, ",") != tc.stages {
+				t.Fatalf("exit %d, stages %v", code, stages)
+			}
+		})
+	}
+}
+
 func TestDiskReview(t *testing.T) {
 	d, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

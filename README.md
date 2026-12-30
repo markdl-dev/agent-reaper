@@ -11,7 +11,7 @@
 >
 > The software is provided "AS IS" under Apache-2.0, without warranty.
 
-Source version [0.1.0-alpha.2](VERSION) · [Changelog](CHANGELOG.md).
+Source version [0.1.0-alpha.3](VERSION) · [Changelog](CHANGELOG.md).
 This version identifies the development source. No binary release has been tagged.
 
 Agent Reaper helps you inspect and clean up processes on hosts that run AI

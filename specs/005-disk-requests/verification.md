@@ -1,11 +1,15 @@
 # Issue 43 verification
 
-Local development evidence, 2026-12-30. Review of commit 4e82cea identified a remount
-followed by partial recovery that invalidated the preview's continuity claim.
-The simplified preview needs fresh review and exact-head CI. Source version
-0.1.0-alpha.2. No release.
+Local development evidence, 2026-12-30. The current sweep source is
+0.1.0-alpha.3. Neither source version is a release.
 
-## Readiness
+## Historical preview verification (0.1.0-alpha.2)
+
+Review of commit 4e82cea identified a remount followed by partial recovery
+that invalidated the preview's continuity claim. At that point the simplified
+preview still needed fresh review and exact-head CI.
+
+### Readiness
 
 The installed 1.4.5 Bash scripts resolved specs/005-disk-requests in this checkout.
 The native Claude Markdown instructions were followed directly. No engine run,
@@ -16,7 +20,7 @@ task setup and prerequisite checks succeeded. Analysis mapped all ten requiremen
 to tasks. Constrained field references are in T006–009. No authority to enable a
 provider follows from a checklist pass.
 
-## Coverage and limits
+### Coverage and limits
 
 | Issue bullet | Local evidence | Outstanding |
 |---|---|---|
@@ -34,7 +38,7 @@ The decision functions in internal/hygiene/request.go have no live caller. Test 
 represent results a trusted provider would have to establish. No receiver accepts those
 fields from a peer. No production send, pending incident store or deletion path was added.
 
-## Worker sandbox checks
+### Worker sandbox checks
 
 - Focused race tests passed for internal/hygiene, internal/alert, test/lint and
   internal/cli TestDiskPreview.
@@ -46,12 +50,14 @@ fields from a peer. No production send, pending incident store or deletion path 
 - Native convergence found two missing and two partial areas. See T012–015.
   These refine the existing integration and verification tasks, without adding scope.
 
-## Controller evidence
+## Current sweep verification (0.1.0-alpha.3)
+
+### Controller evidence
 
 Vet, staticcheck and all three cross-builds passed. The full race suite failed
 in TestSweepCoverage. The fixture fix is described below.
 
-## Independent review fixes
+### Independent review fixes
 
 Focused race tests passed on darwin/arm64 with disposable fixtures.
 
@@ -66,7 +72,11 @@ go test -mod=readonly -race -count=1 ./internal/hygiene ./internal/cli -run '^Te
   and inode. TestDiskReview replaces the directory after preview and checks
   that the claim exposes no replacement capacity, identity or entries.
 - TestDiskSweep rejects explicit zero with and without a pressure trigger.
-  The coverage fixture supplies its own category hints so a temporary
+- TestDiskSweepEmptyPressure checks that `--pressure=` returns a usage error
+  with no inventory output, including after a valid level or with a byte threshold.
+- TestDiskReviewWrongID checks approval, acknowledgment and claim separately.
+  A mismatched ID stops review at that step with exit 5 and no remeasurement.
+- The coverage fixture supplies its own category hints so a temporary
   directory under an agent directory cannot merge both groups.
 
 Full gates for these changes remain with the controller. The focused run

@@ -94,7 +94,13 @@ func sweepCommand(args []string, in io.Reader, out, errOut io.Writer, wait func(
 		return nil
 	})
 	var limits hygiene.Limits
-	fs.StringVar(&limits.Pressure, "pressure", "", "")
+	fs.Func("pressure", "", func(s string) error {
+		if s == "" {
+			return fmt.Errorf("expected pressure level")
+		}
+		limits.Pressure = s
+		return nil
+	})
 	fs.IntVar(&limits.Depth, "depth", 16, "")
 	fs.IntVar(&limits.Entries, "entries", 10000, "")
 	fs.DurationVar(&limits.Budget, "budget", 10*time.Second, "")
