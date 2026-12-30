@@ -80,6 +80,12 @@ func (e sweepEvent) String() string {
 }
 
 func runSweep(args []string, in io.Reader, out, errOut io.Writer) int {
+	// Let stdout return EPIPE to the normal output error path instead of
+	// terminating the process before it can return ExitRuntime.
+	brokenPipe := make(chan os.Signal, 1)
+	signal.Notify(brokenPipe, syscall.SIGPIPE)
+	defer signal.Stop(brokenPipe)
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return sweepCommand(ctx, args, in, out, errOut, func(ctx context.Context, d time.Duration) bool {

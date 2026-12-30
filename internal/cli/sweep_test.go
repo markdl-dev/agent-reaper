@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -561,4 +562,30 @@ func TestDiskReviewBlockedExpiryNotice(t *testing.T) {
 			t.Fatal("blocked expiry notice stalled review")
 		}
 	})
+}
+
+func TestDiskSweepClosedStdout(t *testing.T) {
+	if len(os.Args) == 4 && os.Args[2] == "--" {
+		os.Exit(Main([]string{"disk-sweep", "--root", os.Args[3]}, os.Stdout, os.Stderr))
+	}
+
+	root := sweepFixture(t)
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestDiskSweepClosedStdout$", "--", root)
+	cmd.Stdout = writer
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != ExitRuntime {
+		t.Fatalf("expected exit %d, got %v", ExitRuntime, err)
+	}
 }

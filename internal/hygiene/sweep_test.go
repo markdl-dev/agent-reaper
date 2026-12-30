@@ -137,7 +137,7 @@ func TestSweepMountBoundary(t *testing.T) {
 			return unix.EXDEV
 		},
 	}
-	w.dir(f, base, 3, "ordinary-or-unknown")
+	w.dir(f, base, 3, "ordinary-or-unknown", false)
 	if r.Complete || r.Gaps["mount"] != 2 || r.Entries != 2 || r.Files != 0 || len(r.Largest) != 0 {
 		t.Fatal(r)
 	}
@@ -193,5 +193,36 @@ func TestSweepCapacityObservation(t *testing.T) {
 	r := inventory(t.Context(), root, Limits{Depth: 3}, &left, nil, nil)
 	if !r.Complete || r.CapacityAt.Before(start) || r.CapacityAt.After(time.Now()) || !r.At.IsZero() {
 		t.Fatalf("capacity must be recorded before scan completion: %+v", r)
+	}
+}
+
+func TestSweepNestedProject(t *testing.T) {
+	d := tree(t)
+	project := d + "/dev/project"
+	if err := os.MkdirAll(project+"/proc/sys", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(project+"/proc/sys/example", []byte("data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := Sweep(t.Context(), []string{d, project}, Limits{Entries: 20, Depth: 8, Budget: time.Second})
+	for i, want := range []int64{16, 4} {
+		if r := s.Roots[i]; !r.Complete || r.Logical != want {
+			t.Errorf("root %d: %+v", i, r)
+		}
+	}
+}
+
+func TestSweepReservedTrees(t *testing.T) {
+	// Classify paths without opening any host directories.
+	for _, name := range []string{"dev", "proc", "sys"} {
+		for _, path := range []string{"/" + name, "/" + name + "/child"} {
+			if rootGroup(path) != "protected" {
+				t.Errorf("unprotected root %s", path)
+			}
+		}
+		if group("ordinary-or-unknown", name, true) != "protected" {
+			t.Errorf("unprotected child of /: %s", name)
+		}
 	}
 }

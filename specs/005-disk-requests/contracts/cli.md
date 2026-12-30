@@ -37,7 +37,9 @@ never hide that F03 discarded stale state.
 Use physical absolute paths. System scope starts at / on Linux and at
 /System/Volumes/Data then / on macOS. Stay within each root mount. Skip
 symlinks, special files, reserved trees and nested mounts, including Linux
-bind mounts of files and directories. Linux requires statx mount IDs and
+bind mounts of files and directories. Reserve `/dev`, `/proc` and `/sys` and
+their descendants even for explicit roots. The same names below other
+directories do not trigger this exclusion. Linux requires statx mount IDs and
 openat2 with RESOLVE_NO_XDEV. Missing support makes coverage incomplete. Scope limits
 follow data-model.md Sweep.bounds. Default depth 16, budget 10s, entries
 10000. The first sample runs immediately. Wait at least 1m between samples,
@@ -56,7 +58,8 @@ using file totals. A timeout discards the sample. No value implies reclaimabilit
 Each inventory write gets a separate timeout equal to --budget. Interrupt or
 termination stops the wait for output, including the first review prompt.
 A blocked write can leave a partial event. The command starts no further
-writes or scans after output failure.
+writes or scans after output failure. A broken stdout pipe counts as an
+output failure (exit 1).
 
 Review requires one explicit `--root` and one complete scan. It cannot be
 combined with `--system` or repeated scans. The preview prints

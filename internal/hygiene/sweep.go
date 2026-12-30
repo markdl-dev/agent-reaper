@@ -180,15 +180,23 @@ func openRoot(path string) (int, error) {
 
 func identity(st unix.Stat_t) string { return fmt.Sprintf("%x-%x", uint64(st.Dev), st.Ino) }
 
+func rootGroup(path string) string {
+	kind := "ordinary-or-unknown"
+	for i, part := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
+		kind = group(kind, part, i == 0)
+		if kind == "protected" {
+			break
+		}
+	}
+	return kind
+}
+
 func inventory(ctx context.Context, path string, l Limits, left *int, expected, pin *ReviewRoot) Inventory {
 	var r Inventory
-	kind := "ordinary-or-unknown"
-	for _, part := range strings.Split(path, "/") {
-		kind = group(kind, part)
-		if kind == "protected" {
-			r.gap("protected")
-			return r
-		}
+	kind := rootGroup(path)
+	if kind == "protected" {
+		r.gap("protected")
+		return r
 	}
 	fd, err := openRoot(path)
 	if err != nil {
@@ -233,7 +241,7 @@ func inventory(ctx context.Context, path string, l Limits, left *int, expected, 
 	r.Complete = true
 	r.Groups = make(map[string]int64)
 	w := walk{statChild: statChild, ctx: ctx, left: left, seen: make(map[string]bool), report: &r}
-	w.dir(f, st, l.Depth, kind)
+	w.dir(f, st, l.Depth, kind, path == "/")
 	// A rename or replacement must invalidate comparisons.
 	check, err := openRoot(path)
 	if err != nil {
@@ -268,10 +276,14 @@ type walk struct {
 	report    *Inventory
 }
 
-func group(parent, name string) string {
+func group(parent, name string, atRoot bool) string {
 	switch strings.ToLower(name) {
-	case ".git", ".trash", "backups.backupdb", ".timemachine", "proc", "sys", "dev":
+	case ".git", ".trash", "backups.backupdb", ".timemachine":
 		return "protected"
+	case "proc", "sys", "dev":
+		if atRoot {
+			return "protected"
+		}
 	case ".claude", ".codex", ".openclaw", ".hermes":
 		return "agent-hint"
 	case ".cache", "caches", "node_modules", "target", "build":
@@ -280,7 +292,7 @@ func group(parent, name string) string {
 	return parent
 }
 
-func (w *walk) dir(f *os.File, base unix.Stat_t, depth int, kind string) {
+func (w *walk) dir(f *os.File, base unix.Stat_t, depth int, kind string, atRoot bool) {
 	r := w.report
 	fd := int(f.Fd())
 	id := identity(base)
@@ -314,7 +326,7 @@ func (w *walk) dir(f *os.File, base unix.Stat_t, depth int, kind string) {
 			r.gap("mount")
 			continue
 		}
-		k := group(kind, name)
+		k := group(kind, name, atRoot)
 		if strings.EqualFold(name, "Volumes") {
 			k = "protected"
 		}
@@ -338,7 +350,7 @@ func (w *walk) dir(f *os.File, base unix.Stat_t, depth int, kind string) {
 			if unix.Fstat(child, &actual) != nil || identity(actual) != identity(st) {
 				r.gap("changed")
 			} else {
-				w.dir(sub, actual, depth-1, k)
+				w.dir(sub, actual, depth-1, k, false)
 			}
 			sub.Close()
 		case unix.S_IFREG:
