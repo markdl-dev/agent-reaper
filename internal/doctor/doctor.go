@@ -60,7 +60,7 @@ type Probes struct {
 	NewWatcher func() (execute.Watcher, error)
 	// MonitorSample takes one read-only host monitoring sample (F03).
 	MonitorSample func(ctx context.Context) monitor.Sample
-	// HistoryWindow is how far back watch reads history (effective policy).
+	// HistoryWindow is the pressure derivation window under the effective policy.
 	HistoryWindow time.Duration
 	// Growth are the configured growth targets; they are checked, never
 	// walked.

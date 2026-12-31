@@ -39,6 +39,8 @@ type historyJSON struct {
 
 // StatusJSON is the status document (and the body of a watch record).
 type StatusJSON struct {
+	LossGaps    []string               `json:"rapid_loss_gaps,omitempty"`
+	LossAlerts  []monitor.LossReport   `json:"rapid_loss_alerts,omitempty"`
 	V           int                    `json:"v"`
 	Type        string                 `json:"type,omitempty"`
 	Time        time.Time              `json:"time"`
@@ -58,6 +60,18 @@ type StatusJSON struct {
 	// Growth is each configured growth target, from recorded history
 	// (increment C). Labels and subdirectory names are already redacted.
 	Growth []monitor.GrowthTargetView `json:"growth,omitempty"`
+}
+
+// UnmarshalJSON replaces the whole snapshot so omitted fields cannot
+// carry over from the previous watch sample.
+func (s *StatusJSON) UnmarshalJSON(data []byte) error {
+	type plain StatusJSON
+	var wire plain
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	*s = StatusJSON(wire)
+	return nil
 }
 
 // Status builds the JSON document for a view. home is used for redaction.
@@ -143,7 +157,7 @@ func Status(v monitor.View, home string, docType string) StatusJSON {
 	if tr == nil {
 		tr = []alert.Event{}
 	}
-	return StatusJSON{V: MonitorSchemaVersion, Type: docType, Time: s.Time, Platform: s.Platform, Boot: s.Boot,
+	return StatusJSON{LossGaps: v.LossGaps, LossAlerts: v.LossAlerts, V: MonitorSchemaVersion, Type: docType, Time: s.Time, Platform: s.Platform, Boot: s.Boot,
 		Overall: v.Overall, Recorded: v.Recorded, Reason: r.String(v.RecordReason), History: hj, Sample: s, Derived: v.Derived,
 		States: states, Transitions: redactEvents(r, tr), Events: redactEvents(r, recentWithCurrent(v, 20)),
 		CapUnmet: v.CapUnmet, Settings: map[string][]string{"non_default": nd}, Growth: v.Growth}
@@ -404,7 +418,9 @@ func fmtAny(v any) string {
 func WriteWatchLine(w io.Writer, v monitor.View, home string) error {
 	r := redact.New(home)
 	s := v.Sample
-	parts := []string{s.Time.Local().Format("15:04:05"), strings.ToUpper(v.Overall)}
+	// Redact fields before joining them. A header-like key can otherwise
+	// mask the device number and everything else on the line.
+	parts := []string{s.Time.Local().Format("15:04:05"), r.String(strings.ToUpper(v.Overall))}
 	if s.Load.M1.OK() {
 		parts = append(parts, fmt.Sprintf("load %.2f", s.Load.M1.Num))
 	}
@@ -419,14 +435,18 @@ func WriteWatchLine(w io.Writer, v monitor.View, home string) error {
 	}
 	for _, f := range s.Filesystems {
 		if f.FreeShare.OK() {
-			parts = append(parts, fmt.Sprintf("disk %s free %s", f.Key, pct(f.FreeShare.Num)))
+			key := r.String(f.Key)
+			if len(v.LossAlerts) > 0 && f.Device != 0 {
+				key = fmt.Sprintf("%s (device %d)", key, f.Device)
+			}
+			parts = append(parts, fmt.Sprintf("disk %s free %s", key, pct(f.FreeShare.Num)))
 		}
 	}
 	if !v.Recorded {
-		parts = append(parts, "[not recorded: "+v.RecordReason+"]")
+		parts = append(parts, "[not recorded: "+r.String(v.RecordReason)+"]")
 	} else {
 		if v.RecordReason != "" {
-			parts = append(parts, "["+v.RecordReason+"]") // e.g. recorded; pruning failed
+			parts = append(parts, "["+r.String(v.RecordReason)+"]") // e.g. recorded; pruning failed
 		}
 		if v.CapUnmet {
 			parts = append(parts, "[history cap cannot be met]")
@@ -464,17 +484,38 @@ func WriteWatchLine(w io.Writer, v monitor.View, home string) error {
 		parts = append(parts, gp)
 	}
 	if p := s.Probe; p != nil {
-		gp := "gateway " + p.Outcome
+		gp := "gateway " + r.String(p.Outcome)
 		if p.Outcome != monitor.ProbeOK {
-			gp += " (" + p.Reason + ")"
+			gp += " (" + r.String(p.Reason) + ")"
 		}
 		parts = append(parts, gp)
 	}
 	if s.Overrun {
-		parts = append(parts, "[overrun: "+strings.Join(s.BudgetReasons, ",")+"]")
+		parts = append(parts, "[overrun: "+r.String(strings.Join(s.BudgetReasons, ","))+"]")
+	}
+	if len(v.LossGaps) > 0 {
+		parts = append(parts, "[rapid loss: "+r.String(strings.Join(v.LossGaps, ", "))+"]")
 	}
 	var b strings.Builder
-	b.WriteString(r.String(strings.Join(parts, "  ")) + "\n")
+	b.WriteString(strings.Join(parts, "  ") + "\n")
+	for _, a := range v.LossAlerts {
+		fmt.Fprintf(&b, "    RAPID LOSS device %d %s to %s lost %d bytes, %d unattributed\n", a.Device, a.Start.Format(time.RFC3339Nano), a.End.Format(time.RFC3339Nano), a.Lost, a.Unattributed)
+		if a.SwapDelta != nil {
+			fmt.Fprintf(&b, "    Host swap used %+d bytes\n", *a.SwapDelta)
+		}
+		for _, c := range a.Changes {
+			note := ""
+			if c.Scope == a.CreditScope {
+				note = " (estimated contribution)"
+			}
+			fmt.Fprintf(&b, "    Scope %d (%s) allocated %+d bytes%s\n", c.Scope, c.Kind, c.Delta, note)
+		}
+		fmt.Fprintf(&b, "    Matching agent identities at both readings: %d\n", a.AgentMatches)
+		for _, g := range a.Gaps {
+			fmt.Fprintf(&b, "    Gap: %s\n", g)
+		}
+		fmt.Fprintf(&b, "    %s\n    %s\n", a.Interpretation, a.Advice)
+	}
 	for _, e := range v.Transitions {
 		b.WriteString("    " + r.String(EventLine(e)) + "\n")
 	}

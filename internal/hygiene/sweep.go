@@ -48,6 +48,8 @@ type Item struct {
 	Attribution Attribution `json:"attribution"`
 }
 type Inventory struct {
+	device, mount uint64
+
 	Tier          string           `json:"provisional_free_tier,omitempty"`
 	Identity      string           `json:"identity"`
 	At            time.Time        `json:"at"` // root scan completion
@@ -291,6 +293,7 @@ func (ops sweepFS) inventory(ctx context.Context, path string, l Limits, left *i
 		}
 	}
 	r.Identity = key.id
+	r.device, r.mount = uint64(st.Dev), mount
 	if canceled() {
 		return r
 	}
@@ -535,4 +538,19 @@ func (r *Inventory) trigger(l Limits) bool {
 		return r.Tier == "critical" || l.Pressure == "warning" && r.Tier == "warning"
 	}
 	return l.BelowBytes == 0 || r.Available < l.BelowBytes
+}
+
+// LossScope projects a fresh sweep into watch history. Keep paths, item
+// names and raw inode numbers out of the record.
+func (r Inventory) LossScope(t policy.LossTarget) monitor.LossScope {
+	x := monitor.LossScope{Kind: t.Kind}
+	if !r.Complete || len(r.Gaps) != 0 || r.device == 0 || !r.CapacityKnown {
+		x.Gap = "incomplete"
+		return x
+	}
+	x.Device = r.device
+	x.Stamp = monitor.GrowthDef(t.Path, fmt.Sprintf("%s/%d", r.Identity, r.mount))
+	n := r.Allocated
+	x.Bytes = &n
+	return x
 }

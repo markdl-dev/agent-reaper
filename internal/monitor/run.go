@@ -61,7 +61,7 @@ func Params(p *policy.Policy) alert.Params {
 	return alert.Params{ClearSamples: m.ClearSamples, Cooldown: m.Cooldown, MaxGap: m.MaxGap}
 }
 
-// HistoryWindow is how far back status and watch read recorded history.
+// HistoryWindow sets the pressure derivation window for status and watch.
 func HistoryWindow(p *policy.Policy) time.Duration {
 	m := p.Monitor
 	w := m.RateWindow
@@ -75,6 +75,8 @@ func HistoryWindow(p *policy.Policy) time.Duration {
 
 // View is everything status and watch render for one sample.
 type View struct {
+	LossGaps     []string
+	LossAlerts   []LossReport
 	Sample       Sample
 	Derived      Derived
 	Observations []alert.Observation
@@ -135,7 +137,8 @@ func Status(ctx context.Context, p *policy.Policy, c *HostCollector, stateDir st
 		// The future cutoff is the read time: a concurrent watch may record
 		// after this sample's collection started (derivation still ignores
 		// samples not older than s).
-		hv = OpenHistory(stateDir, s.Time.Add(-HistoryWindow(p)), time.Now().UTC())
+		window := HistoryWindow(p)
+		hv = openHistory(stateDir, sampleReadFrom(s.Time, window), s.Time.Add(-window), time.Now().UTC())
 	}
 	return Evaluate(p, s, hv, 0)
 }

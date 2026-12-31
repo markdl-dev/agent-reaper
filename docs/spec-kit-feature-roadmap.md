@@ -23,7 +23,7 @@ native Spec Kit directories are listed only after they exist.
 | F09 Harness integrations: session evidence and session reporting | [#9](https://github.com/markdl-dev/agent-reaper/issues/9) | Not created | Planned | Not implemented |
 | F10 Remote and cloud monitoring providers | [#10](https://github.com/markdl-dev/agent-reaper/issues/10) | Not created | Planned | Not implemented |
 | F11 Distribution, operator docs and whole-product verification | [#11](https://github.com/markdl-dev/agent-reaper/issues/11) | Not created | Planned | Not implemented |
-| F12 Accountable disk requests | [#43](https://github.com/markdl-dev/agent-reaper/issues/43) | [005-disk-requests](../specs/005-disk-requests/) | Pressure preview, bounded inventory with optional resume and local review in development. Delivery depends on F05, F08 and F09, with F06 required for Git work. | Pending |
+| F12 Accountable disk requests | [#43](https://github.com/markdl-dev/agent-reaper/issues/43) | [005-disk-requests](../specs/005-disk-requests/) | Pressure preview, bounded inventory with optional resume, local review and rapid loss reports in development. Delivery depends on F05, F08 and F09, with F06 required for Git work. | Pending |
 
 Open follow-ups remain for F01 title-rewrite evidence
 ([#13](https://github.com/markdl-dev/agent-reaper/issues/13)), stdout write errors

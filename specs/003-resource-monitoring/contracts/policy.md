@@ -43,7 +43,7 @@ open_files_critical       = 0.95
 # kernel_zone_rate_warning       = 20000     # optional, 1..2^53 per hour (increment B)
 
 [[monitor.filesystem]]                 # extra monitored filesystems; home is always included
-path = "/Volumes/Work"                 # absolute or "~/..."; must exist when sampled, else unavailable
+path = "/Volumes/Work"                 # absolute or "~/..."
 # free_bytes_warning  = 64424509440    # optional absolute thresholds, 1 MiB..2^53 bytes; critical < warning
 # free_bytes_critical = 21474836480    # raise subject fs.free:<key> when free bytes fall below them
 # fill_rate_warning   = 10737418240    # optional, bytes per hour, 1 MiB..2^53; adds subject fs.rate:<key>
@@ -71,6 +71,16 @@ illustrate the syntax only. None of them is a default.
   - `~/` expands to the invoking user's home directory; no other expansion happens;
   - paths are cleaned;
   - a path containing `..` after cleaning is rejected.
+- For home and each extra filesystem, the collector follows symbolic links
+  to directories and regular files. It reads capacity and device number
+  through one descriptor without listing directories or reading file contents.
+  Special files and failed lookups leave the reading unavailable.
 - A probe address that fails validation is rejected with a message that prints the scheme, host,
   port and path only, never userinfo.
 - Effective non-default `[monitor]` settings are listed in `status` output (FR-043).
+
+## Optional rapid loss measurements
+
+[`[[monitor.loss]]`](../../005-disk-requests/contracts/cli.md#increment-g)
+selects small directories to measure during watch samples. The default
+list is empty. Growth schedules and free-space thresholds are independent.

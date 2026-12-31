@@ -47,3 +47,76 @@ Audit intent and outcome separately. Retain no raw arguments, credentials or pat
   A page stores a hashed component and inode, directory stamp, name
   count and digest, EOF flag and up to 32 child hints. No raw names.
   Fixed-width records bound decoding. See the [CLI limits](contracts/cli.md#increment-f).
+
+## Rapid loss
+
+Watch stores the effective `max_gap` in each v1 sample record as
+`loss_max_gap_ns` (integer nanoseconds, 10 seconds through one hour).
+This is the only exception to the [history duration rule](../003-resource-monitoring/data-model.md).
+For example, five minutes maps to `300000000000`. Both `interval` and
+`state.interval` use seconds. Readers round both to the nearest nanosecond
+and reject the record if they differ. The freshness check doubles the
+rounded interval.
+Older records without `loss_max_gap_ns` can supply readings but cannot
+establish a previous crossing. The optional `loss_scopes` array holds up to eight entries.
+Reject `null` and duplicate fields for both settings and inside each scope.
+Reject unknown scope fields and any mix of gap and measurement fields,
+even if a measurement field contains zero or an empty string.
+Each scope in policy order stores an allowed kind and either a gap
+(`budget_exhausted`, `timeout`, `disabled_after_timeout` or `incomplete`)
+or a device, nonnegative allocated file bytes and a 16-digit hex digest
+of path, device, inode and mount. Records without scopes still
+supply filesystem readings. Existing lock, validation, line limit,
+permissions, retention and pruning rules apply.
+
+At 2^53 bytes, the next integer rounds to the same floating point value.
+Store `exact_total_bytes` and `exact_available_bytes` whenever the respective
+count reaches that boundary. Older records missing a required count still
+feed pressure evaluation but break rapid-loss continuity. Each filesystem
+object may supply each exact count once as an unsigned integer of at least
+2^53. Omitted counts never carry over from an earlier sample. The decoder
+rejects unknown fields in filesystem objects.
+Zero and `null` invalidate the record. Reject counts that disagree with
+the rounded reading or put exact available bytes above exact capacity.
+
+When both readings exist, reject a record if available space exceeds
+free space. Compare the rounded values because history has no exact free
+count. A missing free reading leaves the record readable for pressure
+but breaks rapid-loss continuity.
+
+Use the first readable target per nonzero device. Walk backwards up to
+15 minutes on the same boot and platform. Stop at a missing reading,
+changed key, device or capacity, or a gap longer than the greater of
+`max_gap` and twice the preceding interval. Use the newest tied peak.
+Keep the device active while the fall exceeds 2,147,483,648 bytes.
+Emit only on entry. A lost baseline starts a new comparison.
+
+Watch uses the current policy for the current window. To suppress a repeat,
+the previous sample must exceed the limit on the same device under both
+its recorded policy and the current policy. For that sample's 15-minute
+window, use the smaller `max_gap` before applying the twice-interval rule
+at each step. This can require 30 minutes of history. Only the previous
+comparison uses the extra 15 minutes. Watch ignores any `active_loss`
+field in earlier records.
+
+A crossing sample carries an optional `loss_claims` array in the same
+v1 history line. Each entry pairs a readable device number (`device`)
+with a random 128-bit `alert_id` in lowercase hexadecimal. A claim
+reserves that alert for the recorder writing the line. It has no effect
+on the rolling comparison. Omit the array when there are no claims.
+Reject null or empty arrays, duplicate devices or IDs, invalid IDs,
+devices without a usable reading and claims without `loss_max_gap_ns`.
+
+After an append error, the recorder reopens history read-only under
+the lock. It returns those alerts only if the last complete line matches
+the attempted bytes, the newest sample time is unique and the sample
+history passes validation with no unfinished tail. No other record
+acknowledges delivery. If readback fails and the line later becomes
+visible, the crossing may go unreported.
+
+Pair only complete scopes at the same position with matching kind,
+digest and affected device. Measurements within a sample are sequential.
+They cannot prove atomic snapshots, detect every reuse of an identifier
+or establish physical allocation on shared storage. Signed changes
+include decreases. Credit at most one increase, capped at net loss.
+All host swap and process evidence stays outside that calculation.

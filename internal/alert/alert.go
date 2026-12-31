@@ -3,6 +3,7 @@ package alert
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"time"
 )
@@ -116,8 +117,7 @@ type stateJSON struct {
 	Subjects map[string]SubjectState `json:"subjects"`
 }
 
-// MarshalJSON encodes the state with its interval in seconds, like every
-// other duration in history records (FR-040).
+// MarshalJSON encodes the state interval in seconds (FR-040).
 func (s State) MarshalJSON() ([]byte, error) {
 	return json.Marshal(stateJSON{Time: s.Time, Boot: s.Boot, Interval: s.Interval.Seconds(), Subjects: s.Subjects})
 }
@@ -128,7 +128,9 @@ func (s *State) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &j); err != nil {
 		return err
 	}
-	*s = State{Time: j.Time, Boot: j.Boot, Interval: time.Duration(j.Interval * float64(time.Second)), Subjects: j.Subjects}
+	// Truncating fractional seconds can shorten the two-interval freshness bound.
+	interval := time.Duration(math.Round(j.Interval * float64(time.Second)))
+	*s = State{Time: j.Time, Boot: j.Boot, Interval: interval, Subjects: j.Subjects}
 	return nil
 }
 

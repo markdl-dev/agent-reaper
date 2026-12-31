@@ -48,7 +48,7 @@ preview and request decisions. Future storage uses internal/state and internal/a
 
 ## Delivery and rollback
 
-Each row starts from main including the preceding merged row. Each needs independent
+A through D follow the order below on main. E, F and G have separate bases below. Each needs independent
 review and CI on its exact head. Revert each change in reverse order, disabling delivery
 first and preserving records and audit. Never replay pending sends on downgrade.
 
@@ -57,7 +57,7 @@ first and preserving records and audit. Never replay pending sends on downgrade.
 | A governance and preview | T001–T005 | FR-001–005,009–010 preview only | US1 trace and no-write tests, missing providers explicit |
 | B isolated decisions | T006–T007 | FR-003–010 decision rules only | adversarial US2/3 fixtures, no transport |
 | C durable workflow | T008–T010, T012–T014 | FR-001–010 integration | restart, contention, capacity, authenticated end-to-end tests |
-| D aggregate | T011 | FR-001–010 | SC-001–003 together on integrated main |
+| D aggregate | T011 | FR-001–020 | SC-001–006 together on integrated main |
 
 ## Complexity Tracking
 
@@ -89,3 +89,27 @@ I–II and VII allow observation without state or audit writes. III–VI require
 fresh descriptor checks, redaction and bounded opt-in work. VIII has no
 dashboard change. IX uses disposable negative tests. X needs no dependency.
 No deviation or provider change.
+
+## G after F, independent of C
+
+Base main 4a705ed. T023–026 cover FR-018–020 and SC-006. Use F03 available
+bytes, freshness and serialized history in internal/monitor. Keep a separate
+loss signal so free-space recovery rules stay intact. internal/cli samples
+up to eight explicit directory scopes with the E walker before recording.
+The hourly minimum for growth targets cannot supply paired observations.
+Compare complete matching scopes only. Credit at most the largest positive
+change as an estimate because roots can alias. Host swap use has no volume
+mapping. internal/report renders the evidence.
+
+Store each alert ID and device in the crossing sample. On append error,
+check the exact line under the same lock before returning any alert.
+Test alternating watchers with a continuous drop beyond 30 minutes
+and with a replacement sample at the same time.
+
+I–II and VII permit only existing watch history writes under lock. III–IV
+require identity checks and no actions. V–VI limit scope, cost and stored
+metadata. VIII leaves the dashboard alone. IX uses synthetic negatives.
+X reuses E and F03. No deviation. Accept on SC-006, project gates, independent
+review and exact-head CI. Revert G alone and remove its optional policy
+entries. Keep old history readable with additive sample fields. D/T011
+must include SC-004–006 alongside SC-001–003 before closing #43.

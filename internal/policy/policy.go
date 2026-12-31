@@ -176,6 +176,9 @@ func (p *Policy) ExpandHome(home string) {
 	for i := range p.Monitor.Filesystems {
 		p.Monitor.Filesystems[i].Path = expand(p.Monitor.Filesystems[i].Path)
 	}
+	for i := range p.Monitor.Loss {
+		p.Monitor.Loss[i].Path = expand(p.Monitor.Loss[i].Path)
+	}
 	for i := range p.Monitor.Growth {
 		p.Monitor.Growth[i].Path = expand(p.Monitor.Growth[i].Path)
 	}
@@ -187,6 +190,17 @@ func Parse(b []byte) (*Policy, error) {
 	md, err := toml.Decode(string(b), &f)
 	if err != nil {
 		return nil, errf("invalid TOML: %v", err)
+	}
+	// Different table spellings can also overwrite the entire loss list.
+	var monitorKey, lossKey string
+	for _, key := range md.Keys() {
+		if len(key) < 2 || !strings.EqualFold(key[0], "monitor") || !strings.EqualFold(key[1], "loss") {
+			continue
+		}
+		if lossKey != "" && (monitorKey != key[0] || lossKey != key[1]) {
+			return nil, errf("ambiguous monitor.loss tables")
+		}
+		monitorKey, lossKey = key[0], key[1]
 	}
 	if und := md.Undecoded(); len(und) > 0 {
 		keys := make([]string, len(und))

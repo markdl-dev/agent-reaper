@@ -60,3 +60,20 @@ Expect two entries and pending work first. The second report should show
 one new entry, three historical entries and 12 historical logical bytes.
 Check `historical_pass.exhausted`. The resumed walk leaves `complete` false.
 Discard the private token.
+
+## Exercise G
+
+Run the synthetic watch, recorder, diagnostic, policy and renderer tests.
+
+```sh
+go test -race ./internal/{cli,doctor,monitor,policy,report} -run '^Test(RapidLoss|Loss)'
+```
+
+The fixture drops available space by 3 GiB twice on a healthy volume.
+Expect one alert, zero change in the project tree and all 3 GiB
+unattributed. No large file or live workload is needed.
+
+`TestLossDeliveryAcrossWatchers` counts alerts from two recorders sharing
+one fixture. Expect one alert when the first write reports an error but
+lands, and one in a separate run where the other recorder writes a
+different sample at the same time after the first write leaves no line.

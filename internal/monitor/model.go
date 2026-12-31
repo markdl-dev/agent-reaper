@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -162,10 +163,49 @@ type Filesystem struct {
 	Free      Value  `json:"free"`
 	Available Value  `json:"available"`
 	FreeShare Value  `json:"free_share"`
+	// At 2^53 and above, adjacent byte counts can round to the same Value.
+	ExactTotal     exactBytes `json:"exact_total_bytes,omitempty"`
+	ExactAvailable exactBytes `json:"exact_available_bytes,omitempty"`
 	// Absolute thresholds configured for this filesystem (bytes, bytes/h).
 	FreeBytesWarning  *int64 `json:"-"`
 	FreeBytesCritical *int64 `json:"-"`
 	FillRateWarning   *int64 `json:"-"`
+}
+
+// UnmarshalJSON starts each filesystem with empty counts, even when
+// encoding/json reuses a slice element from the previous watch sample.
+func (f *Filesystem) UnmarshalJSON(data []byte) error {
+	type plain Filesystem
+	var wire struct {
+		plain
+		Device lossField[uint64] `json:"device"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&wire); err != nil {
+		return err
+	}
+	*f = Filesystem(wire.plain)
+	if wire.Device.value != nil {
+		f.Device = *wire.Device.value
+	}
+	return nil
+}
+
+// Zero in memory means the field was absent. A supplied count must
+// be an unsigned integer in the range where we store exact readings.
+type exactBytes uint64
+
+func (n *exactBytes) UnmarshalJSON(data []byte) error {
+	var count uint64
+	if err := json.Unmarshal(data, &count); err != nil {
+		return err
+	}
+	if *n != 0 || count < 1<<53 {
+		return fmt.Errorf("invalid or repeated exact byte count")
+	}
+	*n = exactBytes(count)
+	return nil
 }
 
 // OpenFiles is host-wide open-file usage (FR-008).
@@ -187,6 +227,11 @@ type KernelZone struct {
 
 // Sample is one observation (data-model.md Sample).
 type Sample struct {
+	// Private watch evidence is serialized only in the enclosing Record.
+	LossScopes     []LossScope `json:"-"`
+	recordInterval time.Duration
+	recordMaxGap   time.Duration
+
 	Time        time.Time    `json:"time"`
 	Boot        string       `json:"boot"`
 	Platform    string       `json:"platform"`

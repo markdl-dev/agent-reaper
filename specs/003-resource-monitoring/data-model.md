@@ -1,7 +1,9 @@
 # Data Model: Host Resource and Growth Monitoring (F03)
 
-All sizes are bytes, all ratios are 0–1 and all durations are seconds in JSON. Times are RFC 3339
-UTC. Names and paths are redacted and display-sanitized (FR-044).
+JSON uses bytes for sizes, 0–1 for ratios and seconds for durations. The only
+duration exception is `loss_max_gap_ns` in private sample history, which uses
+integer nanoseconds. Times are RFC 3339 UTC. Names and paths are redacted and
+display-sanitized (FR-044).
 
 ## Value
 
@@ -194,7 +196,8 @@ One JSON object per line:
 
 - `v`: 1;
 - `type`: `sample`;
-- `interval`;
+- `interval` (seconds, matching `state.interval` after rounding both to the nearest nanosecond);
+- optional `loss_max_gap_ns`, `loss_scopes` and `loss_claims` for [rapid loss](../005-disk-requests/data-model.md#rapid-loss);
 - `sample` (above);
 - `events[]`;
 - `state` (subject key → AlertState);

@@ -3,6 +3,16 @@
 [VERSION](VERSION) tracks the development source. The default Makefile build
 uses Git metadata for its version. The alpha entry covers source only.
 
+## 0.1.0-alpha.6 - 2026-12-31
+
+- `watch` reports losses above 2 GiB within 15 minutes at any free capacity.
+  Text and JSON alerts include swap changes, gaps and an unattributed estimate.
+- Watch gives each rapid loss alert an ID and checks for the complete
+  sample after a write error. This prevents missed and repeated alerts
+  when watchers alternate. Watch rejects duplicate filesystem keys.
+- Optional `[[monitor.loss]]` entries measure directory changes within the
+  sample budget. Reports keep overlapping counts separate.
+
 ## 0.1.0-alpha.5 - 2026-12-30
 
 - Incremental sweeps now flag parent directories that change during descent

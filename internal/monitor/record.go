@@ -1,12 +1,15 @@
 package monitor
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/markdl-dev/agent-reaper/internal/alert"
 	"github.com/markdl-dev/agent-reaper/internal/history"
@@ -17,6 +20,10 @@ const RecordVersion = 1
 
 // Record is one sample-series history line (data-model.md "History record").
 type Record struct {
+	LossClaims []LossClaim    `json:"loss_claims,omitempty"`
+	LossMaxGap *time.Duration `json:"loss_max_gap_ns,omitempty"`
+	LossScopes []LossScope    `json:"loss_scopes,omitempty"`
+
 	V        int           `json:"v"`
 	Type     string        `json:"type"`
 	Interval float64       `json:"interval"` // watch interval, seconds
@@ -24,6 +31,165 @@ type Record struct {
 	Sample   Sample        `json:"sample"`
 	Events   []alert.Event `json:"events"`
 	State    alert.State   `json:"state"`
+}
+
+// Use a non-pointer field so encoding/json calls UnmarshalJSON even for
+// null. Only an omitted field may leave value nil.
+type lossField[T any] struct {
+	value *T
+}
+
+func (f *lossField[T]) UnmarshalJSON(data []byte) error {
+	if f.value != nil {
+		return errors.New("repeated loss field")
+	}
+	if err := json.Unmarshal(data, &f.value); err != nil {
+		return err
+	}
+	if f.value == nil {
+		return errors.New("null loss field")
+	}
+	return nil
+}
+
+// encoding/json merges repeated objects and overwrites scalars. Check
+// decoded keys before that can combine evidence from different readings.
+// State subjects are map keys (case-sensitive paths), not struct fields.
+func checkRecordKeys(dec *json.Decoder, parent string) error {
+	token, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	switch token {
+	case json.Delim('{'):
+		seen := make(map[string]bool)
+		for dec.More() {
+			key, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			name := key.(string)
+			if parent != "subjects" {
+				// The two non-ASCII runes that fold to ASCII struct tags.
+				name = strings.ToLower(strings.ReplaceAll(name, "ſ", "s"))
+			}
+			if seen[name] {
+				return errors.New("repeated history field")
+			}
+			seen[name] = true
+			if err := checkRecordKeys(dec, name); err != nil {
+				return err
+			}
+		}
+	case json.Delim('['):
+		for dec.More() {
+			if err := checkRecordKeys(dec, ""); err != nil {
+				return err
+			}
+		}
+	default:
+		return nil
+	}
+	_, err = dec.Token()
+	return err
+}
+
+// encoding/json silently replaces malformed UTF-8 and isolated UTF-16
+// surrogates. Check the wire bytes before decoding keys or values.
+func validHistoryUnicode(data []byte) bool {
+	if !utf8.Valid(data) {
+		return false
+	}
+	for {
+		i := bytes.IndexByte(data, '\\')
+		if i < 0 {
+			return true
+		}
+		data = data[i+1:]
+		if len(data) == 0 {
+			return false
+		}
+		if data[0] != 'u' {
+			data = data[1:]
+			continue
+		}
+		if len(data) < 5 {
+			return false
+		}
+		n, err := strconv.ParseUint(string(data[1:5]), 16, 16)
+		if err != nil {
+			return false
+		}
+		data = data[5:]
+		if n < 0xd800 || n > 0xdfff {
+			continue
+		}
+		if n >= 0xdc00 || len(data) < 6 || !bytes.HasPrefix(data, []byte(`\u`)) {
+			return false
+		}
+		low, err := strconv.ParseUint(string(data[2:6]), 16, 16)
+		if err != nil || low < 0xdc00 || low > 0xdfff {
+			return false
+		}
+		data = data[6:]
+	}
+}
+
+func (r *Record) UnmarshalJSON(data []byte) error {
+	if !validHistoryUnicode(data) {
+		return errors.New("invalid history Unicode")
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := checkRecordKeys(dec, ""); err != nil {
+		return err
+	}
+	type plain Record
+	var wire struct {
+		plain
+		Claims lossField[[]LossClaim]   `json:"loss_claims"`
+		Gap    lossField[time.Duration] `json:"loss_max_gap_ns"`
+		Scopes lossField[[]LossScope]   `json:"loss_scopes"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	*r = Record(wire.plain)
+	r.LossMaxGap = wire.Gap.value
+	if wire.Claims.value != nil {
+		r.LossClaims = *wire.Claims.value
+	}
+	if wire.Scopes.value != nil {
+		r.LossScopes = *wire.Scopes.value
+	}
+	return nil
+}
+
+func (x *LossScope) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		Kind   lossField[string] `json:"kind"`
+		Stamp  lossField[string] `json:"stamp"`
+		Device lossField[uint64] `json:"device"`
+		Bytes  lossField[int64]  `json:"bytes"`
+		Gap    lossField[string] `json:"gap"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&wire); err != nil {
+		return err
+	}
+	if wire.Kind.value == nil {
+		return errors.New("missing loss scope kind")
+	}
+	switch {
+	case wire.Gap.value != nil && wire.Bytes.value == nil && wire.Device.value == nil && wire.Stamp.value == nil:
+		*x = LossScope{Kind: *wire.Kind.value, Gap: *wire.Gap.value}
+	case wire.Gap.value == nil && wire.Bytes.value != nil && wire.Device.value != nil && wire.Stamp.value != nil:
+		*x = LossScope{Kind: *wire.Kind.value, Stamp: *wire.Stamp.value, Device: *wire.Device.value, Bytes: wire.Bytes.value}
+	default:
+		return errors.New("invalid loss scope fields")
+	}
+	return nil
 }
 
 // HistoryView is what a reader learned from recorded history.
@@ -52,7 +218,24 @@ const growthLookback = 2160 * time.Hour
 // segment) from an opened store. Records dated after now are skipped and
 // counted (FR-027).
 func LoadHistory(st *history.Store, since, now time.Time) HistoryView {
-	v := loadHistory(st, since, since, now)
+	return loadHistoryFrom(st, since, since, now)
+}
+
+// The previous sample can need a peak a full loss window before its own time.
+const lossHistoryWindow = 2 * lossWindow
+
+// DiagnosticHistory validates the same sample segments as watch. The sample
+// time anchors both windows. The read time only sets the future cutoff.
+func DiagnosticHistory(st *history.Store, at time.Time, window time.Duration, now time.Time) HistoryView {
+	return loadHistoryFrom(st, sampleReadFrom(at, window), at.Add(-window), now)
+}
+
+func sampleReadFrom(at time.Time, window time.Duration) time.Time {
+	return at.Add(-max(window, lossHistoryWindow))
+}
+
+func loadHistoryFrom(st *history.Store, readFrom, since, now time.Time) HistoryView {
+	v := loadHistory(st, readFrom, since, now)
 	if v.Available && v.Latest == nil {
 		// No valid record in the read window (for example a crash just after
 		// the UTC day boundary left only a partial line): scan back at most one
@@ -82,7 +265,7 @@ func loadGrowth(st *history.Store, v HistoryView, since, now time.Time) HistoryV
 	v.InProgress = v.InProgress || lines.InProgress
 	for _, ln := range lines.Lines {
 		var r GrowthRecord
-		if err := json.Unmarshal(ln, &r); err != nil || !validGrowth(r, now) {
+		if !validHistoryUnicode(ln) || json.Unmarshal(ln, &r) != nil || !validGrowth(r, now) {
 			v.Skipped++
 			continue
 		}
@@ -95,11 +278,15 @@ func loadGrowth(st *history.Store, v HistoryView, since, now time.Time) HistoryV
 // loadHistory reads sample records from segments on or after readFrom's day
 // (plus the newest segment); samples on or after since feed derivation.
 func loadHistory(st *history.Store, readFrom, since, now time.Time) HistoryView {
-	v := HistoryView{Available: true}
 	lines, err := st.Read(history.SeriesSample, readFrom)
 	if err != nil {
 		return HistoryView{Reason: err.Error()}
 	}
+	return decodeSamples(lines, since, now)
+}
+
+func decodeSamples(lines history.Lines, since, now time.Time) HistoryView {
+	v := HistoryView{Available: true}
 	v.Damaged, v.InProgress, v.Refused = lines.Damaged, lines.InProgress, lines.Refused
 	if len(lines.Refused) > 0 {
 		// A segment failed its safety checks: history is not trusted (FR-028).
@@ -112,6 +299,11 @@ func loadHistory(st *history.Store, readFrom, since, now time.Time) HistoryView 
 			v.Skipped++
 			continue
 		}
+		r.Sample.recordInterval = r.State.Interval
+		if r.LossMaxGap != nil {
+			r.Sample.recordMaxGap = *r.LossMaxGap
+		}
+		r.Sample.LossScopes = r.LossScopes
 		recs = append(recs, r)
 	}
 	// Boot consistency (FR-027): in time order, a boot identity that was
@@ -154,13 +346,13 @@ const maxClearSamples = 10
 
 // validRecord checks the invariants of a recorded sample before it is
 // trusted (FR-027): version and type, consistent boot and time in sample and
-// state, a platform, a finite non-negative interval, a state map and valid
+// state, a platform, matching intervals, a state map and valid
 // value availabilities.
 func validRecord(r Record) bool {
 	if r.V != RecordVersion || r.Type != "sample" || r.Sample.Time.IsZero() || r.Sample.Platform == "" || r.Boot == "" ||
 		r.Boot != r.Sample.Boot || r.State.Boot != r.Boot || !r.State.Time.Equal(r.Sample.Time) ||
-		r.State.Subjects == nil || r.Interval < 0 || math.IsNaN(r.Interval) || math.IsInf(r.Interval, 0) ||
-		math.Abs(r.State.Interval.Seconds()-r.Interval) > 1e-6 || r.Interval < 10 || r.Interval > 3600 {
+		r.State.Subjects == nil || math.IsNaN(r.Interval) || r.Interval < 10 || r.Interval > 3600 ||
+		time.Duration(math.Round(r.Interval*float64(time.Second))) != r.State.Interval {
 		return false
 	}
 	for _, e := range r.Events {
@@ -178,7 +370,7 @@ func validRecord(r Record) bool {
 			}
 		}
 	}
-	return validMetrics(r.Sample)
+	return validLoss(r) && validMetrics(r.Sample)
 }
 
 // validEvent enforces the event schema (data-model.md AlertEvent): recorded
@@ -220,9 +412,25 @@ func rangeOf(name string) metricRange {
 	return nonNegative
 }
 
+// Keys identify targets, while several targets may share a device.
+// JSON replaces invalid UTF-8, which can collapse distinct keys on disk.
+func validFilesystemKeys(filesystems []Filesystem) bool {
+	seen := make(map[string]bool, len(filesystems))
+	for _, f := range filesystems {
+		if seen[f.Key] || !utf8.ValidString(f.Key) {
+			return false
+		}
+		seen[f.Key] = true
+	}
+	return true
+}
+
 // validMetrics type- and range-checks every host metric and the cross-field
 // invariants a real sample always satisfies.
 func validMetrics(s Sample) bool {
+	if !validFilesystemKeys(s.Filesystems) {
+		return false
+	}
 	for _, m := range s.Metrics() {
 		v := m.Value
 		switch v.Avail {
@@ -253,7 +461,13 @@ func validMetrics(s Sample) bool {
 		return false
 	}
 	for _, f := range s.Filesystems {
-		if !le(f.Free, f.Total) || !le(f.Available, f.Total) {
+		if !validExactBytes(f.Total, f.ExactTotal) || !validExactBytes(f.Available, f.ExactAvailable) {
+			return false
+		}
+		if f.ExactTotal != 0 && f.ExactAvailable > f.ExactTotal {
+			return false
+		}
+		if !le(f.Free, f.Total) || !le(f.Available, f.Total) || !le(f.Available, f.Free) {
 			return false
 		}
 	}
@@ -323,6 +537,10 @@ func validAgents(v *AgentView) bool {
 // OpenHistory opens history read-only for display; an absent directory is
 // reported as unavailable, not as an error.
 func OpenHistory(stateDir string, since, now time.Time) HistoryView {
+	return openHistory(stateDir, since, since, now)
+}
+
+func openHistory(stateDir string, readFrom, since, now time.Time) HistoryView {
 	st, err := history.Open(stateDir)
 	if errors.Is(err, history.ErrAbsent) {
 		return HistoryView{Reason: "no history recorded yet (history comes from `agent-reaper watch`)"}
@@ -338,7 +556,7 @@ func OpenHistory(stateDir string, since, now time.Time) HistoryView {
 	} else if len(bad) > 0 {
 		return HistoryView{Reason: "history segment failed its checks: " + bad[0], Refused: bad}
 	}
-	return LoadHistory(st, since, now)
+	return loadHistoryFrom(st, readFrom, since, now)
 }
 
 // LatestState returns the latest recorded alert state, or an empty state.
