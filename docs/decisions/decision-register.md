@@ -815,3 +815,71 @@ Limit the token to 13 MiB. Skip files the inode table cannot track. Revisit
 directory offsets and storage costs if name reads or sparse inode numbers
 regularly exhaust these limits. See the [contract](../../specs/005-disk-requests/contracts/cli.md#increment-f)
 and [fixture evidence](../../specs/005-disk-requests/verification.md).
+
+## DR-029. Watch reports rapid disk loss
+
+2026-12-31. The owner requested an independent #43 increment for drops
+above 2 GiB within 15 minutes at any capacity. The sampling limits and
+accounting rule are delegated choices pending review.
+
+Under the watch lock, compare each device with its highest fresh reading.
+A fixed baseline misses a rise inside the window. At the owner's request,
+store each sample's effective `max_gap` without an active marker. Suppress
+a repeat only when the previous drop qualifies under both its recorded
+setting and the current one. A looser setting alone could turn a stale
+reading into a crossing that never fired. A tighter setting can break
+continuity with an earlier alert.
+
+2027-01-01. The owner requested unique alert identities across watchers.
+For G, reserve each alert with a random ID and device in the existing
+sample line. A timestamp can identify another writer's sample, and a
+local retry can outlive its baseline. Instead, on append error, reopen
+sample history read-only while holding the lock. Return alerts only
+for an exact, validated readback. This costs an extra read on a failed
+crossing and adds no files or services. Keep the error and skip pruning.
+
+The claim covers the recorder's return to watch. A failed readback,
+crash or output failure can lose an alert. Revisit if consumers need
+acknowledgements or durable replay. Focused synthetic tests passed
+locally. Independent review and CI remain open.
+
+Keep `loss_max_gap_ns` in integer nanoseconds so restarts recover the exact
+policy limit. This is the only duration exception in private sample history.
+Round the watch interval in seconds to the nearest nanosecond on read.
+Truncation can mark a sample stale at exactly twice the interval.
+
+Keep this signal separate from pressure tiers so it cannot close an
+incident or trigger contact.
+
+A mount can change between two path lookups. Read capacity and device
+number through one descriptor to keep both readings on the same volume.
+Requiring a directory would break existing file targets and refusing
+links would exclude symlinked homes. Linux uses `O_PATH`. macOS opens
+directories for search only. For a regular file, macOS opens its resolved
+parent and checks the file's type, inode and device relative to that
+descriptor. The devices must match. This avoids opening a device if it
+replaces the file during lookup.
+
+When the pressure window is shorter than 30 minutes, watch reads sample
+history separately under the lock. The extra 15 minutes let it check the
+previous sample's peak. Only the last 15 minutes feed the current loss
+comparison. The extra read leaves pressure and swap evaluation unchanged.
+`status` and `doctor` check the same sample segments for damage so they
+can explain why recording stopped, even across midnight UTC.
+
+Describe a rise as temporary or sustained only when intermediate readings support
+that conclusion. Two endpoints alone cannot show how long it lasted.
+
+The growth schedule allows at most one walk per hour. Operators can
+select up to eight small directories for paired measurements instead.
+They share 2,048 entries and 250 ms within the host sample budget.
+Only complete totals and opaque identities enter comparisons. One
+timeout stops these walks for the session to bound stalled workers.
+No paths or file names enter the new records.
+
+Counting only the largest positive allocation change can understate
+growth across separate trees. Summing them can count nested trees twice.
+Host swap use cannot establish disk allocation on a particular volume.
+Revisit the estimate if independent extent or writer evidence becomes
+available. See the [contract](../../specs/005-disk-requests/contracts/cli.md#increment-g)
+and [fixture results](../../specs/005-disk-requests/verification.md).

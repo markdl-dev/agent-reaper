@@ -11,8 +11,13 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"github.com/markdl-dev/agent-reaper/internal/history"
 	"github.com/markdl-dev/agent-reaper/internal/monitor"
+	"github.com/markdl-dev/agent-reaper/internal/policy"
+	"github.com/markdl-dev/agent-reaper/internal/state"
 )
 
 func snapshotTree(t *testing.T, root string) string {
@@ -93,6 +98,71 @@ func TestDoctorMonitorChecks(t *testing.T) {
 	if c := m["monitor-history"]; c.Status != Unavailable || !strings.Contains(c.Reason, "symbolic") {
 		t.Fatalf("symlinked history = %+v", c)
 	}
+}
+
+func TestLossHistoryDamageAcrossMidnight(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// Advance the synthetic clock to 00:20 UTC.
+		midnight := time.Now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+		time.Sleep(time.Until(midnight.Add(20 * time.Minute)))
+		now := time.Now().UTC()
+		sd, err := state.Open(filepath.Join(t.TempDir(), "state"), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := policy.Default()
+		p.Monitor.RateWindow, p.Monitor.Persistence, p.Monitor.MaxGap = 5*time.Minute, 5*time.Minute, 5*time.Minute
+		r := monitor.Recorder{Dir: sd, Params: monitor.Params(p), Window: monitor.HistoryWindow(p),
+			Interval: time.Minute, Retention: 48 * time.Hour, Cap: 64 << 20}
+		s := monitorSample()
+		s.Boot = "fixture"
+		eval := func(s monitor.Sample, h monitor.HistoryView) monitor.View {
+			return monitor.Evaluate(p, s, h, r.Interval)
+		}
+		previous := now.Add(-25 * time.Minute)
+		for _, at := range []time.Time{previous, now.Add(-5 * time.Minute)} {
+			s.Time = at
+			if res := r.Record(s, eval); !res.Recorded {
+				t.Fatal(res.Reason)
+			}
+		}
+		// Damage yesterday's segment after today's valid record is in place.
+		path := filepath.Join(sd.Path, history.DirName, "s-"+previous.Format("20060102")+"-0001.jsonl")
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.WriteString("{broken}\n")
+		if closeErr := f.Close(); err != nil || closeErr != nil {
+			t.Fatal(err, closeErr)
+		}
+		before := snapshotTree(t, sd.Path)
+		s.Time = now
+		if res := r.Record(s, eval); res.Recorded || !strings.Contains(res.Reason, "1 damaged or invalid") {
+			t.Errorf("watch recorded=%v reason=%q", res.Recorded, res.Reason)
+		}
+		c := monitor.HostCollector{Budget: time.Second, Src: monitor.Sources{
+			GOOS: "linux", Now: time.Now, CPUs: func() int { return 1 },
+			ReadFile: func(string) ([]byte, error) { return nil, fs.ErrNotExist },
+			Sleep:    func(context.Context, time.Duration) error { return nil },
+		}}
+		h := monitor.Status(t.Context(), p, &c, sd.Path).History
+		if !h.Available || h.Damaged+h.Skipped != 1 || len(h.Samples) != 1 || !h.Samples[0].Time.Equal(now.Add(-5*time.Minute)) {
+			t.Errorf("status history = %+v", h)
+		}
+		var status, reason string
+		monitorCapabilities(t.Context(), Probes{HistoryWindow: r.Window}, func(name, value, why string) {
+			if name == "monitor-history" {
+				status, reason = value, why
+			}
+		}, sd.Path)
+		if status != Unavailable || !strings.Contains(reason, "1 damaged or invalid") {
+			t.Errorf("doctor monitor-history = %q %q", status, reason)
+		}
+		if snapshotTree(t, sd.Path) != before {
+			t.Fatal("refused recording or diagnostics changed history")
+		}
+	})
 }
 
 func TestDoctorMonitorAllAvailable(t *testing.T) {

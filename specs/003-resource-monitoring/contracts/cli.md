@@ -120,3 +120,14 @@ Each check line reports `available`, `partial` or `unavailable`, with a reason.
   the root is inspected (lstat); nothing is walked and the path is not printed.
 - `monitor-probe`: `configured <address> (timeout <t>); not contacted by doctor`, or
   `not configured (no network access)`. The probe is never contacted.
+
+## Rapid loss alerts
+
+See the [G watch contract](../../005-disk-requests/contracts/cli.md#increment-g)
+for optional `rapid_loss_alerts` and `rapid_loss_gaps` on watch lines.
+A verified crossing can include alerts with `recorded: false` after
+a sample write error. Each JSON alert includes its own `alert_id`.
+For counts of 2^53 bytes or more, each entry in `sample.filesystems`
+includes `exact_total_bytes` for capacity or `exact_available_bytes` for
+available space, or both. Use an integer decoder.
+The rolling comparison runs independently of threshold transitions.

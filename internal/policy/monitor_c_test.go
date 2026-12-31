@@ -230,3 +230,34 @@ func TestGrowthIntervalWithinRetention(t *testing.T) {
 		}
 	}
 }
+
+func TestLossPolicy(t *testing.T) {
+	const src = "[[monitor.loss]]\npath='~/private-marker'\nkind='build'\n"
+	p := mustParse(t, "version = 1\n"+src)
+	p.ExpandHome("/fixture")
+	if p.Monitor.Loss[0].Path != "/fixture/private-marker" || strings.Contains(strings.Join(p.Monitor.NonDefault(), " "), "private-marker") {
+		t.Fatal("scope expansion or disclosure")
+	}
+	for _, bad := range []string{strings.Repeat(src, 9), strings.Replace(src, "build", "untrusted", 1), strings.Replace(src, "~/", "../", 1)} {
+		if _, err := Parse([]byte("version = 1\n" + bad)); err == nil {
+			t.Fatal("accepted invalid loss scope")
+		}
+	}
+}
+
+func TestAmbiguousLossTargets(t *testing.T) {
+	const target = "[[monitor.loss]]\npath='/fixture/a'\nkind='build'\n"
+	for _, src := range []string{
+		target + "PATH='/fixture/b'",
+		target + "KiNd='cache'",
+		target + "'Kind'='cache'",
+		target + "[[monitor.LOSS]]\npath='/fixture/b'\nkind='cache'",
+		target + "[[Monitor.loss]]\npath='/fixture/b'\nkind='cache'",
+		"monitor.loss=[{path='/fixture/a',Path='/fixture/b',kind='build'}]",
+	} {
+		if p, err := Parse([]byte("version=1\n" + src)); err == nil || p != nil {
+			t.Errorf("accepted ambiguous target %q", src)
+		}
+	}
+	mustParse(t, "version=1\n"+target+"[[monitor.loss]]\nPATH='/fixture/b'\nKIND='cache'")
+}

@@ -97,8 +97,7 @@ func monitorCapabilities(ctx context.Context, pr Probes, add func(string, string
 			if window <= 0 {
 				window = 2 * time.Hour
 			}
-			// The same horizon watch reads, and the same future cutoff status uses.
-			v := monitor.LoadHistory(st, now.Add(-window), now)
+			v := monitor.DiagnosticHistory(st, now, window, now)
 			if !v.Available {
 				add("monitor-history", Unavailable, "history unreadable (watch will not record): "+v.Reason)
 				return

@@ -11,7 +11,7 @@
 >
 > The software is provided "AS IS" under Apache-2.0, without warranty.
 
-Source version [0.1.0-alpha.5](VERSION) · [Changelog](CHANGELOG.md).
+Source version [0.1.0-alpha.6](VERSION) · [Changelog](CHANGELOG.md).
 This version identifies the development source. No binary release has been tagged.
 
 Agent Reaper helps you inspect and clean up processes on hosts that run AI
@@ -166,7 +166,7 @@ integers. Leading zeros are allowed, so `--count 010` means ten checks.
 If you repeat a numeric, duration or `--pressure` flag, every value must
 be valid. The last value takes effect. Both triggers use current capacity. Pressure uses built-in
 F03 defaults without history or local policy overrides. The command stays in
-the foreground. `watch` is unchanged.
+the foreground. See [rapid loss](#rapid-loss) for watch sampling.
 
 Use `--review` with one explicit `--root` and a single scan. It cannot be
 combined with `--system` or repeated scans. After a complete scan, the
@@ -243,7 +243,8 @@ Both commands show:
 - compressed and wired memory;
 - swap and swap-out activity;
 - free space, fill rate and time-to-full of the filesystem holding your home directory, plus any
-  `[[monitor.filesystem]]` you add;
+  `[[monitor.filesystem]]` you add. Use a directory, a regular file or a
+  symbolic link to either. The collector reads no file contents.
 - host-wide open files;
 - on macOS, the in-use count of the 1 KiB kernel allocation zone and its hourly rate. This is an
   unverified upstream hypothesis, not a diagnosis, and it raises an alert only when you configure
@@ -274,6 +275,70 @@ read is `unavailable` with a reason, and never shows as `ok`. On Linux, macOS-on
   segment is inspected or removed. `doctor` reports this.
 - Nothing is reclaimed or restarted and no notification is sent. No network connection is made
   unless you configure the optional gateway probe below.
+
+### Rapid loss
+
+`watch` reports a drop of **more than 2 GiB** in available space within
+15 minutes, even with hundreds of GiB free. It compares each recorded
+sample with the highest fresh reading in that window. Exactly 15 minutes
+counts. Exactly 2 GiB does not. A reboot, stale gap or changed volume
+breaks the comparison. Keep the sample interval below 15 minutes.
+
+Read `RAPID LOSS` in the terminal or consume `rapid_loss_alerts` on each
+`watch --json` line. Check `rapid_loss_gaps` for missing baselines,
+failed filesystem readings and incomplete walks. Watch suppresses a repeat
+on the same device only if the previous drop qualifies under both the
+recorded and current `max_gap` settings. Older records without that setting
+can supply a baseline but cannot suppress an alert. Watch can alert again
+after the rolling drop falls to 2 GiB or less.
+
+Each JSON alert has a unique `alert_id`. If a write fails, watch keeps
+`recorded` false and shows the error. It can still report the drop if it
+reads back the exact, complete sample under the state lock. Another watcher
+can report a still-qualifying drop if the first write left no sample.
+
+A readable line can still be lost after a failed flush. If watch cannot
+verify the line or stops before printing, you may miss the alert. Check
+the write error even if an alert appears.
+
+Watch rejects a sample if two filesystem readings share a key. Different
+keys can still refer to the same device.
+
+Match the device number in the alert to the disk summary
+above it. The 15-minute comparison leaves the pressure alert window
+unchanged.
+
+Directory measurements are optional. Pick small output directories on a
+monitored volume. For example, add this entry to the policy file.
+
+```toml
+[[monitor.loss]]
+path = "~/example/build"
+kind = "build"
+```
+
+Use up to eight entries. Choose `directory`, `cache`, `build`, `emulator`,
+`project` or `agent`. The number in the report starts at 1 in policy order.
+Each sample shares at most 2,048 entries and 250 ms across those directories,
+within the remaining sample budget. If the host sample uses up that budget,
+`budget_exhausted` means watch will try again next time. A walk that times
+out reports `timeout`. Later samples report `disabled_after_timeout` until
+you restart watch. Narrow the scope before restarting.
+
+The report shows signed changes in host swap use and complete directory
+allocations. With intermediate readings, it can show whether a rise
+reversed or stayed above baseline through the alert. With only two
+readings, persistence is unknown. Check `gaps` for missing swap readings,
+failed walks and scopes that changed or disappeared between samples.
+Matching endpoints still give a signed change even when a gap leaves
+persistence unknown.
+
+A label describes the directory. An agent seen at both ends
+may have been idle. Neither identifies a writer. Since directories can
+overlap, the estimate subtracts only the largest increase from the loss,
+down to zero. Swap use has no known location and gets no credit. Recheck
+after work finishes to see what persists. See the [alert contract](specs/005-disk-requests/contracts/cli.md#increment-g)
+for gaps and private history fields.
 
 ### Growth targets
 

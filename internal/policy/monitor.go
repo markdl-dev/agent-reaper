@@ -39,6 +39,8 @@ type Monitor struct {
 	GrowthTimeout  time.Duration
 	Growers        int
 	Growth         []GrowthTarget
+	// Loss scopes are optional watch-only measurements at sample cadence.
+	Loss []LossTarget
 	// OpenClaw is the optional loopback health probe; nil means no probe and
 	// no network access at all (FR-033).
 	OpenClaw *OpenClaw
@@ -171,6 +173,21 @@ type fileFilesystem struct {
 	FillRateWarning   *int64  `toml:"fill_rate_warning"`
 }
 
+const MaxLossTargets = 8
+
+type LossTarget struct {
+	Path string `toml:"path"`
+	Kind string `toml:"kind"`
+}
+
+func ValidLossKind(k string) bool {
+	switch k {
+	case "directory", "cache", "build", "emulator", "project", "agent":
+		return true
+	}
+	return false
+}
+
 type fileGrowth struct {
 	Label    *string  `toml:"label"`
 	Path     *string  `toml:"path"`
@@ -184,25 +201,26 @@ type fileOpenClaw struct {
 }
 
 type fileMonitor struct {
-	Interval       *string          `toml:"interval"`
-	SampleBudget   *string          `toml:"sample_budget"`
-	Retention      *string          `toml:"retention"`
-	HistoryCapMiB  *int64           `toml:"history_cap_mib"`
-	RateWindow     *string          `toml:"rate_window"`
-	ClearSamples   *int             `toml:"clear_samples"`
-	RecoveryMargin *float64         `toml:"recovery_margin"`
-	Cooldown       *string          `toml:"cooldown"`
-	Persistence    *string          `toml:"persistence"`
-	MaxGap         *string          `toml:"max_gap"`
-	Top            *int             `toml:"top"`
-	FDCap          *int             `toml:"fd_cap"`
-	GrowthInterval *string          `toml:"growth_interval"`
-	GrowthTimeout  *string          `toml:"growth_timeout"`
-	Growers        *int             `toml:"growers"`
-	Thresholds     fileThresholds   `toml:"thresholds"`
-	Filesystem     []fileFilesystem `toml:"filesystem"`
-	Growth         []fileGrowth     `toml:"growth"`
-	OpenClaw       *fileOpenClaw    `toml:"openclaw"`
+	Interval       *string             `toml:"interval"`
+	SampleBudget   *string             `toml:"sample_budget"`
+	Retention      *string             `toml:"retention"`
+	HistoryCapMiB  *int64              `toml:"history_cap_mib"`
+	RateWindow     *string             `toml:"rate_window"`
+	ClearSamples   *int                `toml:"clear_samples"`
+	RecoveryMargin *float64            `toml:"recovery_margin"`
+	Cooldown       *string             `toml:"cooldown"`
+	Persistence    *string             `toml:"persistence"`
+	MaxGap         *string             `toml:"max_gap"`
+	Top            *int                `toml:"top"`
+	FDCap          *int                `toml:"fd_cap"`
+	GrowthInterval *string             `toml:"growth_interval"`
+	GrowthTimeout  *string             `toml:"growth_timeout"`
+	Growers        *int                `toml:"growers"`
+	Thresholds     fileThresholds      `toml:"thresholds"`
+	Filesystem     []fileFilesystem    `toml:"filesystem"`
+	Loss           []map[string]string `toml:"loss"`
+	Growth         []fileGrowth        `toml:"growth"`
+	OpenClaw       *fileOpenClaw       `toml:"openclaw"`
 }
 
 // monParser validates [monitor] values and records the non-default ones.
@@ -384,6 +402,37 @@ func (p *Policy) applyMonitor(f fileMonitor) error {
 			}
 		}
 		mp.nd = append(mp.nd, desc)
+	}
+	if len(f.Loss) > MaxLossTargets {
+		return errf("monitor.loss allows at most %d targets", MaxLossTargets)
+	}
+	// Preserve TOML spellings until each target has exactly one path and
+	// one kind. Struct decoding folds case and can overwrite either field.
+	for i, fields := range f.Loss {
+		what := fmt.Sprintf("monitor.loss[%d]", i+1)
+		var g LossTarget
+		for key, value := range fields {
+			switch {
+			case strings.EqualFold(key, "path"):
+				g.Path = value
+			case strings.EqualFold(key, "kind"):
+				g.Kind = value
+			default:
+				return errf("%s: unknown setting", what)
+			}
+		}
+		if len(fields) != 2 || g.Path == "" || g.Kind == "" {
+			return errf("%s: expected exactly one path and one kind", what)
+		}
+		if !ValidLossKind(g.Kind) {
+			return errf("%s: expected directory, cache, build, emulator, project or agent", what)
+		}
+		path, err := monitorPath(g.Path, what)
+		if err != nil {
+			return err
+		}
+		m.Loss = append(m.Loss, LossTarget{Path: path, Kind: g.Kind})
+		mp.nd = append(mp.nd, what+"="+g.Kind)
 	}
 	labels := map[string]bool{}
 	for i, fg := range f.Growth {

@@ -27,7 +27,7 @@
 
 ## Phase 6 — Polish
 
-- [ ] T011 Verify SC-001–003 on merged main, update README.md and record aggregate evidence in specs/005-disk-requests/verification.md (FR-001–010).
+- [ ] T011 Verify SC-001–006 on merged main, update README.md and record aggregate evidence in specs/005-disk-requests/verification.md (FR-001–020).
 
 ## Dependencies and execution order
 
@@ -66,3 +66,13 @@ Independent review, exact-head CI and integrated acceptance remain pending.
 
 Run in order. Accept F independently on SC-005, review and exact-head CI.
 Rollback and aggregate D follow plan.md. C and E gates remain open.
+
+## Phase 10, G on main 4a705ed after F
+
+- [x] T023 [US1] Test then implement rolling comparisons and recorded deduplication in internal/monitor (FR-018).
+- [x] T024 [US1] Test bounded private scope sampling and signed evidence with partial and overlapping roots in internal/policy, internal/hygiene, internal/cli and internal/monitor (FR-019–020).
+- [x] T025 [US1] Test then expose watch text and JSON alerts in internal/report (FR-018–020).
+- [ ] T026 [US1] Update VERSION, README.md, CHANGELOG.md, decision register and feature docs. Record SC-006 and project gates in verification.md (FR-018–020).
+
+Run in order. G needs no C provider. Revert G and its policy settings
+independently. Require review and exact-head CI. Include SC-006 in D/T011.

@@ -117,6 +117,7 @@ func runWatch(o *options, stdout, stderr io.Writer) int {
 		hv := monitor.OpenHistory(sd.Path, now.Add(-monitor.HistoryWindow(pol)), now)
 		growth.Start(ctx, monitor.LastMeasured(hv.Growth))
 	}
+	var sampler lossSampler
 	start := time.Now()
 	for n := 0; o.count == 0 || n < o.count; n++ {
 		if n > 0 {
@@ -135,9 +136,9 @@ func runWatch(o *options, stdout, stderr io.Writer) int {
 		if ctx.Err() != nil {
 			return ExitOK
 		}
-		v := watchOnce(ctx, pol, c, rec, sd, interval, growth)
+		v := watchOnce(ctx, pol, c, rec, sd, interval, growth, &sampler)
 		interrupted := ctx.Err() != nil
-		if interrupted && !v.Recorded {
+		if interrupted && !v.Recorded && len(v.LossAlerts) == 0 {
 			return ExitOK // interrupted mid-sample: nothing was written, nothing to show
 		}
 		var werr error
@@ -157,8 +158,10 @@ func runWatch(o *options, stdout, stderr io.Writer) int {
 	return ExitOK
 }
 
-func watchOnce(ctx context.Context, pol *policy.Policy, c *monitor.HostCollector, rec *monitor.Recorder, sd *state.Dir, interval time.Duration, growth *monitor.GrowthRunner) monitor.View {
-	s := c.Collect(ctx)
+func watchOnce(ctx context.Context, pol *policy.Policy, c *monitor.HostCollector, rec *monitor.Recorder, sd *state.Dir, interval time.Duration, growth *monitor.GrowthRunner, sampler *lossSampler) monitor.View {
+	s := c.CollectWithLoss(ctx, func(remaining time.Duration) []monitor.LossScope {
+		return sampler.collect(ctx, pol.Monitor.Loss, remaining)
+	})
 	hv := monitor.OpenHistory(sd.Path, s.Time.Add(-monitor.HistoryWindow(pol)), time.Now().UTC()) // read-time cutoff
 	v := monitor.Evaluate(pol, s, hv, interval)
 	if ctx.Err() != nil {
@@ -174,9 +177,51 @@ func watchOnce(ctx context.Context, pol *policy.Policy, c *monitor.HostCollector
 	if growth != nil && res.GrowthRecorded < len(measured) {
 		growth.Requeue(measured[res.GrowthRecorded:]) // recorded with a later sample
 	}
+	return watchResult(v, res)
+}
+
+func watchResult(v monitor.View, res monitor.RecordResult) monitor.View {
 	if res.Recorded && res.View != nil {
 		v = *res.View // evaluated from the history re-read under the lock
+	} else {
+		v.LossAlerts = res.VisibleLoss
 	}
 	v.Recorded, v.RecordReason, v.CapUnmet, v.GrowthRecorded = res.Recorded, res.Reason, res.Prune.CapUnmet, res.GrowthRecorded
 	return v
+}
+
+// A timeout may leave one syscall blocked. Do not start another sweep
+// during this watch session once the worker misses its deadline.
+type lossSampler struct{ stopped bool }
+
+func (l *lossSampler) collect(ctx context.Context, targets []policy.LossTarget, remaining time.Duration) []monitor.LossScope {
+	if len(targets) == 0 {
+		return nil
+	}
+	out := make([]monitor.LossScope, len(targets))
+	gaps := func(reason string) []monitor.LossScope {
+		for i, t := range targets {
+			out[i] = monitor.LossScope{Kind: t.Kind, Gap: reason}
+		}
+		return out
+	}
+	if l.stopped {
+		return gaps("disabled_after_timeout")
+	}
+	if remaining <= 0 {
+		return gaps("budget_exhausted")
+	}
+	roots := make([]string, len(targets))
+	for i, t := range targets {
+		roots[i] = t.Path
+	}
+	snap := hygiene.Sweep(ctx, roots, hygiene.Limits{Entries: 2048, Depth: 16, Budget: min(remaining, 250*time.Millisecond)})
+	if snap.TimedOut {
+		l.stopped = true
+		return gaps("timeout")
+	}
+	for i, r := range snap.Roots {
+		out[i] = r.LossScope(targets[i])
+	}
+	return out
 }

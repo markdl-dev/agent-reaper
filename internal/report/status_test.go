@@ -51,9 +51,15 @@ func TestEventsIncludeCurrentTransitionsWhenRecorded(t *testing.T) {
 		t.Fatalf("recorded events = %+v cap_unmet=%v", d.Events, d.CapUnmet)
 	}
 	b.Reset()
-	WriteStatusJSON(&b, view(false), "")
-	d = StatusJSON{}
-	json.Unmarshal(b.Bytes(), &d)
+	if err := WriteStatusJSON(&b, view(false), ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.Type != "" || d.CapUnmet {
+		t.Fatalf("status retained watch fields: type=%q cap_unmet=%v", d.Type, d.CapUnmet)
+	}
 	if len(d.Events) != 1 || d.Events[0].Subject != "load" {
 		t.Fatalf("status events = %+v", d.Events)
 	}
@@ -303,5 +309,126 @@ func TestRetainedAgentWarningAllStates(t *testing.T) {
 	_ = WriteStatusText(&b, v, "")
 	if !strings.Contains(b.String(), "agent:4:1: retained warning") || !strings.Contains(b.String(), "unknown (last warning)") {
 		t.Fatalf("retained warning with unavailable view:\n%s", b.String())
+	}
+}
+
+func TestLossWatchReuse(t *testing.T) {
+	samples := []monitor.Filesystem{
+		{Total: monitor.Num(1 << 53), ExactTotal: 1 << 53, Available: monitor.Num(1 << 53), ExactAvailable: 1 << 53},
+		{Total: monitor.Num(1 << 53), ExactTotal: 1 << 53, Available: monitor.Num(1 << 52)},
+		{Total: monitor.Num(1 << 54), ExactTotal: 1 << 54, Available: monitor.Num(1 << 53), ExactAvailable: 1<<53 + 1},
+		{Total: monitor.Num(1 << 54), ExactTotal: 1 << 54, Available: monitor.Num(1 << 53), ExactAvailable: 1 << 53},
+		{Total: monitor.Num(1 << 52), Available: monitor.Num(1 << 51)},
+	}
+	var buf bytes.Buffer
+	v := view(true)
+	for _, f := range samples {
+		v.Sample.Filesystems = []monitor.Filesystem{f}
+		if err := WriteWatchJSON(&buf, v, ""); err != nil {
+			t.Fatal(err)
+		}
+		v.Sample.Time = v.Sample.Time.Add(time.Minute)
+	}
+	dec := json.NewDecoder(&buf)
+	var doc StatusJSON
+	for i, want := range samples {
+		if err := dec.Decode(&doc); err != nil {
+			t.Fatalf("sample %d: %v", i, err)
+		}
+		if len(doc.Sample.Filesystems) != 1 {
+			t.Fatalf("sample %d: %v", i, doc.Sample.Filesystems)
+		}
+		got := doc.Sample.Filesystems[0]
+		if got.ExactTotal != want.ExactTotal || got.ExactAvailable != want.ExactAvailable {
+			t.Fatalf("sample %d: exact counts (%d, %d), want (%d, %d)", i, got.ExactTotal, got.ExactAvailable, want.ExactTotal, want.ExactAvailable)
+		}
+	}
+}
+
+func TestLossWatchReuseAfterCrossing(t *testing.T) {
+	crossing := view(true)
+	crossing.LossAlerts = []monitor.LossReport{{Device: 4, Lost: 3 << 30}}
+	crossing.LossGaps = []string{"missing swap"}
+	clean := view(true)
+	clean.Sample.Time = crossing.Sample.Time.Add(time.Minute)
+	var buf bytes.Buffer
+	for _, v := range []monitor.View{crossing, clean} {
+		if err := WriteWatchJSON(&buf, v, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dec := json.NewDecoder(&buf)
+	var doc StatusJSON
+	if err := dec.Decode(&doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.LossAlerts) != 1 || doc.LossAlerts[0].Device != 4 ||
+		len(doc.LossGaps) != 1 || doc.LossGaps[0] != "missing swap" {
+		t.Fatalf("crossing alerts=%v gaps=%v", doc.LossAlerts, doc.LossGaps)
+	}
+	if err := dec.Decode(&doc); err != nil {
+		t.Fatal(err)
+	}
+	if !doc.Time.Equal(clean.Sample.Time) || len(doc.LossAlerts) != 0 || len(doc.LossGaps) != 0 {
+		t.Fatalf("next sample time=%v alerts=%v gaps=%v", doc.Time, doc.LossAlerts, doc.LossGaps)
+	}
+}
+
+func TestLossAlertOutput(t *testing.T) {
+	v := view(true)
+	v.LossAlerts = []monitor.LossReport{{Device: 4, Lost: 3000000000, Start: v.Sample.Time.Add(-time.Minute), End: v.Sample.Time, Unattributed: 42, Interpretation: "Scope 1 persistence is unknown.", Advice: "Recheck", Gaps: []string{"missing swap"}, Changes: []monitor.LossChange{{Scope: 1, Kind: "cache", Delta: 200}}}}
+	var b bytes.Buffer
+	if err := WriteWatchJSON(&b, v, ""); err != nil {
+		t.Fatal(err)
+	}
+	var doc StatusJSON
+	if err := json.Unmarshal(b.Bytes(), &doc); err != nil || len(doc.LossAlerts) != 1 || doc.LossAlerts[0].Unattributed != 42 ||
+		doc.LossAlerts[0].Interpretation != v.LossAlerts[0].Interpretation || strings.Count(b.String(), "\n") != 1 {
+		t.Fatal(b.String())
+	}
+	b.Reset()
+	if err := WriteWatchLine(&b, v, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"3000000000", "42", "Recheck", "Scope 1 persistence is unknown.", "missing swap", "cache", "200", "11:59:00", "12:00:00"} {
+		if !strings.Contains(b.String(), k) {
+			t.Fatal(b.String())
+		}
+	}
+}
+
+func TestLossRedactedDeviceSummary(t *testing.T) {
+	for _, key := range []string{"/fixture/api-key=[REDACTED]", "/fixture/api-key=fixture-secret"} {
+		v := view(true)
+		v.Sample.Filesystems = []monitor.Filesystem{{Key: key, Device: 9, FreeShare: monitor.Num(0.4)}}
+		v.LossAlerts = []monitor.LossReport{{Device: 9, Lost: 3 << 30}}
+		v.LossGaps = []string{"scope 1 (cache) incomplete"}
+		v.RecordReason = "authorization: private detail"
+		var b bytes.Buffer
+		if err := WriteWatchLine(&b, v, ""); err != nil {
+			t.Fatal(err)
+		}
+		line, _, _ := strings.Cut(b.String(), "\n")
+		if !strings.Contains(line, "disk /fixture/api-key=[REDACTED] (device 9) free") ||
+			!strings.Contains(line, "[rapid loss: scope 1 (cache) incomplete]") ||
+			strings.Contains(b.String(), "fixture-secret") || strings.Contains(b.String(), "private detail") {
+			t.Errorf("watch output: %s", b.String())
+		}
+	}
+}
+
+func TestLossDeviceSummary(t *testing.T) {
+	v := view(true)
+	v.Sample.Filesystems = []monitor.Filesystem{
+		{Key: "~", Device: 7, FreeShare: monitor.Num(0.4)},
+		{Key: "/fixture/home/data", Device: 9, FreeShare: monitor.Num(0.4)},
+	}
+	v.LossAlerts = []monitor.LossReport{{Device: 9, Lost: 3 << 30}}
+	var b bytes.Buffer
+	if err := WriteWatchLine(&b, v, "/fixture/home"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "disk ~/data (device 9)") || !strings.Contains(b.String(), "RAPID LOSS device 9") || strings.Contains(b.String(), "/fixture/home") {
+		t.Fatal(b.String())
 	}
 }

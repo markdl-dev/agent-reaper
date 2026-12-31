@@ -665,7 +665,8 @@ rate. Text and JSON carry the unverified-hypothesis label. No output recommends 
   measurement runs separately (FR-032). Metrics still pending at the budget are `unavailable` (reason: time budget), and the
   overrun is reported.
 - **FR-040**: JSON output MUST carry a schema version. Values are in base units: bytes, counts,
-  ratios between 0 and 1, and durations in seconds. Per-process CPU use is in cores (1.0 = one
+  ratios between 0 and 1, and durations in seconds. Only private sample history uses
+  integer nanoseconds for `loss_max_gap_ns`. Per-process CPU use is in cores (1.0 = one
   full core) and may exceed 1. Text output uses human units.
 - **FR-041**: Alert tiers and suggestions MUST NOT affect exit status. `status` exits 0 when it
   rendered. `watch` exits 0 when it completed its count or was interrupted. A busy lock is not an

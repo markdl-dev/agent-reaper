@@ -79,6 +79,13 @@ type group struct {
 // and the overrun is reported (FR-039). A failing source makes only its own
 // metrics unavailable (FR-011).
 func (c *HostCollector) Collect(ctx context.Context) Sample {
+	return c.CollectWithLoss(ctx, nil)
+}
+
+// CollectWithLoss gives watch the remaining sample budget before waiting
+// for the independently timed probe.
+func (c *HostCollector) CollectWithLoss(ctx context.Context, collect func(time.Duration) []LossScope) Sample {
+	began := time.Now()
 	src := c.Src
 	platform := src.GOOS
 	if src.GOARCH != "" {
@@ -94,7 +101,8 @@ func (c *HostCollector) Collect(ctx context.Context) Sample {
 		probed = make(chan ProbeResult, 1)
 		go func(ctx context.Context) { probed <- do(ctx, pc.URL, pc.Timeout) }(ctx)
 	}
-	groups := c.groups()
+	s.Filesystems = make([]Filesystem, len(c.Filesystems))
+	groups := c.groups(s.Filesystems)
 	ctx, cancel := context.WithTimeout(ctx, c.Budget)
 	defer cancel()
 	type result struct {
@@ -132,7 +140,6 @@ func (c *HostCollector) Collect(ctx context.Context) Sample {
 	c.mu.Unlock()
 	finished := make([]bool, len(groups))
 	parts := make([]Sample, len(groups))
-	s.Filesystems = make([]Filesystem, len(c.Filesystems))
 	accept := func(r result) {
 		// A group that returned only because the budget expired is not
 		// finished, whichever channel won the race (deterministic).
@@ -177,6 +184,19 @@ drain:
 		g.miss(&s, reasonBudget)
 	}
 	finishShares(&s)
+	if collect != nil {
+		s.LossScopes = collect(c.Budget - time.Since(began))
+		// A walk can hit its own limit while the host still has time.
+		if time.Since(began) >= c.Budget {
+			for _, scope := range s.LossScopes {
+				if scope.Gap != "disabled_after_timeout" {
+					s.Overrun = true
+					s.BudgetReasons = append(s.BudgetReasons, "loss directories")
+					break
+				}
+			}
+		}
+	}
 	if probed != nil {
 		r := <-probed // bounded by the probe's own timeout
 		s.Probe = &r
@@ -248,7 +268,7 @@ func missAll(vs ...*Value) func(string) {
 	}
 }
 
-func (c *HostCollector) groups() []group {
+func (c *HostCollector) groups(filesystems []Filesystem) []group {
 	src := c.Src
 	linux := src.GOOS == "linux"
 	gs := []group{
@@ -295,7 +315,17 @@ func (c *HostCollector) groups() []group {
 	}
 	// One budget group per filesystem: a hung mount (statfs that ignores
 	// cancellation) never costs the other filesystems their readings.
+	// Repeated keys would share an in-flight slot and make the first
+	// probe win by order. Leave every conflicting reading unavailable.
+	counts := make(map[string]int, len(c.Filesystems))
+	for _, t := range c.Filesystems {
+		counts[t.Key]++
+	}
 	for i, t := range c.Filesystems {
+		if counts[t.Key] > 1 {
+			filesystems[i] = fsMissing(t, "duplicate filesystem key")
+			continue
+		}
 		i, t := i, t
 		gs = append(gs, group{"filesystem:" + t.Key,
 			func(ctx context.Context, s *Sample) { s.Filesystems = []Filesystem{c.filesystem(t)} },
@@ -507,8 +537,19 @@ func (c *HostCollector) filesystem(t FSTarget) Filesystem {
 	if err != nil || fi.Total == 0 {
 		return fsMissing(t, reasonOr(err, "filesystem reports zero size"))
 	}
+	// Check before converting to float64, which can hide a one-byte
+	// discrepancy in Free on large volumes.
+	if fi.Avail > fi.Free || fi.Free > fi.Total {
+		return fsMissing(t, "invalid filesystem capacity")
+	}
 	f := fsMissing(t, "")
 	f.Device = fi.Dev
+	if fi.Total >= 1<<53 {
+		f.ExactTotal = exactBytes(fi.Total)
+	}
+	if fi.Avail >= 1<<53 {
+		f.ExactAvailable = exactBytes(fi.Avail)
+	}
 	f.Total, f.Free, f.Available = Num(float64(fi.Total)), Num(float64(fi.Free)), Num(float64(fi.Avail))
 	f.FreeShare = Num(float64(fi.Avail) / float64(fi.Total))
 	return f

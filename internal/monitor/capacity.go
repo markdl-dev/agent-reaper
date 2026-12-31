@@ -8,20 +8,47 @@ import (
 )
 
 func statfs(path string) (FSInfo, error) {
-	var fs unix.Statfs_t
-	if err := unix.Statfs(path, &fs); err != nil {
+	return readVolume(path, descriptorCapacity, unix.Fstat)
+}
+
+// Pin the filesystem across both reads even if the path changes mounts.
+func readVolume(path string, capacity func(int) (FSInfo, error), stat func(int, *unix.Stat_t) error) (FSInfo, error) {
+	var target unix.Stat_t
+	if err := unix.Stat(path, &target); err != nil {
 		return FSInfo{}, err
 	}
-	info, err := StatfsCapacity(fs)
+	switch target.Mode & unix.S_IFMT {
+	case unix.S_IFDIR, unix.S_IFREG:
+	default:
+		return FSInfo{}, errors.New("unsupported filesystem target")
+	}
+	fd, err := openVolume(path, target)
+	if err != nil {
+		return FSInfo{}, err
+	}
+	defer unix.Close(fd)
+	info, err := capacity(fd)
 	if err != nil {
 		return FSInfo{}, err
 	}
 	var st unix.Stat_t
-	if err := unix.Stat(path, &st); err != nil {
+	if err := stat(fd, &st); err != nil {
 		return FSInfo{}, err
+	}
+	// Linux O_PATH can also pin a special file swapped in after Stat.
+	if st.Mode&unix.S_IFMT != unix.S_IFDIR && st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return FSInfo{}, errors.New("filesystem target changed")
 	}
 	info.Dev = uint64(st.Dev)
 	return info, nil
+}
+
+func descriptorCapacity(fd int) (FSInfo, error) {
+	var fs unix.Statfs_t
+	if err := unix.Fstatfs(fd, &fs); err != nil {
+		return FSInfo{}, err
+	}
+	return StatfsCapacity(fs)
 }
 
 // StatfsCapacity converts block counts to bytes without looking up a path.

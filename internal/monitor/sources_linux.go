@@ -31,6 +31,10 @@ func DefaultSources() Sources {
 	}
 }
 
+func openVolume(path string, _ unix.Stat_t) (int, error) {
+	return unix.Open(path, unix.O_PATH|unix.O_CLOEXEC, 0)
+}
+
 func accountingUnit(fs unix.Statfs_t) uint64 {
 	// Linux counts fragments. Bsize describes preferred I/O size.
 	if fs.Frsize <= 0 {

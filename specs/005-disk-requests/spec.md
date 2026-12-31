@@ -134,3 +134,26 @@ SC-005 Resume a flat disposable tree beyond 100,000 files to exact pass
 totals. Bound metadata work on every call.
 Exercise one-entry turns, changed descendants, blocked and denied directories,
 links, mount changes and hostile input. Prove isolation and progress elsewhere.
+
+## Increment G for US1
+
+- FR-018 On each recorded watch sample compare available bytes with the
+  highest comparable reading in the preceding 15 minutes, including the
+  boundary. Report a fall strictly above 2 GiB even at healthy capacity.
+  Require continuous fresh same-boot volume evidence. Deduplicate aliases
+  and consecutive crossings across restarts. Re-arm below or at the limit.
+  Give each alert a unique ID. Across watchers, return the alert once
+  for a successful or verified visible crossing. Preserve the write error
+  and withhold alerts when the failed append cannot be verified.
+- FR-019 Show interval, loss, signed host swap use and complete allocated
+  directory changes. Distinguish potential transient use from retained
+  growth. Report build, emulator, project and agent correlations only with
+  evidence. State gaps, uncertainty, unattributed bytes and safe next steps.
+  Never add overlapping evidence or infer a writer from timing.
+- FR-020 Keep directory sampling bounded and opt-in. Use private watch
+  history, human watch output and structured alerts. No extra state,
+  dispatch, workload actions or changes to pressure tiers.
+
+SC-006 Synthetic traces cover byte and time boundaries, healthy disks,
+interior peaks, restart, recovery, stale or absent history, changed identity,
+overlap, incomplete sweeps, redaction and watch alert output.

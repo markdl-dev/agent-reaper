@@ -325,8 +325,7 @@ func TestEventsCarryThreshold(t *testing.T) {
 	}
 }
 
-// Review pass 1: the persisted interval is in seconds, like every other
-// duration in history records.
+// The persisted state interval uses seconds.
 func TestStateJSONIntervalSeconds(t *testing.T) {
 	st, _ := Evaluate(params(), State{}, []Observation{num("load", load, 2.5)}, Clock{Now: t0, Boot: "b1", Interval: 90 * time.Second})
 	b, err := json.Marshal(st)

@@ -200,3 +200,64 @@ a 500ms directory timeout. These tests use Go's test clock. The focused
 race command above passed on darwin/arm64.
 
 The full race suite, CI and independent review remain open.
+
+## G on 4a705ed, 2026-12-31
+
+SC-006 passed locally on darwin/arm64 with Go 1.25.7. The race tests
+in internal/monitor cover the strict 2 GiB threshold, the inclusive
+15-minute window, missing and stale history, volume changes, overlaps,
+partial walks and re-arming. The CLI and report race tests passed too.
+
+TestLossAmbiguousHistory and TestLossFilesystemDeviceField check that
+conflicting fields cannot supply evidence for an alert.
+
+Local formatting, vet, staticcheck v0.7.0 and builds for darwin/arm64,
+darwin/amd64 and linux/amd64 passed. Check the PR for full end-to-end
+results, independent review and exact-head CI. D/T011 still requires
+aggregate acceptance.
+
+TestLossDuplicateFilesystemKeys checks conflicting readings in both orders.
+The collector tests cover duplicate targets and invalid byte counts that
+round to the same floating-point value.
+
+### G recorder follow-up, 2027-01-01
+
+The staged implementation failed both synthetic cases in
+`TestLossDeliveryAcrossWatchers` under the race detector. Both watchers
+used a 30-minute history window and a shared disposable state directory.
+
+- A wrote a complete crossing at minute 1 but received an error. B recorded
+  a continuous 3 GiB drop each minute through minute 30. By minute 31,
+  A had lost the original baseline. The two watchers returned zero alerts.
+- A's failed append left no line. B recorded a 4 GiB drop at the same
+  time as A's attempted 3 GiB drop. A recorded another sample at minute 2.
+  The two watchers returned two alerts.
+
+After the change, each case returned one alert across both watchers.
+The first reported 3 GiB and the second reported 4 GiB. The failed
+append still returned an error and no recorded view.
+
+`TestLossFailureSequences` checks all 16 combinations of four failed
+writes with three devices. The fixture closes the write handle before
+returning the error. `TestLossClaimReadback` rejects a different ID,
+changed bytes, a tied timestamp and damaged history. `TestLossClaimIdentity`
+checks distinct IDs across devices and rearming. The interleaving tests
+cover recovery, gaps and policy changes. `TestLossRetryNeedsCurrentCrossing`
+checks the next reading after an absent write. `TestLossWatchVisibleWriteError`
+checks text and JSON with the write error still present.
+
+The focused local race run passed with the following command.
+
+```sh
+GOPROXY=off GOTOOLCHAIN=local GOCACHE=$PWD/.verify/cache GOTMPDIR=$PWD/.verify/tmp go test -race -count=1 ./internal/{alert,cli,doctor,monitor,policy,report} -run 'Loss|^TestRecorder|^TestConcurrentRecorders|StaleState|EmptyBootIsStale'
+```
+
+The recorder interleavings, failure matrix, readback and identity tests
+also passed three consecutive runs under `-race`. `gofmt -l` listed no
+changed Go files.
+
+These fixtures count alerts returned by the recorder. A failed readback
+can hide an alert if the sample later becomes visible. The tests do not
+prove durability after a failed flush or receipt by an output consumer.
+Earlier project gates above apply to the earlier candidate. Full gates,
+independent review and exact-head CI remain open for this revision.

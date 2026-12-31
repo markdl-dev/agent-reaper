@@ -211,3 +211,83 @@ report including local gaps. Global expiry or I/O timeout exits 1.
 A scan that exhausts the global budget can still emit partial results.
 Never reuse partial JSON. The CLI writes no checkpoint file and grants
 no authority to contact owners, remove files or close incidents.
+
+## Increment G
+
+A `watch` sample can print a `RAPID LOSS` block per monitored device.
+In JSON, consume each member of the optional `rapid_loss_alerts` array
+on the existing watch line. No new tier, transition, exit code,
+notification or request follows.
+
+A sample append error leaves `recorded` false and includes the reason.
+Watch can return the crossing alerts on that line only if it reads back
+the exact complete record with its alert IDs under the lock. Watch skips
+pruning on failure. An absent, ambiguous or unreadable write returns
+no alerts. If no sample landed, any watcher can report the next qualifying
+crossing. A claim cannot confirm a durable flush or successful output.
+
+Optional `rapid_loss_gaps`
+on any recorded line lists missing baselines and sampling failures.
+Read each line independently. An omitted array means that sample has
+no entries for that field.
+A failed filesystem reading appears even on the first sample or after
+a stale baseline.
+When an alert fires, the text summary shows the device number beside
+each readable disk key. Watch redacts each key separately so the device
+number and sampling gaps stay visible. Status never walks scopes or
+replays the alert.
+
+| Field | Meaning |
+|---|---|
+| `alert_id` | Random 128-bit ID for this device crossing, written as 32 lowercase hexadecimal digits |
+| `device`, `start`, `end`, `lost_bytes` | Device number, peak and current sample times, positive fall in available bytes |
+| `host_swap_used_delta_bytes` | Signed change in host swap use, null if either reading is missing |
+| `directory_changes` | Complete pairs with one-based `scope`, policy `kind` and signed `allocated_delta_bytes` |
+| `estimated_scope`, `unattributed_bytes` | Optional largest positive scope and remaining loss after its capped estimate |
+| `matching_agent_identities` | Count of sampled agents with matching PID, start time, executable hash and harness at both ends |
+| `gaps`, `interpretation`, `advice` | Missing evidence, limits on inference and operator checks |
+
+For host swap and each paired scope, `interpretation` describes a temporary
+rise if an intermediate reading exceeded baseline and the final reading
+returned to baseline or below. Growth persisted through the alert if every
+reading after baseline stayed above it. Both conclusions require at least
+one intermediate reading and a complete, comparable series. Otherwise
+persistence is unknown. Neither conclusion predicts future use.
+
+The alert lists each intermediate walk failure once per scope number,
+kind and reason in `gaps`, even if the scope disappeared before the alert.
+Eight positions, six kinds and four reasons allow at most 192 walk failures.
+The alert reports missing intermediate swap readings once. It flags scopes
+that disappear or appear only between endpoints. Watch compares successive
+kinds and checks identity and device across successive complete readings,
+even for scopes absent at both endpoints. Each reason appears once per
+scope number. For the first kind change at each position, the alert names
+the old and new kinds.
+Together these gaps add at most 41 entries, regardless of sample count.
+Matching complete endpoints still supply the signed change and estimate.
+
+Each optional `[[monitor.loss]]` requires a `path` (absolute or starting
+with `~/`, no parent traversal) and a `kind` of `directory`, `cache`, `build`,
+`emulator`, `project` or `agent`. Supply at most eight. Watch visits these
+in policy order after host collection, before waiting for the health probe.
+The probe has its own timeout. All scopes share 2,048 entries and at most
+250 ms of remaining sample time. The walker stops at depth 16 and reads
+no file contents. Scope gaps identify why a measurement is missing.
+
+- `budget_exhausted` skips this sample. Watch retries on the next sample.
+- `timeout` means the walk timed out. Watch stops walking for the session.
+- `disabled_after_timeout` marks later skips until watch restarts.
+- `incomplete` means the walk could not establish a complete total.
+
+If directory sampling uses up the host budget, watch reports a sample
+overrun. A walk can time out at 250 ms while the host still has time.
+In that case watch reports only the scope timeout. Once sampling is
+disabled, a host overrun leaves `loss directories` out of `budget_reasons`.
+
+Alert gaps distinguish baseline and current scope failures. When a scope
+changes kind, the alert names both kinds and reports any baseline failure
+under the original kind. If the operator removes a scope, the alert keeps
+its baseline failure even when the new list is empty. Neither case
+contributes an allocation estimate.
+Scope settings show only position and kind. The hourly growth series and
+manual sweep checkpoints stay separate.
