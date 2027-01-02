@@ -24,6 +24,7 @@ native Spec Kit directories are listed only after they exist.
 | F10 Remote and cloud monitoring providers | [#10](https://github.com/markdl-dev/agent-reaper/issues/10) | Not created | Planned | Not implemented |
 | F11 Distribution, operator docs and whole-product verification | [#11](https://github.com/markdl-dev/agent-reaper/issues/11) | Not created | Planned | Not implemented |
 | F12 Accountable disk requests | [#43](https://github.com/markdl-dev/agent-reaper/issues/43) | [005-disk-requests](../specs/005-disk-requests/) | Pressure preview, bounded inventory with optional resume, local review and rapid loss reports in development. Delivery depends on F05, F08 and F09, with F06 required for Git work. | Pending |
+| F13 Capacity reservations | [#48](https://github.com/markdl-dev/agent-reaper/issues/48) | [006-capacity-reservations](../specs/006-capacity-reservations/) | Report-only replay of competing sessions. No enforcement. | Pending |
 
 Open follow-ups remain for F01 title-rewrite evidence
 ([#13](https://github.com/markdl-dev/agent-reaper/issues/13)), stdout write errors

@@ -50,4 +50,5 @@ Each feature file has an H1 title, one paragraph, then four H2 sections in order
   A, B and C).
 - [Dashboard](./dashboard.md): `serve` with token login, the inventory, explanation, status
   and audit pages, AP-5 refusals, logout and interrupt stop (F04 increments A and B).
+- [Capacity simulation](./capacity.md): replay concurrent builds and check the state directory.
 - [Disk pressure preview](./disk-preview.md) covers read-only text and JSON reports and operator fallback (F12).
