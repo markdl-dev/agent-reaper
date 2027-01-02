@@ -12,10 +12,10 @@ import (
 	"github.com/markdl-dev/agent-reaper/internal/policy"
 	"github.com/markdl-dev/agent-reaper/internal/state"
 	"github.com/markdl-dev/agent-reaper/internal/timeline"
-	"golang.org/x/sys/unix"
 )
 
 func runTimeline(o *options, out, stderr io.Writer) int {
+	defer catchBrokenPipe()()
 	if o.cmd == "timeline-task" {
 		task, ok := timeline.ParentTask()
 		if !ok {
@@ -79,13 +79,20 @@ type timelineSession struct {
 	missed  bool
 }
 
-func (l *lossSampler) configure(sd *state.Dir, source string) {
+func (l *lossSampler) configure(sd *state.Dir, source string, bootID func() string) {
 	l.detail = true
-	l.session = &timelineSession{store: timeline.Store{Dir: sd}, tracker: timeline.Tracker{Source: source}}
-	var st unix.Stat_t
-	if unix.Lstat(sd.Path, &st) == nil {
-		l.exclude = []hygiene.FileID{{Device: uint64(st.Dev), Inode: st.Ino}}
+	l.session = &timelineSession{
+		store:   timeline.Store{Dir: sd},
+		tracker: timeline.Tracker{Source: source, BootID: bootID},
 	}
+}
+
+func (s *timelineSession) stateID() hygiene.FileID {
+	dev, ino, err := state.PrivateDirIdentity(s.store.Dir.Path)
+	if err != nil {
+		return hygiene.FileID{}
+	}
+	return hygiene.FileID{Device: dev, Inode: ino}
 }
 
 // Subsamples cover short-lived allocation between host samples. Only
@@ -117,7 +124,7 @@ func (l *lossSampler) record(ctx context.Context, v monitor.View, filesOnly bool
 			return &monitor.TimelineHealth{Status: "blocked"}
 		}
 	}
-	if s.boot == "" || len(l.exclude) == 0 {
+	if s.boot == "" || l.unsafeState {
 		s.missed = true
 		return &monitor.TimelineHealth{Status: "identity_unavailable"}
 	}
@@ -134,12 +141,16 @@ func (l *lossSampler) record(ctx context.Context, v monitor.View, filesOnly bool
 	done := make(chan *monitor.TimelineHealth, 1)
 	s.pending = done
 	go func() {
-		changed := s.tracker.Observe(bounded, &f, pass)
+		if s.stateID() == (hygiene.FileID{}) || filesOnly && !s.tracker.SameBoot(&f) {
+			done <- &monitor.TimelineHealth{Status: "identity_unavailable"}
+			return
+		}
 		if missed {
 			f.Gaps = append(f.Gaps, "sample_gap")
 		}
+		changed := s.tracker.Observe(bounded, &f, pass)
 		h := &monitor.TimelineHealth{Changes: len(f.Changes), Gaps: f.Gaps, Recovered: pass.Recovered, Status: "unchanged"}
-		if !filesOnly || changed {
+		if !filesOnly || missed || changed {
 			h.Status = s.store.Append(bounded, f)
 		}
 		done <- h

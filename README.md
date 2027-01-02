@@ -375,8 +375,8 @@ agent-reaper timeline --incident "$alert_id" --json
 ```
 
 Use the same `--state-dir` as watch. Queries never create it
-and have two seconds to read and print the report. Ordinary watch
-never opens the timeline.
+and have two seconds to read and print the report. A closed output
+pipe gives exit 1. Ordinary watch never opens the timeline.
 
 At the crossing and again after 5 and 15 minutes, compare allocated
 bytes with the start of the loss window. Retained growth is the positive
@@ -387,22 +387,26 @@ space change uses the crossing as its baseline. A missing comparable
 reading shows as unknown. If host readings are more than two minutes
 apart before the crossing, the allocation figures are partial and the
 incident has no file links. File samples alone cannot fill that gap.
-Never add scope or volume figures. Roots can overlap and APFS volumes
-can share storage.
+If several slots point to the same root, the report uses the first
+slot with comparable readings at both ends. Never add scope or volume
+figures. Roots can overlap and APFS volumes can share storage.
 
 Watch samples file metadata again roughly every two seconds between
 host readings when time permits. Each extra pass gets 100 ms. Watch
-with `--timeline` skips its state subtree. If that changes the coverage
-of a root, watch skips the allocation comparison across the switch in
-either direction. Neither mode reads workload file contents. A
-worktree with only protected entries excluded can supply a partial
-timeline baseline. Its ordinary rapid loss estimate stays incomplete.
+with `--timeline` checks which directory holds state before and after
+each walk. It skips that subtree and discards the walk if the directory
+changes mid-pass. A change in what watch excludes starts a new baseline
+for that root, including when you switch recording on or off.
+Neither mode reads workload file contents. A worktree with only
+protected entries excluded can supply a partial timeline baseline.
+Its ordinary rapid loss estimate stays incomplete.
 A restart starts a new file baseline. Stored readings remain queryable.
 Watch reports a recovered scope at the next host sample, even when
 the retry succeeded between samples. If only the visible part of a
 worktree recovers, its slot appears in `timeline.recovered_scopes`
-alone. A missing boot ID skips recording. The next recorded frame
-reports `sample_gap`.
+alone. If watch loses the boot ID or the recorder is still busy,
+the next recorded frame reports `sample_gap`. Watch starts a new
+file baseline and reports no disappearances across the gap.
 
 The timeline keeps the `temp` and `worktree` labels. Monitoring history
 records both as `directory` with distinct identity stamps. To revert to
@@ -429,10 +433,10 @@ eight entries in 4 KiB and supply a `root` object with `pid` and
 `start_us` to require an ancestor match. The worker cannot be its own
 root. Register the actual writer.
 
-Watch checks the process and any declared lineage on both sides of
-the descriptor read. A process that started after the file observation
-gets no link, even if it has the file open when watch checks. A writable
-handle on the same device and inode shows access. It cannot prove who
+Watch checks the boot ID, process and any declared lineage before and
+after reading the descriptors. A process that started after the file
+observation gets no link, even if it has the file open when watch checks.
+A writable handle on the same device and inode shows access. It cannot prove who
 issued the write. Missing or conflicting evidence leaves the writer
 unknown. Task IDs are claims.
 No contact, deletion or incident closure follows. Linux only reports
@@ -441,8 +445,9 @@ allocation and volume evidence.
 #### Storage and gaps
 
 The extra store is `<state>/timeline/events.db`. The binary includes
-SQLite. Watch checks every stored frame before pruning observations
-older than 24 hours. It keeps up to 4,096 frames or 3 MiB of payload,
+SQLite. The 1.5-second append budget includes state checks and locking.
+Watch checks every stored frame before pruning observations older
+than 24 hours. It keeps up to 4,096 frames or 3 MiB of payload,
 whichever fits. Allow 8 MiB for the database and another 8 MiB for
 a temporary copy of the previous image. SQLite has a 32 MiB heap limit.
 Go also holds the file images and decoded frames in memory.

@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/markdl-dev/agent-reaper/internal/hygiene"
 	"github.com/markdl-dev/agent-reaper/internal/monitor"
 	"github.com/markdl-dev/agent-reaper/internal/policy"
 	"github.com/markdl-dev/agent-reaper/internal/proc"
@@ -19,6 +21,8 @@ import (
 	"github.com/markdl-dev/agent-reaper/internal/state"
 	"github.com/markdl-dev/agent-reaper/internal/timeline"
 )
+
+func fixtureBootID() string { return "fixture" }
 
 func TestTimelineQueryDeadline(t *testing.T) {
 	for _, stage := range []string{"reader", "text", "json", "diagnostic"} {
@@ -44,7 +48,7 @@ func TestTimelineQueryDeadline(t *testing.T) {
 					if stage == "diagnostic" {
 						return nil, io.ErrUnexpectedEOF
 					}
-					return []timeline.Frame{{At: start}}, nil
+					return []timeline.Frame{{At: start, Boot: strings.Repeat("a", 32)}}, nil
 				}
 				done := make(chan int, 1)
 				go func() {
@@ -87,7 +91,7 @@ func TestTimelineWatchQuery(t *testing.T) {
 	p := policy.Default()
 	p.Monitor.Loss = []policy.LossTarget{{Path: root, Kind: "worktree"}}
 	sampler := lossSampler{}
-	sampler.configure(sd, "")
+	sampler.configure(sd, "", fixtureBootID)
 	dev := sampler.collect(t.Context(), p.Monitor.Loss, time.Second)[0].Device
 	now := time.Now().UTC().Add(-20 * time.Minute)
 	previewSources(t, now)
@@ -111,7 +115,7 @@ func TestTimelineWatchQuery(t *testing.T) {
 		}
 		if i == 4 {
 			sampler = lossSampler{}
-			sampler.configure(sd, "")
+			sampler.configure(sd, "", fixtureBootID)
 		}
 		v := watchOnce(context.Background(), p, &c, &r, sd, time.Minute, nil, &sampler)
 		if !v.Recorded || v.Timeline == nil || v.Timeline.Status != "recorded" {
@@ -168,7 +172,7 @@ func TestTimelineShortWrite(t *testing.T) {
 	}
 	targets := []policy.LossTarget{{Kind: "worktree", Path: root}}
 	var l lossSampler
-	l.configure(sd, "")
+	l.configure(sd, "", fixtureBootID)
 	v := monitor.View{Sample: monitor.Sample{Boot: "fixture", Time: time.Now().UTC().Add(-time.Minute)}}
 	if l.collect(t.Context(), targets, time.Second)[0].Gap != "incomplete" {
 		t.Fatal("G must retain protected gap")
@@ -249,7 +253,7 @@ func TestTimelineModeChange(t *testing.T) {
 		for i := range 2 {
 			sampler = lossSampler{}
 			if (i == 0) == startEnabled {
-				sampler.configure(sd, "")
+				sampler.configure(sd, "", fixtureBootID)
 			}
 			c.Src.Now = func() time.Time { return now.Add(time.Duration(i) * time.Minute) }
 			c.Src.Statfs = func(string) (monitor.FSInfo, error) {
@@ -287,7 +291,7 @@ func checkSubsampleRecovery(t *testing.T, protected bool) {
 		}
 	}
 	var l lossSampler
-	l.configure(sd, "")
+	l.configure(sd, "", fixtureBootID)
 	pending := make(chan walkResult, 1)
 	l.pending[0] = pending
 	now := time.Now().UTC().Add(-time.Minute)
@@ -345,7 +349,7 @@ func TestTimelineMissingBoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	var l lossSampler
-	l.configure(sd, "")
+	l.configure(sd, "", fixtureBootID)
 	at := time.Now().UTC()
 	for i, boot := range []string{"fixture", "", "fixture", "fixture"} {
 		l.collect(t.Context(), []policy.LossTarget{{Path: root, Kind: "build"}}, time.Second)
@@ -362,5 +366,148 @@ func TestTimelineMissingBoot(t *testing.T) {
 	rows, err := l.session.store.Read(t.Context())
 	if err != nil || len(rows) != 3 || !slices.Contains(rows[1].Gaps, "sample_gap") {
 		t.Fatal(rows, err)
+	}
+}
+
+func TestTimelineBrokenPipe(t *testing.T) {
+	if dir := os.Getenv("TEST_TIMELINE_PIPE_DIR"); dir != "" {
+		os.Exit(Main([]string{"timeline", "--state-dir", dir}, os.Stdout, os.Stderr))
+	}
+	sd, err := state.Open(sweepFixture(t)+"/state", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := timeline.NewFrame(monitor.Sample{Time: time.Now(), Boot: "fixture"}, nil)
+	if got := (timeline.Store{Dir: sd}).Append(t.Context(), f); got != "recorded" {
+		t.Fatal(got)
+	}
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	read.Close()
+	defer write.Close()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestTimelineBrokenPipe$")
+	cmd.Env = []string{"TEST_TIMELINE_PIPE_DIR=" + sd.Path}
+	cmd.Stdout = write
+	var diag bytes.Buffer
+	cmd.Stderr = &diag
+	if err := cmd.Run(); err == nil || cmd.ProcessState.ExitCode() != ExitRuntime || !strings.Contains(diag.String(), "timeline or incident unavailable") {
+		t.Fatal("closed stdout", err, diag.String())
+	}
+}
+
+func TestTimelineMissedObservation(t *testing.T) {
+	for _, reason := range []string{"missing_boot", "stale_subsample", "blocked"} {
+		t.Run(reason, func(t *testing.T) {
+			root := sweepFixture(t)
+			sd, err := state.Open(root+"/state", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var l lossSampler
+			l.configure(sd, "", fixtureBootID)
+			targets := []policy.LossTarget{{Kind: "build", Path: root}}
+			v := monitor.View{Sample: monitor.Sample{Boot: "fixture", Time: time.Now().UTC().Add(-time.Minute)}}
+			sample := func() *monitor.TimelineHealth {
+				l.collect(t.Context(), targets, time.Second)
+				return l.record(t.Context(), v, false)
+			}
+			if h := sample(); h.Status != "recorded" {
+				t.Fatal(h)
+			}
+			want := "identity_unavailable"
+			switch reason {
+			case "blocked":
+				want = "blocked"
+				l.session.pending = make(chan *monitor.TimelineHealth, 1)
+			case "missing_boot":
+				v.Sample.Boot = ""
+			case "stale_subsample":
+				l.session.tracker.BootID = func() string { return "different" }
+			}
+			if err := os.Rename(root+"/private-name", root+"-outside"); err != nil {
+				t.Fatal(err)
+			}
+			l.collect(t.Context(), targets, time.Second)
+			if h := l.record(t.Context(), v, reason == "stale_subsample"); h.Status != want {
+				t.Fatal(h)
+			}
+			if reason == "blocked" {
+				l.session.pending <- &monitor.TimelineHealth{}
+			}
+			l.session.tracker.BootID = fixtureBootID
+			v.Sample.Boot = "fixture"
+			l.collect(t.Context(), targets, time.Second)
+			v.Sample.Time = v.Sample.Time.Add(time.Second)
+			h := l.record(t.Context(), v, reason == "blocked")
+			if h.Status != "recorded" || h.Changes != 0 || !slices.Contains(h.Gaps, "baseline") || !slices.Contains(h.Gaps, "sample_gap") {
+				t.Fatal("compared across missed sample", h)
+			}
+			if err := os.Rename(root+"-outside", root+"/private-name"); err != nil {
+				t.Fatal(err)
+			}
+			v.Sample.Time = time.Now().UTC().Add(time.Minute)
+			if h := sample(); h.Status != "recorded" || h.Changes != 1 || slices.Contains(h.Gaps, "sample_gap") {
+				t.Fatal("did not resume comparisons", h)
+			}
+		})
+	}
+}
+
+func TestTimelineStateSwap(t *testing.T) {
+	for _, during := range []bool{false, true} {
+		root := sweepFixture(t)
+		sd, err := state.Open(root+"/state", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var l lossSampler
+		l.configure(sd, "", fixtureBootID)
+		targets := []policy.LossTarget{{Kind: "build", Path: root}}
+		v := monitor.View{Sample: monitor.Sample{Boot: "fixture", Time: time.Now().UTC().Add(-time.Minute)}}
+		first := l.collect(t.Context(), targets, time.Second)[0]
+		if first.Bytes == nil || l.record(t.Context(), v, false).Status != "recorded" {
+			t.Fatal("baseline")
+		}
+		swap := func() {
+			if err := os.Rename(sd.Path, root+"-old-state"); err != nil {
+				t.Error(err)
+				return
+			}
+			if err := os.Mkdir(sd.Path, 0700); err != nil {
+				t.Error(err)
+				return
+			}
+			if err := os.WriteFile(sd.Path+"/private", bytes.Repeat([]byte("x"), 16384), 0600); err != nil {
+				t.Error(err)
+			}
+		}
+		if during {
+			l.walk = func(ctx context.Context, path string, limit int, exclude []hygiene.FileID, detail bool) (hygiene.Inventory, map[hygiene.FileID]hygiene.FileObservation) {
+				swap()
+				return hygiene.WatchInventory(ctx, path, limit, exclude, detail)
+			}
+			if x := l.collect(t.Context(), targets, time.Second)[0]; x.Bytes != nil || l.pass.Scopes[0].Bytes != nil {
+				t.Fatal("kept walk across state swap")
+			}
+			if h := l.record(t.Context(), monitor.View{}, true); h.Status != "identity_unavailable" {
+				t.Fatal("recorded across state swap", h)
+			}
+			l.walk = nil
+		} else {
+			swap()
+		}
+		for i := range 2 {
+			x := l.collect(t.Context(), targets, time.Second)[0]
+			if x.Bytes == nil || *x.Bytes != *first.Bytes || x.Stamp == first.Stamp {
+				t.Fatal("replacement state counted or stale exclusion", x)
+			}
+			v.Sample.Time = v.Sample.Time.Add(time.Minute)
+			h := l.record(t.Context(), v, false)
+			if h.Status != "recorded" || h.Changes != 0 || slices.Contains(h.Gaps, "baseline") != (i == 0) || slices.Contains(h.Gaps, "sample_gap") != (during && i == 0) {
+				t.Fatal("recorder observed itself", h)
+			}
+		}
 	}
 }

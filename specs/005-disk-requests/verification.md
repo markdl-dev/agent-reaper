@@ -397,3 +397,46 @@ go test -race -count=1 ./internal/cli -run '^TestDisk(Sweep(Blocked|OutputCancel
 No live collector suite or Linux runtime tests ran. T031, fresh
 independent review, exact-head CI, amendment review and aggregate D
 acceptance remain open.
+
+## H review of 1bbe077, 2027-01-02
+
+The fixes are local changes on top of 1bbe077. Before the fixes, an
+append pruned invalid incident rows, a late capacity check left a lock
+and directory, and a query died on SIGPIPE. The watch fixtures counted
+replacement state, reported a disappearance after a missed pass and
+accepted a writable descriptor without reading the boot ID. The query
+fixture lost both usable aliases after the first timed out.
+
+The following regression checks passed after the fixes.
+
+- `TestTimelineRefusesInconsistentEvidence` rejected duplicate devices,
+  repeated crossings and IDs, missing volumes and host data in file-only
+  frames. Reads and expiry left the database byte-for-byte unchanged.
+- `TestTimelineAppendDeadline` cancelled a capacity check or let it run
+  for 1.6 seconds on a virtual clock. Neither case created a lock or
+  directory. `TestTimelineCancelBeforeCommit` stopped before the last
+  capacity check and preserved an expired row without creating a journal.
+- `TestTimelineMissedObservation` covered a missing boot ID, a stale
+  file-only boot ID and a blocked recorder. The next frame had a fresh
+  baseline and no disappearance. Moving the file back gave one change.
+- `TestTimelineStateSwap` replaced private state between walks and during
+  a walk. The replacement stayed out of the totals. Watch discarded the
+  interrupted walk and skipped the comparison across the change.
+- `TestTimelineWrite` supplied a missing or different boot ID before
+  or after inspecting a disposable writer. Both file changes remained
+  visible without a link. Matching boot IDs restored one link.
+- `TestTimelineAliasEndpoint` kept the second of three aliases after a
+  timeout in the first slot. `TestTimelineBrokenPipe` closed the read
+  end of a child query's stdout and observed exit 1.
+
+The focused H race commands above, including lint and the additional
+sweep tests, passed on darwin/arm64 with Go 1.25.7. Formatting,
+`git diff --check`, vet, Staticcheck v0.7.0, `make cross` and the
+Linux timeline test build passed. The runs used the existing task
+directory and cache, local toolchain, disabled module downloads,
+`GOMAXPROCS=3` and `GOFLAGS=-p=2`.
+
+An in-flight filesystem call can outlast cancellation. The tests did
+not run live collectors or execute the Linux binaries. T031 still needs
+full gates. Fresh independent review, exact-head CI, amendment approval
+and aggregate D acceptance remain open.

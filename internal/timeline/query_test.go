@@ -45,7 +45,7 @@ func TestTimelineIncident(t *testing.T) {
 	if v.Peak != 350 || v.Temporary != 200 || v.Retained != 50 {
 		t.Fatalf("%+v", v)
 	}
-	rows[4].Scopes[0].Bytes = nil
+	rows[4].Scopes[0] = Scope{Slot: 1, Kind: "temp", Gap: "timeout"}
 	rows[10].Boot = digest(123)
 	r, _ = Query(rows, id)
 	if r.Incidents[0].Fifteen.AvailableDelta != nil || !r.Incidents[0].Five.Partial {
@@ -186,10 +186,12 @@ func TestTimelineIncidentLimit(t *testing.T) {
 	at := time.Now().UTC()
 	base, older, latest := frame(at), frame(at.Add(time.Minute)), frame(at.Add(2*time.Minute))
 	for i := range 16 {
+		latest.Volumes = append(latest.Volumes, Volume{uint64(i + 1), digest(i), 100})
 		latest.Alerts = append(latest.Alerts, Crossing{digest(i), uint64(i + 1), at, 1})
 	}
 	for _, extra := range []bool{false, true} {
 		if extra {
+			older.Volumes = []Volume{{1, digest(0), 100}}
 			older.Alerts = []Crossing{{digest(16), 1, at, 1}}
 		}
 		r, err := Query([]Frame{base, older, latest}, "")
@@ -210,5 +212,29 @@ func TestTimelineFrameLimit(t *testing.T) {
 		if err != nil || len(r.Frames) != 100 || r.Truncated != (n > 100) || !r.Frames[0].At.Equal(rows[n-100].At) {
 			t.Fatal(err, len(r.Frames), r.Truncated)
 		}
+	}
+}
+
+func TestTimelineAliasEndpoint(t *testing.T) {
+	at := time.Now().UTC()
+	base, cross := frame(at), frame(at.Add(time.Minute))
+	id := digest(1)
+	base.Volumes = []Volume{{1, id, 4 << 30}}
+	cross.Volumes = []Volume{{1, id, 1 << 30}}
+	cross.Alerts = []Crossing{{id, 1, at, 3 << 30}}
+	before, after := int64(4096), int64(8192)
+	for slot := 1; slot <= 3; slot++ {
+		base.Scopes = append(base.Scopes, Scope{slot, "build", id, 1, &before, ""})
+		cross.Scopes = append(cross.Scopes, Scope{slot, "build", id, 1, &after, ""})
+	}
+	cross.Scopes[0] = Scope{Slot: 1, Kind: "build", Gap: "timeout"}
+	cross.Gaps = []string{"partial"}
+	r, err := Query([]Frame{base, cross}, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := r.Incidents[0].Initial
+	if !got.Partial || len(got.Scopes) != 1 || got.Scopes[0].Slot != 2 || got.Scopes[0].Retained != after-before {
+		t.Fatal("lost or repeated alias", got)
 	}
 }

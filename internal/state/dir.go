@@ -164,11 +164,22 @@ func (d *Dir) Join(name string) (string, error) {
 // CheckPrivateDirPath validates an existing directory path (Lstat: a symlink
 // is refused). A missing path returns an error wrapping fs.ErrNotExist.
 func CheckPrivateDirPath(path string) error {
+	_, _, err := PrivateDirIdentity(path)
+	return err
+}
+
+// PrivateDirIdentity returns the device and inode from the same lookup
+// that verified the directory's type, owner and mode.
+func PrivateDirIdentity(path string) (device, inode uint64, err error) {
 	fi, err := os.Lstat(path)
 	if err != nil {
-		return err
+		return 0, 0, err
 	}
-	return checkPrivate(fi, path, true)
+	if err := checkPrivate(fi, path, true); err != nil {
+		return 0, 0, err
+	}
+	st := fi.Sys().(*syscall.Stat_t)
+	return uint64(st.Dev), st.Ino, nil
 }
 
 // CheckPrivateOpenDir checks ownership and mode on the pinned directory.

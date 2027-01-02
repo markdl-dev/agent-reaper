@@ -28,6 +28,7 @@ type Pass struct {
 
 type Tracker struct {
 	Source   string
+	BootID   func() string
 	last     Pass
 	boot     string
 	tasks    []Evidence
@@ -135,6 +136,15 @@ func chain(t Task) []Process {
 	return nil
 }
 
+// SameBoot compares fresh host evidence with the frame's opaque boot ID.
+func (t *Tracker) SameBoot(f *Frame) bool {
+	if t.BootID == nil {
+		return false
+	}
+	boot := t.BootID()
+	return boot != "" && digest(boot) == f.Boot
+}
+
 func (t *Tracker) links(ctx context.Context, f *Frame) map[hygiene.FileID]int {
 	if t.Source == "" {
 		f.gap("no_task_source")
@@ -147,6 +157,13 @@ func (t *Tracker) links(ctx context.Context, f *Frame) map[hygiene.FileID]int {
 	}
 	links := map[hygiene.FileID]int{}
 	for _, task := range tasks {
+		if ctx.Err() != nil {
+			break
+		}
+		if !t.SameBoot(f) {
+			f.gap("identity_unverified")
+			continue
+		}
 		before := chain(task)
 		if len(before) == 0 {
 			f.gap("identity_unverified")
@@ -158,7 +175,7 @@ func (t *Tracker) links(ctx context.Context, f *Frame) map[hygiene.FileID]int {
 			f.gap("descriptor_gap")
 			continue
 		}
-		if !slices.Equal(before, chain(task)) {
+		if !slices.Equal(before, chain(task)) || !t.SameBoot(f) {
 			f.gap("identity_unverified")
 			continue
 		}
@@ -178,7 +195,7 @@ func (t *Tracker) links(ctx context.Context, f *Frame) map[hygiene.FileID]int {
 // Only comparable complete passes establish creation or disappearance.
 // Repeated observations across overlapping slots yield just one change.
 func (t *Tracker) Observe(ctx context.Context, f *Frame, p Pass) bool {
-	if t.boot != f.Boot {
+	if t.boot != f.Boot || slices.Contains(f.Gaps, "sample_gap") {
 		t.last = Pass{}
 		t.boot = f.Boot
 	}

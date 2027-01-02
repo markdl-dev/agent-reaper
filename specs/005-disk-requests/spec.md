@@ -166,7 +166,9 @@ write access to growing files, what persisted and where observation failed.
 - FR-021 Only explicit foreground watch may record the private local
   timeline. Bound work, records, age and disk use including sidecars.
   Validate all rows and their references before query or mutation.
-  Bind writes to checked descriptors.
+  Reject duplicate volume devices and crossings without a matching
+  host reading. Bind writes to checked descriptors. Start the
+  append deadline on entry and check cancellation before mutations.
   Refuse low space on either filesystem. Preserve G history compatibility,
   audit and defaults.
 - FR-022 Capture opaque task context and recheck same-user boot, process
@@ -176,16 +178,18 @@ write access to growing files, what persisted and where observation failed.
   cannot receive a link for an earlier observation. Keep timing-only and
   ambiguous writers unknown.
 - FR-023 Observe allocated bytes and changes in selected trees, including
-  temporary and build worktrees. Exclude self, deduplicate file identities
-  and never sum overlapping roots or shared volume readings. Show gaps
-  including missed samples.
+  temporary and build worktrees. Exclude the recorder itself and recheck
+  its state directory on each walk. Deduplicate file identities and never
+  sum overlapping roots or shared volume readings. Show gaps and start a
+  fresh file baseline after missed observations.
   Retry timed-out roots independently with a fixed worker ceiling.
   Report full and partial scope recoveries separately in host output.
 - FR-024 Show the G alert ID in text and JSON watch output. Support
   read-only text and JSON queries by ID. Give each query two seconds,
   including filesystem calls. Report observed
   peaks, temporary and retained growth and signed available space changes
-  at five and fifteen minutes. Report truncation only for omitted results.
+  at five and fifteen minutes. Deduplicate aliases after pairing comparable
+  readings. Report truncation only for omitted results.
   Check host continuity from the loss baseline through each horizon.
   No owner contact or incident closure.
 

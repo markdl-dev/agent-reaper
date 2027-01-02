@@ -305,8 +305,8 @@ watch output. Read private task declarations as described in the README.
 state. Take the ID from `alert_id=` on the text alert or
 `rapid_loss_alerts[].alert_id` in JSON. Both commands accept `--state-dir`.
 One two-second deadline covers state lookup, snapshot validation,
-incident selection and output. Query errors return 1. Diagnostics are
-generic and stop at the deadline.
+incident selection and output. Query errors, including a closed stdout
+pipe, return 1. Diagnostics are generic and stop at the deadline.
 Scope workers retry after return. Only old history can say
 `disabled_after_timeout`. A timeout affects one slot.
 
@@ -320,17 +320,23 @@ be a distinct ancestor of the worker.
 
 Frame `at` anchors host comparisons. Change `observed_at` records the
 start of the file metadata check, or pass completion for disappearance.
-Task `descriptor_at` records when the descriptor read finished. A task
-that started after the file observation gets no link. Watch reports
+Task `descriptor_at` records when the descriptor read finished. Watch
+checks the boot ID and lineage on both sides of the read. A missing
+or changed boot ID leaves the task unverified (`identity_unverified`).
+A task that started after the file observation gets no link. Watch reports
 `timing_unverified` for a match that fails this check.
 
 Watch includes `timeline.status`, a change count and optional gaps.
 `timeline.recovered_scopes` lists each resumed slot once at the next
 host sample. A worktree with only protected entries excluded can
 recover here while its ordinary rapid loss scope stays incomplete.
-Missing boot or state identity gives `identity_unavailable` and marks
-the next recorded frame with `sample_gap`. Failure does not change the
-result of a legacy append. Host samples carry the G claim when available.
+Watch checks state identity before and after each walk and discards
+the result if the directory changed. Missing state or boot identity,
+including a stale boot ID on a file-only pass, gives `identity_unavailable`.
+An outstanding recorder gives `blocked`. After either skip the next
+recorded frame carries `sample_gap` and starts a new file baseline.
+Timeline failures leave the history append result intact. Host samples
+carry the G claim when available.
 A file-only observation can record intermediate changes, task arrivals
 and exits, and changes in coverage. Query returns
 `confidence`, `frames`, `incidents` and `truncated`. Frame task references
@@ -348,5 +354,6 @@ do not count as host readings. A gap over two minutes through the
 crossing invalidates file references and marks all allocation readings
 partial. Available space uses the crossing as its baseline. After the
 crossing a different boot, volume key, capacity or gap over two minutes
-leaves recovery unknown. A missing scope endpoint means no growth
-estimate for that scope. Never infer pressure closure.
+leaves recovery unknown. A missing scope endpoint makes the reading
+partial. If another alias has comparable endpoints, use the first
+such slot once. Never infer pressure closure.

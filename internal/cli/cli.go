@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/audit"
@@ -557,6 +559,13 @@ func runBeforeDeadline(ctx context.Context, run func() bool) bool {
 	case <-ctx.Done():
 		return false
 	}
+}
+
+// Let writes to closed stdout return EPIPE so the command can exit 1.
+func catchBrokenPipe() func() {
+	brokenPipe := make(chan os.Signal, 1)
+	signal.Notify(brokenPipe, syscall.SIGPIPE)
+	return func() { signal.Stop(brokenPipe) }
 }
 
 func writeJSON(stdout, stderr io.Writer, v any) int {

@@ -136,7 +136,6 @@ func measure(rows []Frame, start, cross int, a Crossing, delay time.Duration) Re
 		if seen[s.ID] {
 			continue
 		}
-		seen[s.ID] = true
 		if s.Device != a.Device || s.Bytes == nil {
 			continue
 		}
@@ -145,6 +144,7 @@ func measure(rows []Frame, start, cross int, a Crossing, delay time.Duration) Re
 			r.Partial = true
 			continue
 		}
+		seen[s.ID] = true
 		peak := *s.Bytes
 		for j, f := range rows[start : end+1] {
 			if j > 0 && slices.Contains(f.Gaps, "baseline") {
@@ -216,7 +216,7 @@ func Query(rows []Frame, id string) (Report, error) {
 		"recovery":          "observed available space change, no cause or closure",
 	}, Incidents: []Incident{}}
 	for i, f := range rows {
-		if i > 0 && !f.At.After(rows[i-1].At) {
+		if !f.valid() || i > 0 && !f.At.After(rows[i-1].At) {
 			return Report{}, errStore
 		}
 	}

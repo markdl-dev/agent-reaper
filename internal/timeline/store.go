@@ -157,8 +157,8 @@ func (h *custody) close() {
 	h.dir.Close()
 }
 
-func (h *custody) unchanged() bool {
-	if !sameDir(h.dir) {
+func (h *custody) unchanged(ctx context.Context) bool {
+	if ctx.Err() != nil || !sameDir(h.dir) {
 		return false
 	}
 	if h.db == nil {
@@ -173,6 +173,9 @@ func (h *custody) unchanged() bool {
 	}
 	var buf [32 << 10]byte
 	for off := 0; off < len(h.data); off += len(buf) {
+		if ctx.Err() != nil {
+			return false
+		}
 		chunk := buf[:min(len(buf), len(h.data)-off)]
 		if _, err := h.db.ReadAt(chunk, int64(off)); err != nil || !bytes.Equal(chunk, h.data[off:off+len(chunk)]) {
 			return false
@@ -185,7 +188,7 @@ func (h *custody) unchanged() bool {
 // A leftover journal always stops both readers and writers for inspection.
 func (h *custody) commit(ctx context.Context, image []byte) bool {
 	const create = unix.O_WRONLY | unix.O_CREAT | unix.O_EXCL
-	if !h.unchanged() || ctx.Err() != nil {
+	if !h.unchanged(ctx) || ctx.Err() != nil {
 		return false
 	}
 	if h.db == nil {
@@ -194,13 +197,13 @@ func (h *custody) commit(ctx context.Context, image []byte) bool {
 			return false
 		}
 		h.db = db
-		if !attached(h.dir, db) || !sameDir(h.dir) || !entries(h.dir, database) {
+		if !attached(h.dir, db) || !sameDir(h.dir) || !entries(h.dir, database) || ctx.Err() != nil {
 			return false
 		}
 		_, err = db.Write(image)
 		return err == nil && db.Sync() == nil && h.dir.Sync() == nil && attached(h.dir, db) && sameDir(h.dir)
 	}
-	if !entries(h.dir, database) {
+	if !entries(h.dir, database) || ctx.Err() != nil {
 		return false
 	}
 	backup, err := openAt(h.dir, journal, create)
@@ -208,34 +211,42 @@ func (h *custody) commit(ctx context.Context, image []byte) bool {
 		return false
 	}
 	defer backup.Close()
-	if !attached(h.dir, backup) {
+	if !attached(h.dir, backup) || ctx.Err() != nil {
 		return false
 	}
 	if _, err = backup.Write(h.data); err != nil || backup.Sync() != nil || h.dir.Sync() != nil {
 		return false
 	}
-	if !entries(h.dir, database, journal) || !attached(h.dir, backup) || !h.unchanged() || ctx.Err() != nil {
+	if !entries(h.dir, database, journal) || !attached(h.dir, backup) || !h.unchanged(ctx) || ctx.Err() != nil {
 		return false
 	}
-	if _, err = h.db.WriteAt(image, 0); err != nil || h.db.Truncate(int64(len(image))) != nil || h.db.Sync() != nil {
+	if _, err = h.db.WriteAt(image, 0); err != nil || ctx.Err() != nil || h.db.Truncate(int64(len(image))) != nil || h.db.Sync() != nil {
 		return false
 	}
-	if !sameDir(h.dir) || !attached(h.dir, h.db) || !attached(h.dir, backup) {
+	if !sameDir(h.dir) || !attached(h.dir, h.db) || !attached(h.dir, backup) || ctx.Err() != nil {
 		return false
 	}
 	return unix.Unlinkat(int(h.dir.Fd()), journal, 0) == nil && h.dir.Sync() == nil
 }
 
 func (s Store) Append(parent context.Context, frame Frame) string {
+	ctx, cancel := context.WithTimeout(parent, 1500*time.Millisecond)
+	defer cancel()
+	if ctx.Err() != nil {
+		return "timeout"
+	}
 	if !s.safe() {
 		return "unavailable"
 	}
-	if parent.Err() != nil || !frame.valid() {
+	if !frame.valid() {
 		return "invalid"
 	}
 	data, err := json.Marshal(frame)
 	if err != nil || len(data) > maxFrame {
 		return "frame_limit"
+	}
+	if ctx.Err() != nil {
+		return "timeout"
 	}
 	root, err := os.OpenFile(s.Dir.Path, directoryFlags, 0)
 	if err != nil {
@@ -245,6 +256,11 @@ func (s Store) Append(parent context.Context, frame Frame) string {
 	if !s.hasSpace(root) {
 		return "low_disk"
 	}
+	// Lock can create the lock file. A slow capacity check must not
+	// start a write after the append budget has expired.
+	if ctx.Err() != nil {
+		return "timeout"
+	}
 	lock, err := s.Dir.Lock()
 	if err != nil {
 		return "busy"
@@ -253,14 +269,18 @@ func (s Store) Append(parent context.Context, frame Frame) string {
 	if !sameDir(root) {
 		return "unsafe_state"
 	}
-	ctx, cancel := context.WithTimeout(parent, 1500*time.Millisecond)
-	defer cancel()
+	if ctx.Err() != nil {
+		return "timeout"
+	}
 	if err := unix.Mkdirat(int(root.Fd()), "timeline", 0700); err != nil {
 		if err != unix.EEXIST {
 			return "unsafe_state"
 		}
 	} else if root.Sync() != nil {
 		return "write_failed"
+	}
+	if ctx.Err() != nil {
+		return "timeout"
 	}
 	h, err := inspect(root, true)
 	if err != nil {
@@ -270,6 +290,9 @@ func (s Store) Append(parent context.Context, frame Frame) string {
 	if !s.hasSpace(h.dir) {
 		return "low_disk"
 	}
+	if ctx.Err() != nil {
+		return "timeout"
+	}
 	_, image, err := h.process(ctx, frame.At, data, s.rows)
 	if err != nil {
 		return "unavailable"
@@ -277,11 +300,17 @@ func (s Store) Append(parent context.Context, frame Frame) string {
 	if s.beforeCommit != nil {
 		s.beforeCommit()
 	}
+	if ctx.Err() != nil {
+		return "timeout"
+	}
 	if !sameDir(root) {
 		return "unsafe_state"
 	}
 	if !s.hasSpace(h.dir) {
 		return "low_disk"
+	}
+	if ctx.Err() != nil {
+		return "timeout"
 	}
 	if !h.commit(ctx, image) {
 		return "write_failed"
@@ -311,7 +340,7 @@ func (s Store) Read(parent context.Context) ([]Frame, error) {
 		return nil, errStore
 	}
 	frames, _, err := h.process(ctx, time.Time{}, nil, 0)
-	if err != nil || !sameDir(root) || !h.unchanged() || !entries(h.dir, database) || ctx.Err() != nil {
+	if err != nil || !sameDir(root) || !h.unchanged(ctx) || !entries(h.dir, database) || ctx.Err() != nil {
 		return nil, errStore
 	}
 	return frames, nil

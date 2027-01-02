@@ -115,15 +115,23 @@ func (f Frame) valid() bool {
 	if f.At.UnixMicro() <= 0 || !opaque.MatchString(f.Boot) || len(f.Tasks) > 8 || len(f.Scopes) > 8 || len(f.Changes) > 64 || len(f.Gaps) > 16 || len(f.Volumes) > 64 || len(f.Alerts) > 64 {
 		return false
 	}
-	for _, v := range f.Volumes {
-		if v.Device == 0 || !opaque.MatchString(v.ID) {
-			return false
-		}
+	if f.FilesOnly && (len(f.Volumes) != 0 || len(f.Alerts) != 0) {
+		return false
 	}
-	for _, a := range f.Alerts {
-		if a.Device == 0 || !opaque.MatchString(a.ID) || a.Start.IsZero() || !a.Start.Before(f.At) || f.At.Sub(a.Start) > 15*time.Minute {
+	volumes := map[uint64]bool{}
+	for _, v := range f.Volumes {
+		if v.Device == 0 || volumes[v.Device] || !opaque.MatchString(v.ID) {
 			return false
 		}
+		volumes[v.Device] = true
+	}
+	incidents := map[string]bool{}
+	for _, a := range f.Alerts {
+		if !volumes[a.Device] || incidents[a.ID] || !opaque.MatchString(a.ID) || a.Start.IsZero() || !a.Start.Before(f.At) || f.At.Sub(a.Start) > 15*time.Minute {
+			return false
+		}
+		delete(volumes, a.Device)
+		incidents[a.ID] = true
 	}
 	devices := map[int]uint64{}
 	for _, s := range f.Scopes {

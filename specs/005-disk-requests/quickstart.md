@@ -88,3 +88,10 @@ without that link. The volume drop and recovery clock are synthetic.
 up in both query formats. `TestTimelineQueryDeadline` stalls a reader
 and each output format under a virtual clock. Expect exit 1 at two
 seconds in each case.
+
+`TestTimelineBrokenPipe` runs a query with the read end of stdout
+closed. Expect exit 1. `TestTimelineMissedObservation` moves a file
+out of the tree during a gap. Expect no disappearance on resumption
+and one change when the file returns. `TestTimelineStateSwap` checks
+that replacing the state directory never adds recorder bytes to the
+measured root.

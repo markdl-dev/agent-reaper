@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/state"
@@ -211,6 +212,19 @@ func alterFixture(t *testing.T, path, query string, args ...any) {
 
 func TestTimelineRefusesInconsistentEvidence(t *testing.T) {
 	for name, corrupt := range map[string]func(*Frame){
+		"duplicate volume": func(f *Frame) {
+			f.Volumes = append(f.Volumes, Volume{1, digest(2), 999})
+		},
+		"missing volume":     func(f *Frame) { f.Alerts[0].Device++ },
+		"file-only crossing": func(f *Frame) { f.FilesOnly = true },
+		"file-only volume":   func(f *Frame) { f.FilesOnly = true; f.Alerts = nil },
+		"duplicate crossing": func(f *Frame) {
+			f.Alerts = append(f.Alerts, Crossing{digest(2), 1, f.Alerts[0].Start, 3 << 30})
+		},
+		"duplicate incident": func(f *Frame) {
+			f.Volumes = append(f.Volumes, Volume{2, digest(2), 100})
+			f.Alerts = append(f.Alerts, Crossing{f.Alerts[0].ID, 2, f.Alerts[0].Start, 3 << 30})
+		},
 		"wrong root":          func(f *Frame) { f.Tasks[0].Root.Start-- },
 		"missing root":        func(f *Frame) { f.Tasks[0].Lineage = f.Tasks[0].Lineage[:1] },
 		"undeclared ancestor": func(f *Frame) { f.Tasks[0].Root = nil },
@@ -235,6 +249,8 @@ func TestTimelineRefusesInconsistentEvidence(t *testing.T) {
 			s := Store{Dir: fixture(t)}
 			f := frame(time.Now())
 			id := digest(1)
+			f.Volumes = []Volume{{1, id, 100}}
+			f.Alerts = []Crossing{{id, 1, f.At.Add(-time.Minute), 3 << 30}}
 			worker, root := Process{42, 45}, Process{20, 30}
 			task := Task{Trigger: id, Task: id, Session: id, Actor: id, Project: id, Process: worker, Root: &root}
 			f.Tasks = []Evidence{{Task: task, DescriptorAt: f.At, Lineage: []Process{worker, root}}}
@@ -251,6 +267,13 @@ func TestTimelineRefusesInconsistentEvidence(t *testing.T) {
 			}
 			alterFixture(t, s.Dir.Path+"/timeline/events.db", "UPDATE events SET payload=?", raw)
 			checkDamagedRow(t, s, f.At)
+			if _, err := Query([]Frame{f}, ""); err == nil {
+				t.Fatal("query accepted invalid frame")
+			}
+			f.At = f.At.Add(time.Second)
+			if got := (Store{Dir: fixture(t)}).Append(t.Context(), f); got != "invalid" {
+				t.Fatal("invalid append", got)
+			}
 		})
 	}
 }
@@ -447,5 +470,62 @@ func TestTimelineRefusesExcessRows(t *testing.T) {
 	}
 	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
 		t.Fatal("modified over-limit state")
+	}
+}
+
+func TestTimelineAppendDeadline(t *testing.T) {
+	for _, stage := range []string{"cancel", "expire"} {
+		t.Run(stage, func(t *testing.T) {
+			s := Store{Dir: fixture(t)}
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				s.space = func(*os.File) bool {
+					if stage == "cancel" {
+						cancel()
+					} else {
+						time.Sleep(1600 * time.Millisecond)
+					}
+					return true
+				}
+				if got := s.Append(ctx, frame(time.Now())); got != "timeout" {
+					t.Errorf("capacity returned too late, got %q", got)
+				}
+				if entries, err := os.ReadDir(s.Dir.Path); err != nil || len(entries) != 0 {
+					t.Fatalf("late lock or directory creation: %v %v", entries, err)
+				}
+			})
+		})
+	}
+}
+
+func TestTimelineCancelBeforeCommit(t *testing.T) {
+	s := Store{Dir: fixture(t)}
+	now := time.Now()
+	if got := s.Append(t.Context(), frame(now)); got != "recorded" {
+		t.Fatal(got)
+	}
+	dir := s.Dir.Path + "/timeline"
+	before, err := os.ReadFile(dir + "/events.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s.beforeCommit = cancel
+	s.space = func(*os.File) bool {
+		if ctx.Err() != nil {
+			t.Error("started another capacity check after cancellation")
+		}
+		return true
+	}
+	if got := s.Append(ctx, frame(now.Add(25*time.Hour))); got != "timeout" {
+		t.Fatal(got)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatal("unexpected journal", entries, err)
+	}
+	if after, err := os.ReadFile(dir + "/events.db"); err != nil || !bytes.Equal(before, after) {
+		t.Fatal("cancelled append changed expired row", err)
 	}
 }

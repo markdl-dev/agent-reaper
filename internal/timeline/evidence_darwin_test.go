@@ -134,7 +134,7 @@ func TestTimelineWrite(t *testing.T) {
 		}
 	}
 	declare()
-	tr := Tracker{Source: taskFile}
+	tr := Tracker{Source: taskFile, BootID: func() string { return "fixture" }}
 	at := time.Now().UTC()
 	sample := func() Frame {
 		inv, files := hygiene.WatchInventory(t.Context(), dir, 256, nil, true)
@@ -143,6 +143,7 @@ func TestTimelineWrite(t *testing.T) {
 			t.Fatal(inv.Gaps)
 		}
 		f := frame(at)
+		f.Boot = digest("fixture")
 		at = at.Add(time.Second)
 		tr.Observe(t.Context(), &f, Pass{Scopes: []monitor.LossScope{scope, scope}, Files: []map[hygiene.FileID]hygiene.FileObservation{files, files}})
 		return f
@@ -150,6 +151,32 @@ func TestTimelineWrite(t *testing.T) {
 	base := sample()
 	write()
 	other()
+	// Reuse the same baseline and live descriptors for each boot check.
+	baseline := tr
+	for _, stale := range []string{"", "different"} {
+		for _, failAt := range []int{1, 2} {
+			tr = baseline
+			reads := 0
+			tr.BootID = func() string {
+				reads++
+				if reads == failAt {
+					return stale
+				}
+				return "fixture"
+			}
+			unverified := sample()
+			if reads != failAt || len(unverified.Tasks) != 0 || len(unverified.Changes) != 2 || !slices.Contains(unverified.Gaps, "identity_unverified") {
+				t.Fatalf("boot check %d: %d reads, %+v", failAt, reads, unverified)
+			}
+			for _, c := range unverified.Changes {
+				if c.Link != 0 || c.Writer != "unknown" {
+					t.Fatal("linked across boot change", c)
+				}
+			}
+		}
+	}
+	tr = baseline
+	at = base.At.Add(time.Second)
 	f := sample()
 	dev := f.Scopes[0].Device
 	base.Volumes = []Volume{{dev, digest(dev), 4 << 30}}
@@ -306,10 +333,12 @@ func TestTimelineLateOpener(t *testing.T) {
 		}
 		return Pass{Scopes: []monitor.LossScope{scope}, Files: []map[hygiene.FileID]hygiene.FileObservation{files}}
 	}
-	var tr Tracker
+	tr := Tracker{BootID: func() string { return "fixture" }}
 	base := frame(time.Now())
+	base.Boot = digest("fixture")
 	tr.Observe(t.Context(), &base, walk())
 	f := frame(time.Now())
+	f.Boot = base.Boot
 	if err := os.WriteFile(dir+"/private-name", bytes.Repeat([]byte("x"), 8192), 0600); err != nil {
 		t.Fatal(err)
 	}

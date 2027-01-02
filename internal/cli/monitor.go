@@ -120,7 +120,7 @@ func runWatch(o *options, stdout, stderr io.Writer) int {
 	}
 	var sampler lossSampler
 	if o.timeline {
-		sampler.configure(sd, o.taskFile)
+		sampler.configure(sd, o.taskFile, c.Src.BootID)
 	}
 	start := time.Now()
 	for n := 0; o.count == 0 || n < o.count; n++ {
@@ -209,10 +209,11 @@ func watchResult(v monitor.View, res monitor.RecordResult) monitor.View {
 // Keep the actual worker slot occupied until the last syscall returns.
 // A late result releases the slot but never becomes a fresh measurement.
 type walkResult struct {
-	scope     monitor.LossScope
-	subset    monitor.LossScope
-	protected bool
-	files     map[hygiene.FileID]hygiene.FileObservation
+	scope       monitor.LossScope
+	subset      monitor.LossScope
+	protected   bool
+	unsafeState bool
+	files       map[hygiene.FileID]hygiene.FileObservation
 }
 
 // A protected worktree can resume timeline measurements while its
@@ -247,13 +248,37 @@ type lossSampler struct {
 	pending          [policy.MaxLossTargets]chan walkResult
 	lossRecovery     scopeRecovery
 	timelineRecovery scopeRecovery
-	exclude          []hygiene.FileID
+	unsafeState      bool
 	detail           bool
 	pass             timeline.Pass
 }
 
+// Check state inside the bounded slot worker. A replacement during
+// the walk makes both the history total and the file list unusable.
+func (l *lossSampler) walkTarget(ctx context.Context, t policy.LossTarget, limit int) walkResult {
+	var exclude []hygiene.FileID
+	unsafe := walkResult{scope: monitor.LossScope{Kind: t.Kind, Gap: "incomplete"}, unsafeState: true}
+	if l.detail {
+		id := l.session.stateID()
+		if id == (hygiene.FileID{}) {
+			return unsafe
+		}
+		exclude = []hygiene.FileID{id}
+	}
+	inv, files := l.walk(ctx, t.Path, limit, exclude, l.detail)
+	r := walkResult{scope: inv.LossScope(t), files: files}
+	if l.detail && ctx.Err() == nil {
+		if l.session.stateID() != exclude[0] {
+			return unsafe
+		}
+		r.subset, r.protected = inv.TimelineScope(t)
+	}
+	return r
+}
+
 func (l *lossSampler) collect(parent context.Context, targets []policy.LossTarget, remaining time.Duration) []monitor.LossScope {
 	l.pass = timeline.Pass{}
+	l.unsafeState = false
 	if len(targets) == 0 {
 		return nil
 	}
@@ -287,13 +312,8 @@ func (l *lossSampler) collect(parent context.Context, targets []policy.LossTarge
 		done := make(chan walkResult, 1)
 		l.pending[i] = done
 		started[i] = true
-		exclude := l.exclude
 		go func() {
-			inv, files := l.walk(ctx, t.Path, 2048/len(targets), exclude, l.detail)
-			r := walkResult{scope: inv.LossScope(t), files: files}
-			if l.detail {
-				r.subset, r.protected = inv.TimelineScope(t)
-			}
+			r := l.walkTarget(ctx, t, 2048/len(targets))
 			if ctx.Err() != nil {
 				r = walkResult{scope: monitor.LossScope{Kind: t.Kind, Gap: "timeout"}}
 			}
@@ -314,6 +334,7 @@ func (l *lossSampler) collect(parent context.Context, targets []policy.LossTarge
 				}
 			}
 			l.pending[i] = nil
+			l.unsafeState = l.unsafeState || r.unsafeState
 			out[i] = r.scope
 			l.pass.Files[i] = r.files
 			if r.subset.Bytes != nil {

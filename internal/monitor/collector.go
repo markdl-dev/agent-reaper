@@ -274,7 +274,7 @@ func (c *HostCollector) groups(filesystems []Filesystem) []group {
 	src := c.Src
 	linux := src.GOOS == "linux"
 	gs := []group{
-		{"boot", func(ctx context.Context, s *Sample) { s.Boot = c.boot() },
+		{"boot", func(ctx context.Context, s *Sample) { s.Boot = c.Src.BootID() },
 			func(s *Sample, _ string) { s.Boot = "" }, -1},
 		{"load", func(ctx context.Context, s *Sample) { s.Load = c.load() },
 			func(s *Sample, r string) { missAll(&s.Load.M1, &s.Load.M5, &s.Load.M15)(r) }, -1},
@@ -341,8 +341,8 @@ func notApplicableLinux(m *Memory) {
 	m.Pressure, m.Compressed, m.Wired, m.WiredShare = NA(r), NA(r), NA(r), NA(r)
 }
 
-func (c *HostCollector) boot() string {
-	src := c.Src
+// BootID reads the current boot identity. An empty string means unavailable.
+func (src Sources) BootID() string {
 	if src.GOOS == "linux" {
 		b, err := src.ReadFile("/proc/sys/kernel/random/boot_id")
 		if err != nil {

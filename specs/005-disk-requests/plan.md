@@ -123,8 +123,11 @@ Query by recorded ID across restarts. Keep process claims separate from
 observed facts. Test independent stalled roots and a controlled child
 before accepting the join. Test directory and file swaps, damaged rows,
 mode changes and rollback against the G reader's kind list. Exercise
-the query deadline with stalled I/O, validate references before pruning
-and check gaps between the loss baseline and crossing. Revert H
+both deadlines with stalled I/O, validate references before pruning
+and check gaps between the loss baseline and crossing. Replace the
+state directory between walks and during a walk. Test boot changes on
+both sides of a descriptor read, a missed observation, a failed alias
+and a closed output pipe. Revert H
 alone and remove the new policy entries. Leave private data in place.
 Requires independent review and CI on the exact head. D/T011 includes
 SC-007 and FR-021–024. No dependency on C and no provider activation.
