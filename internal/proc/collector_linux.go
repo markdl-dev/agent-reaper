@@ -167,8 +167,9 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 			continue
 		}
 		p := &Process{
-			Identity: Identity{PID: pid, StartTime: startOf(e), UID: uid},
-			PPID:     e.ppid, PGID: e.pgid, Comm: e.comm, HasTTY: e.tty, State: e.state,
+			Identity:   Identity{PID: pid, StartTime: startOf(e), UID: uid},
+			StartTicks: e.startTicks,
+			PPID:       e.ppid, PGID: e.pgid, Comm: e.comm, HasTTY: e.tty, State: e.state,
 		}
 		rss := e.rssPages * pageKiB
 		p.RSSKiB = &rss

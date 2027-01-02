@@ -110,3 +110,20 @@ func TestUnknownEvidence(t *testing.T) {
 		t.Fatal("ignored busy cores")
 	}
 }
+
+func TestAwakeWatchLinuxStart(t *testing.T) {
+	p := orphanWorker(42, 10, 0)
+	p.StartTicks = 500
+	p.Window = &proc.CounterWindow{First: proc.Counter{At: time.Second}, Last: proc.Counter{At: 2 * time.Second}}
+	old := readWindow(p)
+	p.Window.Last.At += time.Second
+	p.StartTime = p.StartTime.Add(-time.Hour)
+	if d := delta(old, readWindow(p)); d.State != "quiet" {
+		t.Fatal(d)
+	}
+	p.StartTime = old.id.StartTime
+	p.StartTicks++
+	if d := delta(old, readWindow(p)); d.State != "unknown" {
+		t.Fatal(d)
+	}
+}

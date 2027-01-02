@@ -22,6 +22,7 @@ type Concurrency struct {
 }
 
 type reading struct {
+	ticks  uint64
 	id     proc.Identity
 	window proc.CounterWindow
 }
@@ -30,7 +31,7 @@ func readWindow(p *proc.Process) reading {
 	if p.Window == nil || !p.DetailsReadable || p.PID <= 0 || p.UID < 0 || p.StartTime.IsZero() || p.Executable == "" {
 		return reading{}
 	}
-	return reading{p.Identity, *p.Window}
+	return reading{p.StartTicks, p.Identity, *p.Window}
 }
 
 func delta(old, cur reading) Activity {
@@ -39,7 +40,12 @@ func delta(old, cur reading) Activity {
 		return Activity{State: "unknown", Reason: "missing identity or counters"}
 	}
 	if old.id.PID != 0 {
-		if !old.id.SameProcess(cur.id) {
+		// Linux reconstructs StartTime using btime, which moves with
+		// clock corrections. Compare raw start ticks within this run.
+		if old.ticks != 0 && old.ticks == cur.ticks {
+			old.id.StartTime = cur.id.StartTime
+		}
+		if old.ticks != cur.ticks || !old.id.SameProcess(cur.id) {
 			return Activity{State: "unknown", Reason: "process identity changed"}
 		}
 		a = old.window.Last
