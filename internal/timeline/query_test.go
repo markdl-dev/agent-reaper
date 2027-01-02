@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -162,6 +164,55 @@ func TestTimelineDeclarationAliases(t *testing.T) {
 				t.Fatalf("accepted %s at %s", alias, value)
 			}
 		}
+	}
+}
+
+func TestTimelineDeclarationPrivacy(t *testing.T) {
+	id := digest("private")
+	data, err := json.Marshal([]Task{{Trigger: id, Task: id, Actor: id, Project: id, Session: id, Process: Process{42, 45}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []string{"owner", "mode", "hard link", "replacement"} {
+		t.Run(change, func(t *testing.T) {
+			path := t.TempDir() + "/tasks"
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := declarations(path); !ok {
+				t.Fatal("private declaration refused")
+			}
+			checked := false
+			tasks, ok := readDeclarations(path, func(path string) (os.FileInfo, error) {
+				checked = true
+				var err error
+				switch change {
+				case "mode":
+					err = os.Chmod(path, 0644)
+				case "hard link":
+					err = os.Link(path, path+".link")
+				case "replacement":
+					if err = os.Rename(path, path+".old"); err == nil {
+						err = os.WriteFile(path, data, 0600)
+					}
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				info, err := os.Lstat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if change == "owner" {
+					// Simulate a foreign owner only on the final lookup.
+					info.Sys().(*syscall.Stat_t).Uid++
+				}
+				return info, nil
+			})
+			if !checked || ok || len(tasks) != 0 {
+				t.Fatal("accepted changed task file or skipped final check")
+			}
+		})
 	}
 }
 
@@ -466,6 +517,65 @@ func TestTimelineOverlapBaseline(t *testing.T) {
 	}
 }
 
+func TestTimelineConflictingTies(t *testing.T) {
+	at := time.Now().UTC()
+	for _, tie := range [][2]int64{{4096, 8192}, {8192, 4096}} {
+		for _, next := range [][2]int64{{8192, 8192}, {-1, -1}} {
+			var tr Tracker
+			observeSlots(t, &tr, at, [2]int64{2048, 2048}, -1, -1)
+			f := observeSlots(t, &tr, at.Add(time.Minute), tie, -1, -1)
+			if len(f.Changes) != 0 || !slices.Contains(f.Gaps, "partial") {
+				t.Errorf("conflict %v: changes %v gaps %v", tie, f.Changes, f.Gaps)
+			}
+			f = observeSlots(t, &tr, at.Add(2*time.Minute), next, -1, -1)
+			if len(f.Changes) != 0 {
+				t.Errorf("used %v as baseline for %v: %v", tie, next, f.Changes)
+			}
+			f = observeSlots(t, &tr, at.Add(3*time.Minute), [2]int64{12288, 12288}, -1, -1)
+			if len(f.Changes) != 1 || f.Changes[0].Delta != 12288-max(0, next[0]) {
+				t.Errorf("lost fresh baseline after %v: %v", next, f.Changes)
+			}
+		}
+	}
+}
+
+func TestTimelineTieResolution(t *testing.T) {
+	at := time.Now().UTC()
+	unresolved := hygiene.FileID{Device: 1, Inode: 42}
+	resolved := hygiene.FileID{Device: 1, Inode: 43}
+	for _, order := range [][]int{{0, 1, 2}, {2, 1, 0}} {
+		var tr Tracker
+		sample := func(minute int) Frame {
+			f := frame(at.Add(time.Duration(minute) * time.Minute))
+			p := Pass{Finished: f.At.Add(time.Second)}
+			for _, i := range order {
+				n := int64(4096 * (i + 1))
+				if minute > 0 {
+					n = 16384
+				}
+				files := map[hygiene.FileID]hygiene.FileObservation{}
+				total := n
+				if i == 2 {
+					files[resolved] = hygiene.FileObservation{Bytes: n, At: f.At.Add(time.Millisecond)}
+				} else {
+					files[resolved] = hygiene.FileObservation{Bytes: n, At: f.At}
+					files[unresolved] = files[resolved]
+					total += n
+				}
+				p.Scopes = append(p.Scopes, monitor.LossScope{Kind: "build", Device: 1, Stamp: digest(i), Bytes: &total})
+				p.Files = append(p.Files, files)
+			}
+			tr.Observe(t.Context(), &f, p)
+			return f
+		}
+		base, next := sample(0), sample(1)
+		if !slices.Contains(base.Gaps, "partial") || !next.valid() || len(next.Changes) != 1 ||
+			next.Changes[0].File != digest(resolved) || next.Changes[0].Delta != 4096 {
+			t.Fatalf("order %v: gaps %v, changes %v", order, base.Gaps, next.Changes)
+		}
+	}
+}
+
 func TestTimelineBindAliases(t *testing.T) {
 	at := time.Now().UTC()
 	id := digest("alert")
@@ -582,6 +692,45 @@ func TestTimelineScopeGaps(t *testing.T) {
 				if got.Partial != (tc.gap != "" && minute >= tc.minute) || got.AvailableDelta == nil || len(got.Scopes) != 1 {
 					t.Errorf("minute %d: %+v", minute, got)
 				}
+			}
+		})
+	}
+}
+
+func TestTimelineScopePairing(t *testing.T) {
+	base, cross := lossEndpoints()
+	first := cross.Scopes[0]
+	alias := first
+	alias.Slot = 2
+	other := alias
+	other.ID = digest("other")
+	one := []Scope{first}
+	two := []Scope{first, other}
+	aliases := []Scope{first, alias}
+	for _, tc := range []struct {
+		name                  string
+		before, during, after []Scope
+		partial               bool
+	}{
+		{"new slot", one, one, two, true},
+		{"new alias", one, one, aliases, true},
+		{"removed slot", two, two, one, true},
+		{"transient slot", one, two, one, true},
+		{"missing alias", aliases, one, aliases, true},
+		{"remounted alias", aliases, two, aliases, true},
+		{"stable aliases", aliases, aliases, aliases, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mid := frame(base.At.Add(time.Second))
+			mid.FilesOnly = true
+			base.Scopes, mid.Scopes, cross.Scopes = tc.before, tc.during, tc.after
+			r, err := Query([]Frame{base, mid, cross}, cross.Alerts[0].ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := r.Incidents[0].Initial
+			if got.Partial != tc.partial || got.AvailableDelta == nil || len(got.Scopes) != 1 || got.Scopes[0].Slot != 1 {
+				t.Fatal(got)
 			}
 		})
 	}

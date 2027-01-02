@@ -393,7 +393,9 @@ Watch won't report a disappearance on that pass or a creation if
 the file moves back on the next pass. That sighting supplies no size
 or writer evidence. The same applies to hard links. If overlapping
 walks see different sizes, the latest measurement becomes the next
-baseline.
+baseline. If the latest readings have the same timestamp but disagree
+on size, watch marks the pass partial and skips that file's change.
+The next clear measurement starts a new baseline for that file.
 
 The signed change in available space uses the crossing as its baseline.
 A missing comparable reading shows as unknown. If host readings are
@@ -418,8 +420,9 @@ Neither mode reads workload file contents. A worktree with only
 protected entries excluded can supply a partial timeline baseline.
 Its ordinary rapid loss estimate stays incomplete. A gap in any slot
 makes the allocation figures partial for that reading and later readings
-in the same incident. This includes protected entries skipped between
-host samples.
+in the same incident. This includes a slot added after the baseline,
+a missing alias and protected entries skipped between host samples.
+The report still shows comparable slots.
 
 A restart starts a new file baseline. Stored readings remain queryable.
 Watch reports a recovered scope at the next host sample, even when
@@ -449,13 +452,17 @@ of a launcher that will exec the worker in the same process. It prints
 a JSON array with the parent PID and kernel start time. The launcher
 can publish that array atomically in a private 0600 file outside the
 observed roots. Pass its absolute path to
-`watch --timeline --task-file "$file"`. The launcher owns this file.
-Replace it when task ownership changes. A supervisor can combine up to
+`watch --timeline --task-file "$file"`. Watch checks that the file
+belongs to the current user, has mode 0600 and has only one link.
+It repeats those checks after reading the file. The launcher should
+replace the file when task ownership changes. A supervisor can combine up to
 eight entries in 4 KiB and supply a `root` object with `pid` and
 `start_us` to require an ancestor match. The worker cannot be its own
 root. Register the actual writer once. If two entries claim the same
 PID and start time, watch reports `ambiguous` and leaves that process
-unlinked, even if it closes the file between checks.
+unlinked, even if it closes the file between checks. If two declared
+processes both hold the same file open for writing, watch reports
+`ambiguous` and leaves that file unlinked.
 
 Watch checks the boot ID, process and any declared lineage before and
 after reading the descriptors. A process that started after the file

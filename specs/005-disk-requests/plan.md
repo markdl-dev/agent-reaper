@@ -139,11 +139,15 @@ boundary and the exact drop in available bytes before expiry.
 Stall a walk after it sees a moved file. Simulate a bind mount of each
 recorder directory and replace each during a walk. Test per-slot
 allocation sums near the integer limit and scope gaps without a
-frame summary.
-Check current alert labels and sweep
-help when commands share an invalid argument. Test boot changes on
-both sides of a descriptor read, a missed observation, a failed alias
-and a closed output pipe. Revert H alone and remove the new policy
+frame summary. Add and drop slots between readings, including aliases.
+Reverse two conflicting readings at the same timestamp. Check a
+task file that loses privacy during the read and a valid database
+with mode 0644. Have two declared processes hold the same file open
+for writing and check the incident after readback.
+Check current alert labels and sweep help when commands share an
+invalid argument. Test boot changes on both sides of a descriptor read,
+a missed observation, a failed alias and a closed output pipe.
+Revert H alone and remove the new policy
 entries. Leave private data in place.
 Requires independent review and CI on the exact head. D/T011 includes
 SC-007 and FR-021–024. No dependency on C and no provider activation.

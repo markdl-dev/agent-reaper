@@ -321,13 +321,20 @@ no authority. Require exact lowercase ASCII field names, including in
 be a distinct ancestor of the worker. If several declarations share
 the same `pid` and `start_us`, watch reports `ambiguous` and gives
 that process no file links. This holds even if only one descriptor
-check succeeds.
+check succeeds. If distinct declared processes hold the same file
+open for writing, watch reports `ambiguous`. The change has no
+`task_link` and its `writer_evidence` is `unknown`. The incident
+reference omits `task` and reports `process_to_file` as `unknown`.
+Watch checks the task file's owner, mode 0600 and single link before
+and after reading. A failed check gives `task_unavailable`.
 
 Frame `at` anchors host comparisons. Each file ID appears at most once
 in the frame's changes. If a file grows while moving between comparable
 scopes, watch reports the difference and checks writable access at the
 destination. Overlapping walks share the latest measured baseline for
-each file. A sighting in a recovering scope prevents a disappearance
+each file. If the latest readings tie in time but differ in bytes,
+watch reports `partial`, skips that file's change and waits for a
+fresh baseline. A sighting in a recovering scope prevents a disappearance
 claim even when that scope lacks a baseline. A hard link can rule out
 disappearance or creation without contributing an allocation reading.
 On timeout, only device and inode pairs seen before the deadline can
@@ -377,8 +384,10 @@ crossing invalidates file references and marks all allocation readings
 partial. Available space uses the crossing as its baseline. After the
 crossing a different boot, volume key, capacity or gap over two minutes
 leaves recovery unknown. A missing scope endpoint or any scope gap
-through the reading sets `partial` to true. This includes
-`protected_excluded` without a frame-level marker.
+through the reading sets `partial` to true. Check for added, missing
+and changed slots, including aliases, even on file-only frames.
+The query detects slot changes and `protected_excluded` even when
+the frame omits the summary marker.
 On measured scopes, `id` checks continuity within a slot,
 including the mount. The optional `root_id` identifies the physical
 directory across slots. Both are opaque. Use the first comparable

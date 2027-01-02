@@ -203,16 +203,21 @@ func CheckPrivateOpen(f *os.File) error {
 	return checkPrivate(fi, f.Name(), false)
 }
 
+// PrivateSingleLink checks type, owner, mode and link count from one stat.
+func PrivateSingleLink(info os.FileInfo) bool {
+	return checkPrivate(info, info.Name(), false) == nil && info.Sys().(*syscall.Stat_t).Nlink == 1
+}
+
 // PrivateFileAttached checks the open file and its directory entry.
 // Require a single link on the same device as the directory.
 func PrivateFileAttached(dir, f *os.File) bool {
 	info, err := f.Stat()
-	if err != nil || checkPrivate(info, f.Name(), false) != nil {
+	if err != nil || !PrivateSingleLink(info) {
 		return false
 	}
 	st := info.Sys().(*syscall.Stat_t)
 	var entry, parent unix.Stat_t
-	if st.Nlink != 1 || unix.Fstat(int(dir.Fd()), &parent) != nil || parent.Dev != st.Dev {
+	if unix.Fstat(int(dir.Fd()), &parent) != nil || parent.Dev != st.Dev {
 		return false
 	}
 	return unix.Fstatat(int(dir.Fd()), filepath.Base(f.Name()), &entry, unix.AT_SYMLINK_NOFOLLOW) == nil &&

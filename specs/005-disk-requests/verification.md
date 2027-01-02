@@ -614,3 +614,43 @@ real mount or live host collector tests ran. A filesystem call can
 still outlast the deadline. T031 needs the full race suite. Fresh
 independent review, exact-head CI, amendment approval and aggregate
 D acceptance remain open.
+
+## H review of 9c2a23a, 2027-01-02
+
+Before the fixes, a new slot at the crossing left coverage complete.
+Reversing two tied observations changed the reported growth by 4 KiB.
+Watch also accepted a task file that gained a second link or changed
+to mode 0644 during the read. The following fixtures passed on the
+revised working tree.
+
+- `TestTimelineScopePairing` checked both endpoints and a file-only
+  frame between them. Adding, removing or remounting a slot made the
+  reading partial. The first comparable slot and available space
+  stayed visible. Stable aliases counted once.
+- `TestTimelineConflictingTies` checked both orders, a disappearance
+  and the next clear baseline. `TestTimelineTieResolution` gave one
+  of two files a later reading. Only that file showed growth.
+- `TestTimelineDeclarationPrivacy` rejected a changed mode, a new
+  hard link, a replacement file and a simulated owner change on the
+  final lookup.
+- `TestTimelineCompetingWriters` used two declared macOS child
+  processes with writable handles to one inode. One child wrote.
+  The frame retained both identities and reported `ambiguous`.
+  After SQLite readback the change and the incident reference still
+  had no task link and reported unknown writer evidence.
+- `TestTimelineDatabasePrivacy` first read a valid one-row database.
+  Changing its mode to 0644 or adding a hard link stopped reads and
+  appends. The bytes stayed unchanged and no journal appeared.
+
+All six tests passed three consecutive race runs. The focused H and G
+race commands above also passed, including lint, recorder, sweep,
+review and state lock checks. Formatting, `git diff --check`, vet,
+Staticcheck v0.7.0 and `make cross` passed. The timeline, hygiene
+and CLI tests compiled for linux/amd64. The runs used Go 1.25.7 on
+darwin/arm64, the existing task directory and build cache,
+`GOTOOLCHAIN=local`, `GOPROXY=off`, `GOMAXPROCS=2` and `GOFLAGS=-p=2`.
+
+The task file can still change after the final lookup. No Linux
+runtime, real mount or live host collector tests ran. T031 still
+needs the full race suite. Fresh independent review, exact-head CI,
+amendment approval and aggregate D acceptance remain open.

@@ -188,7 +188,10 @@ write access to growing files, what persisted and where observation failed.
   Record file and descriptor times. A later process
   cannot receive a link for an earlier observation. Keep timing-only and
   ambiguous writers unknown. If multiple declarations share a PID
-  and start time, leave that process unlinked.
+  and start time, leave that process unlinked. If distinct declared
+  processes hold writable descriptors for one inode, leave that file
+  unlinked. Require a regular task file owned by the current user with
+  mode 0600 and one link before and after reading it.
 - FR-023 Observe allocated bytes and changes in selected trees, including
   temporary and build worktrees. Exclude state and its `timeline` and
   `samples` directories by identity, including through bind mounts.
@@ -197,6 +200,8 @@ write access to growing files, what persisted and where observation failed.
   incomplete walk rules out disappearance even for a hard link. On
   timeout keep only identities seen before the deadline.
   Use each inode's latest measured allocation as its next baseline.
+  If measurements at the latest timestamp disagree, mark the pass
+  partial and reset that inode's baseline without reporting a change.
   Moving a file between comparable roots
   must give the same allocation change in either policy order. Never sum
   overlapping roots or shared volume readings. Show gaps and start a
@@ -210,8 +215,9 @@ write access to growing files, what persisted and where observation failed.
   at five and fifteen minutes. Check mount continuity in each slot before
   counting a physical directory once across aliases, including bind
   mounts. Mark allocation coverage partial for any scope gap through
-  the reading, even if the frame omits the summary marker. Report
-  truncation only for omitted results.
+  the reading, even if the frame omits the summary marker. Check for
+  added, missing or changed slots in every frame before combining aliases.
+  Report truncation only for omitted results.
   Check host continuity from the loss baseline through each horizon.
   No owner contact or incident closure.
 

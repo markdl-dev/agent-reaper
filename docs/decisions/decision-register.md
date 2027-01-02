@@ -949,3 +949,13 @@ Derive partial coverage from scope gaps so older frames remain readable
 without a summary marker. Revisit the identity checks if the recorder
 adds another directory. See the
 [review fixtures](../../specs/005-disk-requests/verification.md#h-review-of-1617ff5-2027-01-02).
+
+When two walks report 4 KiB and 8 KiB for the same inode at the
+same time, choosing the first can invent 4 KiB of growth on the
+next pass. If the latest readings tie and disagree, keep the sighting
+and discard the size. Keep other files' baselines. Compare each
+frame's slots with the loss baseline before combining aliases so a
+new alias cannot hide a coverage gap. Both checks use the existing
+bounded observations. Revisit the tie rule if the walker gains a
+reliable order for simultaneous readings. See the
+[review fixtures](../../specs/005-disk-requests/verification.md#h-review-of-9c2a23a-2027-01-02).

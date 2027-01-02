@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"syscall"
 	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/hygiene"
@@ -82,6 +81,10 @@ func uniqueKeys(d *json.Decoder, depth int) bool {
 }
 
 func declarations(path string) ([]Task, bool) {
+	return readDeclarations(path, os.Lstat)
+}
+
+func readDeclarations(path string, lstat func(string) (os.FileInfo, error)) ([]Task, bool) {
 	if !filepath.IsAbs(path) || state.CheckPrivateFile(path) != nil {
 		return nil, false
 	}
@@ -91,15 +94,11 @@ func declarations(path string) ([]Task, bool) {
 	}
 	defer file.Close()
 	st, err := file.Stat()
-	if err != nil || state.CheckPrivateOpen(file) != nil || st.Sys().(*syscall.Stat_t).Nlink != 1 || st.Size() > 4096 {
+	if err != nil || !state.PrivateSingleLink(st) || st.Size() > 4096 {
 		return nil, false
 	}
 	b, err := io.ReadAll(io.LimitReader(file, 4097))
 	if err != nil || int64(len(b)) != st.Size() {
-		return nil, false
-	}
-	current, err := os.Lstat(path)
-	if err != nil || !os.SameFile(st, current) || st.Size() != current.Size() || !st.ModTime().Equal(current.ModTime()) {
 		return nil, false
 	}
 	var tasks []Task
@@ -112,6 +111,11 @@ func declarations(path string) ([]Task, bool) {
 		if !t.valid() {
 			return nil, false
 		}
+	}
+	current, err := lstat(path)
+	if err != nil || !os.SameFile(st, current) || !state.PrivateSingleLink(current) ||
+		st.Size() != current.Size() || !st.ModTime().Equal(current.ModTime()) {
+		return nil, false
 	}
 	return tasks, true
 }
@@ -250,12 +254,17 @@ func (t *Tracker) Observe(ctx context.Context, f *Frame, p Pass) bool {
 	return changed
 }
 
+type fileReading struct {
+	slot     int // one-based or zero if no measurement
+	conflict bool
+}
+
 // Even an incomplete walk can disprove absence. Only measured walks
 // supply allocation baselines, and only comparable slots can own changes.
 type sighting struct {
-	latest hygiene.FileObservation
-	slot   int // latest comparable slot, one-based or zero if none
-	paired int // latest such slot that also saw the file on the previous pass
+	latest     fileReading
+	comparable fileReading
+	paired     fileReading // comparable slot that saw the file on both passes
 }
 
 func (p Pass) sightings(comparable []bool, previous *Pass) map[hygiene.FileID]sighting {
@@ -263,24 +272,28 @@ func (p Pass) sightings(comparable []bool, previous *Pass) map[hygiene.FileID]si
 	for i, files := range p.Files {
 		for id, obs := range files {
 			s := out[id]
-			if obs.At.IsZero() {
+			if obs.At.IsZero() || p.Scopes[i].Bytes == nil {
 				out[id] = s
 				continue
 			}
-			if p.Scopes[i].Bytes != nil && obs.At.After(s.latest.At) {
-				s.latest = obs
-			}
-			if i < len(comparable) && comparable[i] {
-				newer := func(slot int) bool {
-					return slot == 0 || obs.At.After(p.Files[slot-1][id].At)
-				}
-				if newer(s.slot) {
-					s.slot = i + 1
-				}
-				if previous != nil {
-					if !previous.Files[i][id].At.IsZero() && newer(s.paired) {
-						s.paired = i + 1
+			// Only a strictly later reading can resolve conflicting sizes.
+			consider := func(best *fileReading) {
+				if best.slot != 0 {
+					prev := p.Files[best.slot-1][id]
+					if obs.At.Equal(prev.At) && obs.Bytes != prev.Bytes {
+						best.conflict = true
 					}
+					if !obs.At.After(prev.At) {
+						return
+					}
+				}
+				*best = fileReading{slot: i + 1}
+			}
+			consider(&s.latest)
+			if i < len(comparable) && comparable[i] {
+				consider(&s.comparable)
+				if previous != nil && !previous.Files[i][id].At.IsZero() {
+					consider(&s.paired)
 				}
 			}
 			out[id] = s
@@ -295,21 +308,30 @@ func (f *Frame) compareFiles(old, now Pass, comparable []bool, links map[hygiene
 	prior := old.sightings(comparable, nil)
 	current := now.sightings(comparable, &old)
 	for id, b := range current {
-		a, seen := prior[id]
-		if b.slot == 0 || seen && a.slot == 0 {
+		if b.latest.conflict || b.comparable.conflict {
+			f.gap("partial")
 			continue
 		}
-		obs := now.Files[b.slot-1][id]
-		if b.paired != 0 {
-			if paired := now.Files[b.paired-1][id]; paired.Bytes == obs.Bytes {
-				b.slot, obs = b.paired, paired
+		a, seen := prior[id]
+		slot := b.comparable.slot
+		if slot == 0 || seen && (a.comparable.slot == 0 || a.latest.conflict) {
+			continue
+		}
+		var before int64
+		if seen {
+			before = old.Files[a.latest.slot-1][id].Bytes
+		}
+		obs := now.Files[slot-1][id]
+		if b.paired.slot != 0 && !b.paired.conflict {
+			if paired := now.Files[b.paired.slot-1][id]; paired.Bytes == obs.Bytes {
+				slot, obs = b.paired.slot, paired
 			}
 		}
-		f.addChange(id, b.slot, a.latest.Bytes, obs.Bytes, obs.At, links[id])
+		f.addChange(id, slot, before, obs.Bytes, obs.At, links[id])
 	}
 	for id, a := range prior {
-		if _, seen := current[id]; !seen && a.slot != 0 {
-			f.addChange(id, a.slot, a.latest.Bytes, 0, now.Finished, 0)
+		if _, seen := current[id]; !seen && a.comparable.slot != 0 && !a.latest.conflict {
+			f.addChange(id, a.comparable.slot, old.Files[a.latest.slot-1][id].Bytes, 0, now.Finished, 0)
 		}
 	}
 }

@@ -136,18 +136,20 @@ func measure(rows []Frame, start, cross int, a Crossing, delay time.Duration) Re
 	// A gap before the crossing affects allocation coverage but leaves
 	// comparable available-space measurements since the crossing usable.
 	r.Partial = hasHostGap(rows[start : cross+1])
-	// A frame can carry a scope gap without a summary marker. Check
-	// every slot, including failed walks and aliases skipped below.
+	// Slots are unique within a frame. Equal counts and a match for
+	// every slot catch additions and removals, even for aliases.
+	base := rows[start]
 	for i, f := range rows[start : end+1] {
 		if slices.Contains(f.Gaps, "partial") || slices.Contains(f.Gaps, "sample_gap") ||
 			i > 0 && slices.Contains(f.Gaps, "baseline") ||
-			slices.ContainsFunc(f.Scopes, func(s Scope) bool { return s.Gap != "" }) {
+			len(f.Scopes) != len(base.Scopes) ||
+			slices.ContainsFunc(f.Scopes, func(s Scope) bool { return s.Gap != "" || scope(base, s) == nil }) {
 			r.Partial = true
 			break
 		}
 	}
 	seen := map[string]bool{}
-	for _, s := range rows[start].Scopes {
+	for _, s := range base.Scopes {
 		if s.Device != a.Device || s.Bytes == nil {
 			continue
 		}

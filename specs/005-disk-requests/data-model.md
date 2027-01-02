@@ -172,7 +172,11 @@ All host swap and process evidence stays outside that calculation.
   before `observed_at` and `descriptor_at` at or after that observation.
   Count declarations by PID and start time before descriptor inspection.
   Only a unique declaration can receive a link. Reject a stored link
-  if multiple task entries share that process identity.
+  if multiple task entries share that process identity. Two verified
+  processes with writable handles to the same file leave its writer
+  unknown. Check the task file's type, owner, mode and single link on
+  the open descriptor and again at the path after decoding. The path
+  must still name the same inode with the same size and modification time.
 - Observation.scope uses up to eight slots, 2,048 entries, depth 16 and
   250 ms per host pass. Only one walk may run per slot. Count allocated
   bytes once per device and inode. A missed observation resets the file
@@ -187,10 +191,13 @@ All host swap and process evidence stays outside that calculation.
   worker's sightings on a later pass. These sightings supply no bytes
   or task links. Only measured slots supply allocation baselines.
   Compare the latest prior measurement with the latest comparable
-  reading. Prefer a slot that saw the inode on both passes when it
-  agrees with that reading. A file change requires a measured slot on
-  the same device in that frame. Persist changes to
-  each slot's identity, availability and gap reason. Track recovery of
+  reading. If the latest sizes disagree at the same timestamp, keep
+  only evidence of presence for that inode. It supplies no delta or
+  baseline. A later measurement resolves the tie. Prefer a slot that
+  saw the inode on both passes if its size matches the latest comparable
+  reading. A file change requires a measured slot on the same device
+  in that frame. Persist changes to each slot's identity, availability
+  and gap reason. Track recovery of
   protected subsets separately from recovery of full measurements.
   Check the device and inode of state and each existing recorder
   directory (`timeline` and `samples`) before and after each walk.
@@ -207,7 +214,10 @@ All host swap and process evidence stays outside that calculation.
   observations cannot establish host continuity. Check scope gaps in
   every frame from the baseline through each reading, including file-only
   frames. A gap in any slot makes allocation coverage partial, even if
-  the frame lacks `partial`. Report missing endpoints explicitly.
+  the frame lacks `partial`. Compare each frame's full set of slots
+  with the baseline before combining aliases. A new slot lacks a
+  baseline even when another slot measures the same directory. Report
+  missing endpoints explicitly.
   The slot `id` includes mount and state exclusions. The opaque `root_id`
   derives from device and inode alone. Pair by slot, kind, device and
   `id` before choosing the first comparable slot per physical root.

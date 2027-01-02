@@ -86,7 +86,7 @@ func TestTimelineStore(t *testing.T) {
 	}
 }
 func TestTimelineCustody(t *testing.T) {
-	for _, name := range []string{"events.db", "events.db-journal", "events.db-wal", "events.db-shm", "unknown", "hard", "damage", "mode", "directory"} {
+	for _, name := range []string{"events.db", "events.db-journal", "events.db-wal", "events.db-shm", "unknown", "hard", "damage", "directory"} {
 		t.Run(name, func(t *testing.T) {
 			sd := fixture(t)
 			victim := sd.Path + "/audit.jsonl"
@@ -108,8 +108,6 @@ func TestTimelineCustody(t *testing.T) {
 				err = os.Link(victim, p)
 			case "damage":
 				err = os.WriteFile(p, []byte("broken"), 0600)
-			case "mode":
-				err = os.WriteFile(p, nil, 0644)
 			default:
 				err = os.Symlink(victim, dir+"/"+name)
 			}
@@ -126,6 +124,30 @@ func TestTimelineCustody(t *testing.T) {
 			if b, _ := os.ReadFile(victim); string(b) != "secret" {
 				t.Fatal("neighbor changed")
 			}
+		})
+	}
+}
+
+func TestTimelineDatabasePrivacy(t *testing.T) {
+	for _, change := range []string{"mode", "hard link"} {
+		t.Run(change, func(t *testing.T) {
+			s := Store{Dir: fixture(t)}
+			now := time.Now().UTC()
+			if got := s.Append(t.Context(), frame(now)); got != "recorded" {
+				t.Fatal(got)
+			}
+			if rows, err := s.Read(t.Context()); err != nil || len(rows) != 1 {
+				t.Fatal("unreadable fixture", err)
+			}
+			path := s.Dir.Path + "/timeline/events.db"
+			if change == "mode" {
+				if err := os.Chmod(path, 0644); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Link(path, s.Dir.Path+"/alias"); err != nil {
+				t.Fatal(err)
+			}
+			checkDamagedDatabase(t, s, now)
 		})
 	}
 }

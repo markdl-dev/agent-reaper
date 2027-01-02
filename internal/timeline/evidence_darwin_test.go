@@ -317,6 +317,74 @@ func TestTimelineWrite(t *testing.T) {
 	}
 }
 
+func TestTimelineCompetingWriters(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, parent, write, _ := writer(t, dir)
+	second, otherParent, _, _ := writer(t, dir)
+	key := digest("shared")
+	a := Task{Trigger: key, Task: digest("first"), Session: key, Actor: key, Project: key, Process: first, Root: &parent}
+	b := a
+	b.Task, b.Process, b.Root = digest("second"), second, &otherParent
+	tr := Tracker{Source: t.TempDir() + "/tasks", BootID: func() string { return "fixture" }}
+	data, err := json.Marshal([]Task{a, b})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tr.Source, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	sample := func(available uint64) Frame {
+		f := frame(time.Now())
+		f.Boot = digest("fixture")
+		inv, files := hygiene.WatchInventory(t.Context(), dir, 32, nil, &hygiene.Sightings{})
+		scope := inv.LossScope(policy.LossTarget{Kind: "build", Path: dir})
+		if scope.Bytes == nil {
+			t.Fatal(inv.Gaps)
+		}
+		f.Volumes = []Volume{{scope.Device, key, available}}
+		tr.Observe(t.Context(), &f, Pass{Scopes: []monitor.LossScope{scope}, Files: []map[hygiene.FileID]hygiene.FileObservation{files}})
+		return f
+	}
+	base := sample(4 << 30)
+	write()
+	cross := sample(1 << 30)
+	cross.Alerts = []Crossing{{key, cross.Volumes[0].Device, base.At, 3 << 30}}
+	check := func(f Frame) {
+		t.Helper()
+		if first.PID == second.PID || len(f.Tasks) != 2 || f.Tasks[0].Process != first || f.Tasks[1].Process != second ||
+			!slices.Contains(f.Gaps, "ambiguous") || len(f.Changes) != 1 {
+			t.Fatal("missing competing writers", f)
+		}
+		if c := f.Changes[0]; c.Delta <= 0 || c.Link != 0 || c.Writer != "unknown" {
+			t.Fatal("attributed shared file", c)
+		}
+	}
+	check(cross)
+	s := Store{Dir: fixture(t)}
+	for _, f := range []Frame{base, cross} {
+		if got := s.Append(t.Context(), f); got != "recorded" {
+			t.Fatal(got)
+		}
+	}
+	rows, err := s.Read(t.Context())
+	if err != nil || len(rows) != 2 {
+		t.Fatal("readback", err)
+	}
+	check(rows[1])
+	r, err := Query(rows, key)
+	if err != nil || len(r.Frames) != 2 || len(r.Incidents) != 1 {
+		t.Fatal("query", err)
+	}
+	check(r.Frames[1])
+	refs := r.Incidents[0].Evidence
+	if len(refs) != 1 || refs[0].File != cross.Changes[0].File || refs[0].Task != "" || refs[0].ProcessToFile != "unknown" {
+		t.Fatal("incident attributed shared file", refs)
+	}
+}
+
 // Read the five allowlisted fields in a disposable child. Its parent
 // is this test, so no real workload supplies process evidence.
 func TestTimelineDeclaration(t *testing.T) {
