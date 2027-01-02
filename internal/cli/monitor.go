@@ -15,6 +15,7 @@ import (
 	"github.com/markdl-dev/agent-reaper/internal/proc"
 	"github.com/markdl-dev/agent-reaper/internal/report"
 	"github.com/markdl-dev/agent-reaper/internal/state"
+	"github.com/markdl-dev/agent-reaper/internal/timeline"
 )
 
 // newSources and newOpenFiles are replaceable in tests.
@@ -118,6 +119,9 @@ func runWatch(o *options, stdout, stderr io.Writer) int {
 		growth.Start(ctx, monitor.LastMeasured(hv.Growth))
 	}
 	var sampler lossSampler
+	if o.timeline {
+		sampler.configure(sd, o.taskFile)
+	}
 	start := time.Now()
 	for n := 0; o.count == 0 || n < o.count; n++ {
 		if n > 0 {
@@ -125,6 +129,9 @@ func runWatch(o *options, stdout, stderr io.Writer) int {
 			// (never early).
 			elapsed := time.Since(start)
 			next := start.Add((elapsed/interval + 1) * interval)
+			if sampler.detail {
+				sampler.between(ctx, pol.Monitor.Loss, next)
+			}
 			t := time.NewTimer(time.Until(next))
 			select {
 			case <-ctx.Done():
@@ -177,7 +184,16 @@ func watchOnce(ctx context.Context, pol *policy.Policy, c *monitor.HostCollector
 	if growth != nil && res.GrowthRecorded < len(measured) {
 		growth.Requeue(measured[res.GrowthRecorded:]) // recorded with a later sample
 	}
-	return watchResult(v, res)
+	v = watchResult(v, res)
+	// File-only retries do not emit watch output. Drain each recovered
+	// slot once, in policy order, at the next host sample.
+	v.LossRecovered = sampler.lossRecovery.take()
+	if sampler.detail {
+		sampler.pass.Recovered = sampler.timelineRecovery.take()
+		v.Timeline = sampler.record(ctx, v, false)
+		v.Timeline.Recovered = sampler.pass.Recovered
+	}
+	return v
 }
 
 func watchResult(v monitor.View, res monitor.RecordResult) monitor.View {
@@ -190,38 +206,134 @@ func watchResult(v monitor.View, res monitor.RecordResult) monitor.View {
 	return v
 }
 
-// A timeout may leave one syscall blocked. Do not start another sweep
-// during this watch session once the worker misses its deadline.
-type lossSampler struct{ stopped bool }
+// Keep the actual worker slot occupied until the last syscall returns.
+// A late result releases the slot but never becomes a fresh measurement.
+type walkResult struct {
+	scope     monitor.LossScope
+	subset    monitor.LossScope
+	protected bool
+	files     map[hygiene.FileID]hygiene.FileObservation
+}
 
-func (l *lossSampler) collect(ctx context.Context, targets []policy.LossTarget, remaining time.Duration) []monitor.LossScope {
+// A protected worktree can resume timeline measurements while its
+// ordinary rapid loss measurement remains incomplete.
+type scopeRecovery struct {
+	missed, recovered [policy.MaxLossTargets]bool
+}
+
+func (r *scopeRecovery) observe(slot int, available bool) bool {
+	resumed := available && r.missed[slot]
+	r.missed[slot] = !available
+	if resumed {
+		r.recovered[slot] = true
+	}
+	return resumed
+}
+
+func (r *scopeRecovery) take() []int {
+	var slots []int
+	for i, ok := range r.recovered {
+		if ok {
+			slots = append(slots, i+1)
+			r.recovered[i] = false
+		}
+	}
+	return slots
+}
+
+type lossSampler struct {
+	session          *timelineSession
+	walk             func(context.Context, string, int, []hygiene.FileID, bool) (hygiene.Inventory, map[hygiene.FileID]hygiene.FileObservation)
+	pending          [policy.MaxLossTargets]chan walkResult
+	lossRecovery     scopeRecovery
+	timelineRecovery scopeRecovery
+	exclude          []hygiene.FileID
+	detail           bool
+	pass             timeline.Pass
+}
+
+func (l *lossSampler) collect(parent context.Context, targets []policy.LossTarget, remaining time.Duration) []monitor.LossScope {
+	l.pass = timeline.Pass{}
 	if len(targets) == 0 {
 		return nil
 	}
+	if l.walk == nil {
+		l.walk = hygiene.WatchInventory
+	}
+	ctx, cancel := context.WithTimeout(parent, min(remaining, 250*time.Millisecond))
+	defer cancel()
 	out := make([]monitor.LossScope, len(targets))
-	gaps := func(reason string) []monitor.LossScope {
-		for i, t := range targets {
-			out[i] = monitor.LossScope{Kind: t.Kind, Gap: reason}
-		}
-		return out
-	}
-	if l.stopped {
-		return gaps("disabled_after_timeout")
-	}
-	if remaining <= 0 {
-		return gaps("budget_exhausted")
-	}
-	roots := make([]string, len(targets))
+	l.pass.Scopes = make([]monitor.LossScope, len(out))
+	l.pass.Protected = make([]bool, len(out))
+	l.pass.Files = make([]map[hygiene.FileID]hygiene.FileObservation, len(targets))
+	started := make([]bool, len(targets))
 	for i, t := range targets {
-		roots[i] = t.Path
+		out[i] = monitor.LossScope{Kind: t.Kind, Gap: "timeout"}
+		if l.pending[i] != nil {
+			select {
+			case <-l.pending[i]:
+				l.pending[i] = nil
+			default:
+				continue
+			}
+		}
+		if remaining <= 0 {
+			out[i].Gap = "budget_exhausted"
+			continue
+		}
+		if ctx.Err() != nil {
+			continue
+		}
+		done := make(chan walkResult, 1)
+		l.pending[i] = done
+		started[i] = true
+		exclude := l.exclude
+		go func() {
+			inv, files := l.walk(ctx, t.Path, 2048/len(targets), exclude, l.detail)
+			r := walkResult{scope: inv.LossScope(t), files: files}
+			if l.detail {
+				r.subset, r.protected = inv.TimelineScope(t)
+			}
+			if ctx.Err() != nil {
+				r = walkResult{scope: monitor.LossScope{Kind: t.Kind, Gap: "timeout"}}
+			}
+			done <- r
+		}()
 	}
-	snap := hygiene.Sweep(ctx, roots, hygiene.Limits{Entries: 2048, Depth: 16, Budget: min(remaining, 250*time.Millisecond)})
-	if snap.TimedOut {
-		l.stopped = true
-		return gaps("timeout")
+	for i, ok := range started {
+		if ok {
+			var r walkResult
+			select {
+			case r = <-l.pending[i]:
+			case <-ctx.Done():
+				// An earlier slow slot may have consumed the whole wait.
+				select {
+				case r = <-l.pending[i]:
+				default:
+					continue
+				}
+			}
+			l.pending[i] = nil
+			out[i] = r.scope
+			l.pass.Files[i] = r.files
+			if r.subset.Bytes != nil {
+				l.pass.Scopes[i] = r.subset
+				l.pass.Protected[i] = r.protected
+			}
+		}
 	}
-	for i, r := range snap.Roots {
-		out[i] = r.LossScope(targets[i])
+	l.pass.Finished = time.Now().UTC()
+	for i, x := range out {
+		if l.pass.Scopes[i].Bytes == nil {
+			l.pass.Scopes[i] = x
+		}
+		resumed := l.lossRecovery.observe(i, x.Bytes != nil)
+		if l.detail {
+			resumed = l.timelineRecovery.observe(i, l.pass.Scopes[i].Bytes != nil)
+		}
+		if resumed {
+			l.pass.Recovered = append(l.pass.Recovered, i+1)
+		}
 	}
 	return out
 }

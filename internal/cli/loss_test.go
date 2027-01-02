@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/markdl-dev/agent-reaper/internal/hygiene"
 	"github.com/markdl-dev/agent-reaper/internal/monitor"
 	"github.com/markdl-dev/agent-reaper/internal/policy"
 	"github.com/markdl-dev/agent-reaper/internal/report"
@@ -39,8 +41,8 @@ func TestLossSampling(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if sampler.collect(ctx, targets, time.Second)[0].Gap != "timeout" || sampler.collect(context.Background(), targets, time.Second)[1].Bytes != nil {
-		t.Fatal("timeout must stop further walks")
+	if sampler.collect(ctx, targets, time.Second)[0].Gap != "timeout" || sampler.collect(context.Background(), targets, time.Second)[1].Bytes == nil {
+		t.Fatal("cancellation must allow retry")
 	}
 }
 
@@ -118,16 +120,13 @@ func TestLossSkippedWalks(t *testing.T) {
 	collect := func(budget time.Duration) monitor.LossScope {
 		return sampler.collect(context.Background(), targets, budget)[0]
 	}
-	if x := collect(0); x.Gap != "budget_exhausted" || x.Bytes != nil || sampler.stopped {
+	if x := collect(0); x.Gap != "budget_exhausted" || x.Bytes != nil {
 		t.Errorf("no budget: %+v", x)
 	}
 	if x := collect(time.Second); x.Bytes == nil || x.Gap != "" {
 		t.Errorf("retry: %+v", x)
 	}
-	sampler.stopped = true
-	if x := collect(time.Second); x.Gap != "disabled_after_timeout" || x.Bytes != nil {
-		t.Errorf("disabled: %+v", x)
-	}
+
 }
 
 func TestLossWatchVisibleWriteError(t *testing.T) {
@@ -145,4 +144,35 @@ func TestLossWatchVisibleWriteError(t *testing.T) {
 	if err := report.WriteWatchLine(&b, v, ""); err != nil || !strings.Contains(b.String(), "[not recorded: flush failed]") || strings.Count(b.String(), "RAPID LOSS device 7") != 1 {
 		t.Fatal(b.String())
 	}
+}
+
+func TestLossIndependentRetries(t *testing.T) {
+	root := sweepFixture(t)
+	targets := []policy.LossTarget{{Kind: "temp", Path: root}, {Kind: "build", Path: root + "/.codex"}}
+	stalled := make(chan struct{})
+	finished := make(chan struct{})
+	var calls atomic.Int32
+	l := lossSampler{walk: func(ctx context.Context, path string, limit int, exclude []hygiene.FileID, detail bool) (hygiene.Inventory, map[hygiene.FileID]hygiene.FileObservation) {
+		if path == root && calls.Add(1) == 1 {
+			<-stalled
+			close(finished)
+		}
+		return hygiene.WatchInventory(ctx, path, limit, exclude, detail)
+	}}
+	for i := 0; i < 4; i++ {
+		got := l.collect(t.Context(), targets, 80*time.Millisecond)
+		if got[0].Gap != "timeout" || got[1].Bytes == nil || calls.Load() != 1 {
+			t.Fatalf("%+v calls=%d", got, calls.Load())
+		}
+	}
+	close(stalled)
+	<-finished
+	until := time.Now().Add(time.Second)
+	for time.Now().Before(until) {
+		if got := l.collect(t.Context(), targets, time.Second); got[0].Bytes != nil && len(l.pass.Recovered) == 1 {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("no recovery")
 }

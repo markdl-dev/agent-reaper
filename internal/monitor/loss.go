@@ -45,7 +45,7 @@ func validLoss(r Record) bool {
 		return false
 	}
 	for _, x := range r.LossScopes {
-		if !policy.ValidLossKind(x.Kind) {
+		if !policy.ValidHistoryLossKind(x.Kind) {
 			return false
 		}
 		if x.Bytes == nil {
@@ -475,4 +475,17 @@ func lossHarnesses(v *AgentView) map[AgentIdentity]string {
 		}
 	}
 	return seen
+}
+
+// LossReadings shares the rapid-loss comparator's identity and alias rules.
+func LossReadings(s Sample) []Filesystem {
+	byDevice := lossVolumes(s)
+	var out []Filesystem
+	for _, f := range s.Filesystems {
+		if v, ok := byDevice[f.Device]; ok {
+			out = append(out, v)
+			delete(byDevice, f.Device)
+		}
+	}
+	return out
 }

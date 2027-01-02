@@ -120,3 +120,39 @@ They cannot prove atomic snapshots, detect every reuse of an identifier
 or establish physical allocation on shared storage. Signed changes
 include decreases. Credit at most one increase, capped at net loss.
 All host swap and process evidence stays outside that calculation.
+
+## H
+
+- Timeline.bounds allows an 8 MiB SQLite database with 4 KiB pages and
+  one temporary journal of up to 8 MiB. The journal contains the previous
+  database image. Before returning rows or pruning, check every frame's
+  canonical encoding, timestamp, lineage and scope references. Keep at
+  most 24 hours, 4,096 frames and 3 MiB of payload.
+  Limit each frame to 32 KiB. Check the 32 MiB SQLite hard heap limit
+  before reading the snapshot. Budget 1.5 seconds for appending and
+  2 seconds per query including state lookup, reads, the final byte
+  comparison and output. Require at least 64 MiB available on the state
+  and timeline filesystems. Refuse any other file, schema or link.
+- Task.identity binds five 128-bit lowercase hex identifiers to a PID
+  and microsecond start time. Lineage contains the worker alone unless
+  a root is declared. In that case it ends at a distinct live ancestor
+  within eight processes, including the worker. PIDs cannot repeat and
+  parents cannot start later than their children. Check lineage before
+  and after inspecting descriptors. A link requires process start at or
+  before `observed_at` and `descriptor_at` at or after that observation.
+- Observation.scope uses up to eight slots, 2,048 entries, depth 16 and
+  250 ms per host pass. Only one walk may run per slot. Count allocated
+  bytes once per device and inode. A gap cannot prove disappearance.
+  Each slot appears at most once per frame. A file change requires a
+  measured slot on the same device in that frame. Persist changes to
+  each slot's identity, availability and gap reason. Track recovery of
+  protected subsets separately from recovery of full measurements.
+  A skipped state subtree changes the measurement stamp. History v1
+  uses `directory` for `temp` and `worktree` and includes the kind in
+  their stamps. The timeline retains the original kind.
+- Incident.window uses G start and crossing frames. Pair readings on the
+  same boot and volume. Check for gaps over two minutes between host
+  samples throughout the window, even after 64 references. File-only
+  observations cannot establish host continuity.
+  Report missing endpoints explicitly. Separate the observed peak above
+  baseline, growth still present and the remainder.

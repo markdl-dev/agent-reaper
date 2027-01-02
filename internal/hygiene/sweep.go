@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -48,6 +49,7 @@ type Item struct {
 	Attribution Attribution `json:"attribution"`
 }
 type Inventory struct {
+	excluded      FileID
 	device, mount uint64
 
 	Tier          string           `json:"provisional_free_tier,omitempty"`
@@ -186,7 +188,32 @@ func sweep(parent context.Context, roots []string, l Limits, expected *ReviewRoo
 
 const directoryFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC | unix.O_NONBLOCK
 
+// FileID never leaves the sampler. No path or file content is captured.
+type FileID struct{ Device, Inode uint64 }
+
+// At is the lower bound of the metadata observation. A later process
+// cannot receive a link even if the stat call itself stalled.
+type FileObservation struct {
+	Bytes int64
+	At    time.Time
+}
+
+func fileID(st unix.Stat_t) FileID { return FileID{uint64(st.Dev), st.Ino} }
+
+// WatchInventory runs synchronously so the caller owns the worker until
+// even a stalled system call has returned. Never nest a timed-out Sweep.
+func WatchInventory(ctx context.Context, path string, entries int, exclude []FileID, detail bool) (Inventory, map[FileID]FileObservation) {
+	ops := sweepFS{openat: unix.Openat, fstatfs: unix.Fstatfs, statChild: statChild, exclude: exclude}
+	if detail {
+		ops.files = make(map[FileID]FileObservation)
+	}
+	r := ops.inventory(ctx, path, Limits{Depth: 16}, &entries, nil, nil)
+	return r, ops.files
+}
+
 type sweepFS struct {
+	files     map[FileID]FileObservation
+	exclude   []FileID
 	fstatfs   func(int, *unix.Statfs_t) error
 	openat    func(int, string, int, uint32) (int, error)
 	statChild func(context.Context, int, string, *unix.Stat_t) error
@@ -209,6 +236,13 @@ func (ops sweepFS) openRoot(ctx context.Context, path string) (int, error) {
 		if err := ctx.Err(); err != nil {
 			unix.Close(fd)
 			return -1, err
+		}
+		if len(ops.exclude) > 0 {
+			var st unix.Stat_t
+			if unix.Fstat(fd, &st) != nil || slices.Contains(ops.exclude, fileID(st)) {
+				unix.Close(fd)
+				return -1, unix.EACCES
+			}
 		}
 		if remaining == "" {
 			return fd, nil
@@ -323,7 +357,7 @@ func (ops sweepFS) inventory(ctx context.Context, path string, l Limits, left *i
 	}
 	r.Complete = true
 	r.Groups = make(map[string]int64)
-	w := walk{statChild: ops.statChild, ctx: ctx, left: left, seen: make(map[string]bool), report: &r}
+	w := walk{files: ops.files, exclude: ops.exclude, statChild: ops.statChild, ctx: ctx, left: left, seen: make(map[string]bool), report: &r}
 	w.dir(f, st, l.Depth, kind, path == "/")
 	if canceled() {
 		return r
@@ -360,6 +394,8 @@ func (r *Inventory) childError(err error) {
 }
 
 type walk struct {
+	files     map[FileID]FileObservation
+	exclude   []FileID
 	statChild func(context.Context, int, string, *unix.Stat_t) error
 	ctx       context.Context
 	left      *int
@@ -416,6 +452,10 @@ func (w *walk) dir(f *os.File, base unix.Stat_t, depth int, kind string, atRoot 
 		r.Entries++
 		name := names[0]
 		var st unix.Stat_t
+		var observed time.Time
+		if w.files != nil {
+			observed = time.Now().UTC()
+		}
 		if err := w.statChild(w.ctx, fd, name, &st); err != nil {
 			r.childError(err)
 			continue
@@ -425,6 +465,10 @@ func (w *walk) dir(f *os.File, base unix.Stat_t, depth int, kind string, atRoot 
 		}
 		if st.Dev != base.Dev {
 			r.gap("mount")
+			continue
+		}
+		if slices.Contains(w.exclude, fileID(st)) {
+			r.excluded = fileID(st)
 			continue
 		}
 		k := group(kind, name, atRoot)
@@ -462,7 +506,7 @@ func (w *walk) dir(f *os.File, base unix.Stat_t, depth int, kind string, atRoot 
 			}
 			sub.Close()
 		case unix.S_IFREG:
-			w.file(st, k)
+			w.file(st, k, observed)
 		case unix.S_IFLNK:
 			r.gap("link")
 		default:
@@ -478,7 +522,7 @@ func (w *walk) dir(f *os.File, base unix.Stat_t, depth int, kind string, atRoot 
 	}
 }
 
-func (w *walk) file(st unix.Stat_t, k string) {
+func (w *walk) file(st unix.Stat_t, k string, observed time.Time) {
 	r := w.report
 	id := identity(st)
 	if st.Nlink != 1 {
@@ -493,6 +537,9 @@ func (w *walk) file(st unix.Stat_t, k string) {
 		return
 	}
 	size := st.Blocks * 512
+	if w.files != nil && st.Nlink == 1 {
+		w.files[fileID(st)] = FileObservation{Bytes: size, At: observed}
+	}
 	r.Files++
 	r.Logical += st.Size
 	r.Allocated += size
@@ -550,7 +597,25 @@ func (r Inventory) LossScope(t policy.LossTarget) monitor.LossScope {
 	}
 	x.Device = r.device
 	x.Stamp = monitor.GrowthDef(t.Path, fmt.Sprintf("%s/%d", r.Identity, r.mount))
+	// Preserve G's stamp unless the walk actually skipped private state.
+	if r.excluded != (FileID{}) {
+		x.Stamp = monitor.GrowthDef(x.Stamp, fmt.Sprintf("excluded/%d/%d", r.excluded.Device, r.excluded.Inode))
+	}
 	n := r.Allocated
 	x.Bytes = &n
 	return x
+}
+
+// TimelineScope can compare the visible portion of a worktree when the
+// only exclusions are protected entries such as .git. Keep the exclusion
+// explicit. Never feed this subset back into rapid loss estimates.
+func (r Inventory) TimelineScope(t policy.LossTarget) (monitor.LossScope, bool) {
+	// The same root reached through an APFS alias has one identity.
+	t.Path = ""
+	if len(r.Gaps) == 1 && r.Gaps["protected"] > 0 && r.CapacityKnown && r.device != 0 {
+		r.Gaps = nil
+		r.Complete = true
+		return r.LossScope(t), true
+	}
+	return r.LossScope(t), false
 }

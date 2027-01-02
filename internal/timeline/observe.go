@@ -1,0 +1,291 @@
+package timeline
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"syscall"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/hygiene"
+	"github.com/markdl-dev/agent-reaper/internal/monitor"
+	"github.com/markdl-dev/agent-reaper/internal/state"
+	"golang.org/x/sys/unix"
+)
+
+type Pass struct {
+	Finished  time.Time
+	Scopes    []monitor.LossScope
+	Files     []map[hygiene.FileID]hygiene.FileObservation
+	Protected []bool
+	Recovered []int
+}
+
+type Tracker struct {
+	Source   string
+	last     Pass
+	boot     string
+	tasks    []Evidence
+	coverage []Scope
+	gaps     []string
+}
+
+func (f *Frame) gap(reason string) {
+	if !slices.Contains(f.Gaps, reason) {
+		f.Gaps = append(f.Gaps, reason)
+	}
+}
+
+func declarationKey(key string, depth int) bool {
+	switch key {
+	case "pid", "start_us":
+		return depth == 1 || depth == 2
+	case "trigger", "task", "session", "actor", "project", "root":
+		return depth == 1
+	}
+	return false
+}
+
+// Reject duplicate fields, including case variants that encoding/json
+// would silently merge. The only nested object allowed is a root.
+func uniqueKeys(d *json.Decoder, depth int) bool {
+	token, err := d.Token()
+	if err != nil || depth > 3 || token == nil {
+		return false
+	}
+	delim, ok := token.(json.Delim)
+	if !ok {
+		return true
+	}
+	seen := map[string]bool{}
+	for d.More() {
+		if delim == '{' {
+			name, err := d.Token()
+			key, ok := name.(string)
+			if err != nil || !ok || !declarationKey(key, depth) || seen[key] {
+				return false
+			}
+			seen[key] = true
+		}
+		if !uniqueKeys(d, depth+1) {
+			return false
+		}
+	}
+	_, err = d.Token()
+	return err == nil
+}
+
+func declarations(path string) ([]Task, bool) {
+	if !filepath.IsAbs(path) || state.CheckPrivateFile(path) != nil {
+		return nil, false
+	}
+	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, false
+	}
+	defer file.Close()
+	st, err := file.Stat()
+	if err != nil || state.CheckPrivateOpen(file) != nil || st.Sys().(*syscall.Stat_t).Nlink != 1 || st.Size() > 4096 {
+		return nil, false
+	}
+	b, err := io.ReadAll(io.LimitReader(file, 4097))
+	if err != nil || int64(len(b)) != st.Size() {
+		return nil, false
+	}
+	current, err := os.Lstat(path)
+	if err != nil || !os.SameFile(st, current) || st.Size() != current.Size() || !st.ModTime().Equal(current.ModTime()) {
+		return nil, false
+	}
+	var tasks []Task
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if !uniqueKeys(json.NewDecoder(bytes.NewReader(b)), 0) || d.Decode(&tasks) != nil || d.Decode(new(any)) != io.EOF || len(tasks) == 0 || len(tasks) > 8 {
+		return nil, false
+	}
+	for _, t := range tasks {
+		if !t.valid() {
+			return nil, false
+		}
+	}
+	return tasks, true
+}
+
+func chain(t Task) []Process {
+	var out []Process
+	pid := t.PID
+	for len(out) < 8 {
+		p, parent, ok := identify(pid)
+		if !ok || len(out) == 0 && p != t.Process || len(out) > 0 && p.Start > out[len(out)-1].Start {
+			return nil
+		}
+		out = append(out, p)
+		if t.Root == nil || p == *t.Root {
+			if !t.validLineage(out) {
+				return nil
+			}
+			return out
+		}
+		pid = parent
+	}
+	return nil
+}
+
+func (t *Tracker) links(ctx context.Context, f *Frame) map[hygiene.FileID]int {
+	if t.Source == "" {
+		f.gap("no_task_source")
+		return nil
+	}
+	tasks, ok := declarations(t.Source)
+	if !ok {
+		f.gap("task_unavailable")
+		return nil
+	}
+	links := map[hygiene.FileID]int{}
+	for _, task := range tasks {
+		before := chain(task)
+		if len(before) == 0 {
+			f.gap("identity_unverified")
+			continue
+		}
+		ids, ok := writable(ctx, task.PID)
+		descriptorAt := time.Now().UTC()
+		if !ok {
+			f.gap("descriptor_gap")
+			continue
+		}
+		if !slices.Equal(before, chain(task)) {
+			f.gap("identity_unverified")
+			continue
+		}
+		f.Tasks = append(f.Tasks, Evidence{Task: task, Lineage: before, DescriptorAt: descriptorAt})
+		for _, id := range ids {
+			if old, seen := links[id]; seen && old != len(f.Tasks) {
+				links[id] = 0
+				f.gap("ambiguous")
+			} else {
+				links[id] = len(f.Tasks)
+			}
+		}
+	}
+	return links
+}
+
+// Only comparable complete passes establish creation or disappearance.
+// Repeated observations across overlapping slots yield just one change.
+func (t *Tracker) Observe(ctx context.Context, f *Frame, p Pass) bool {
+	if t.boot != f.Boot {
+		t.last = Pass{}
+		t.boot = f.Boot
+	}
+	if len(p.Scopes) == 0 {
+		f.gap("no_scopes")
+	}
+	if len(p.Recovered) > 0 {
+		f.gap("recovered")
+	}
+	links := t.links(ctx, f)
+	seen := map[hygiene.FileID]bool{}
+	for i, s := range p.Scopes {
+		r := Scope{Slot: i + 1, Kind: s.Kind, Gap: s.Gap, Device: s.Device, Bytes: s.Bytes}
+		if s.Bytes != nil {
+			r.ID = digest(s.Stamp)
+		}
+		if i < len(p.Protected) && p.Protected[i] {
+			r.Gap = "protected_excluded"
+			f.gap("partial")
+		}
+		f.Scopes = append(f.Scopes, r)
+		if s.Bytes == nil {
+			f.gap("partial")
+			continue
+		}
+		if i >= len(t.last.Scopes) || t.last.Scopes[i].Bytes == nil || t.last.Scopes[i].Stamp != s.Stamp || t.last.Scopes[i].Kind != s.Kind || t.last.Scopes[i].Device != s.Device {
+			f.gap("baseline")
+			continue
+		}
+		old, now := t.last.Files[i], p.Files[i]
+		add := func(id hygiene.FileID, a, b int64, observed time.Time) {
+			if a == b || seen[id] {
+				return
+			}
+			seen[id] = true
+			if len(f.Changes) >= 64 {
+				f.gap("changes_capped")
+				return
+			}
+			c := Change{ObservedAt: observed, Slot: i + 1, Device: id.Device, File: digest(id), Before: a, After: b, Delta: b - a, Writer: "unknown"}
+			if n := links[id]; n > 0 && b > 0 {
+				if f.Tasks[n-1].compatible(observed) {
+					c.Link = n
+					c.Writer = "writable_descriptor"
+				} else {
+					f.gap("timing_unverified")
+				}
+			}
+			f.Changes = append(f.Changes, c)
+		}
+		for id, b := range now {
+			add(id, old[id].Bytes, b.Bytes, b.At)
+		}
+		for id, a := range old {
+			if _, ok := now[id]; !ok {
+				add(id, a.Bytes, 0, p.Finished)
+			}
+		}
+	}
+	// Record the arrival or exit of a short-lived task, even on an
+	// otherwise quiet pass. Repeated identical gaps need no extra writes.
+	sameTasks := slices.EqualFunc(t.tasks, f.Tasks, func(a, b Evidence) bool {
+		return reflect.DeepEqual(a.Task, b.Task) && slices.Equal(a.Lineage, b.Lineage)
+	})
+	changed := len(f.Changes) > 0 || len(p.Recovered) > 0 || !sameTasks || !reflect.DeepEqual(t.coverage, f.Scopes) || !slices.Equal(t.gaps, f.Gaps)
+	t.last, t.tasks, t.gaps, t.coverage = p, f.Tasks, f.Gaps, f.Scopes
+	return changed
+}
+
+// ParentTask lets a cooperating launcher emit a declaration for its own
+// shell or worker before exec. Only these five opaque variables are read.
+func ParentTask() (Task, bool) {
+	p, _, ok := identify(os.Getppid())
+	t := Task{
+		Process: p,
+		Trigger: os.Getenv("AGENT_REAPER_TRIGGER_ID"),
+		Task:    os.Getenv("AGENT_REAPER_TASK_ID"),
+		Session: os.Getenv("AGENT_REAPER_SESSION_ID"),
+		Actor:   os.Getenv("AGENT_REAPER_ACTOR_ID"),
+		Project: os.Getenv("AGENT_REAPER_PROJECT_ID"),
+	}
+	return t, ok && t.valid()
+}
+
+func NewFrame(s monitor.Sample, alerts []monitor.LossReport) Frame {
+	f := Frame{At: s.Time.UTC()}
+	if s.Boot != "" {
+		f.Boot = digest(s.Boot)
+	}
+	for _, v := range monitor.LossReadings(s) {
+		available := uint64(v.Available.Num)
+		if v.ExactAvailable != 0 {
+			available = uint64(v.ExactAvailable)
+		}
+		key := struct {
+			Key    string
+			Device uint64
+			Total  float64
+			Exact  uint64
+		}{v.Key, v.Device, v.Total.Num, uint64(v.ExactTotal)}
+		f.Volumes = append(f.Volumes, Volume{v.Device, digest(key), available})
+	}
+	if len(f.Volumes) == 0 {
+		f.gap("volume_gap")
+	}
+	for _, a := range alerts {
+		f.Alerts = append(f.Alerts, Crossing{a.ID, a.Device, a.Start, a.Lost})
+	}
+	return f
+}

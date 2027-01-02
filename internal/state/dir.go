@@ -171,6 +171,15 @@ func CheckPrivateDirPath(path string) error {
 	return checkPrivate(fi, path, true)
 }
 
+// CheckPrivateOpenDir checks ownership and mode on the pinned directory.
+func CheckPrivateOpenDir(d *os.File) error {
+	fi, err := d.Stat()
+	if err != nil {
+		return err
+	}
+	return checkPrivate(fi, d.Name(), true)
+}
+
 // CheckPrivateOpen validates an already opened regular file through its
 // descriptor (no path re-resolution between open and check).
 func CheckPrivateOpen(f *os.File) error {

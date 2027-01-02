@@ -1,0 +1,451 @@
+package timeline
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/state"
+	"modernc.org/sqlite"
+	lib "modernc.org/sqlite/lib"
+)
+
+func fixture(t *testing.T) *state.Dir {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sd, err := state.Open(root+"/private", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sd
+}
+func frame(at time.Time) Frame { return Frame{At: at.UTC(), Boot: strings.Repeat("a", 32)} }
+func TestTimelineStore(t *testing.T) {
+	sd := fixture(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	s := Store{Dir: sd}
+	if _, err := s.Read(ctx); err == nil {
+		t.Fatal("missing")
+	}
+	if names, _ := os.ReadDir(sd.Path); len(names) != 0 {
+		t.Fatal("read created state")
+	}
+	s.space = func(*os.File) bool { return false }
+	if got := s.Append(ctx, frame(now)); got != "low_disk" {
+		t.Fatal(got)
+	}
+	if names, _ := os.ReadDir(sd.Path); len(names) != 0 {
+		t.Fatal("low disk write")
+	}
+	s.space = nil
+	lock, err := sd.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Append(ctx, frame(now)) != "busy" {
+		t.Fatal("lock bypass")
+	}
+	lock.Release()
+	for _, at := range []time.Time{now.Add(-25 * time.Hour), now.Add(-time.Minute), now} {
+		if got := s.Append(ctx, frame(at)); got != "recorded" {
+			t.Fatal(got)
+		}
+	}
+	p := filepath.Join(sd.Path, "timeline", "events.db")
+	b, err := os.ReadFile(p)
+	if err != nil || !bytes.HasPrefix(b, []byte("SQLite format 3")) || len(b) > maxDB {
+		t.Fatal("sqlite")
+	}
+	rows, err := (Store{Dir: sd}).Read(ctx)
+	if err != nil || len(rows) != 2 || !rows[1].At.Equal(now) {
+		t.Fatal(rows, err)
+	}
+	if s.Append(ctx, frame(now.Add(-time.Second))) == "recorded" {
+		t.Fatal("rollback")
+	}
+	bad := frame(now.Add(time.Second))
+	bad.Boot = "PRIVATE_SECRET"
+	if s.Append(ctx, bad) == "recorded" {
+		t.Fatal("invalid frame")
+	}
+	if after, _ := os.ReadFile(p); !bytes.Equal(b, after) {
+		t.Fatal("unexpected mutation")
+	}
+}
+func TestTimelineCustody(t *testing.T) {
+	for _, name := range []string{"events.db", "events.db-journal", "events.db-wal", "events.db-shm", "unknown", "hard", "damage", "mode", "directory"} {
+		t.Run(name, func(t *testing.T) {
+			sd := fixture(t)
+			victim := sd.Path + "/audit.jsonl"
+			if err := os.WriteFile(victim, []byte("secret"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			dir := sd.Path + "/timeline"
+			p := dir + "/events.db"
+			if name != "directory" {
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var err error
+			switch name {
+			case "directory":
+				err = os.Symlink(t.TempDir(), dir)
+			case "hard":
+				err = os.Link(victim, p)
+			case "damage":
+				err = os.WriteFile(p, []byte("broken"), 0600)
+			case "mode":
+				err = os.WriteFile(p, nil, 0644)
+			default:
+				err = os.Symlink(victim, dir+"/"+name)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := Store{Dir: sd}
+			if s.Append(t.Context(), frame(time.Now())) == "recorded" {
+				t.Fatal("unsafe write")
+			}
+			if _, err := s.Read(t.Context()); err == nil {
+				t.Fatal("unsafe read")
+			}
+			if b, _ := os.ReadFile(victim); string(b) != "secret" {
+				t.Fatal("neighbor changed")
+			}
+		})
+	}
+}
+
+func TestTimelineBounds(t *testing.T) {
+	dir := fixture(t)
+	s := Store{Dir: dir}
+	now := time.Now().UTC()
+	if s.Append(t.Context(), frame(now)) != "recorded" {
+		t.Fatal("setup")
+	}
+	// A few virtual rows exercise the count bound using a small test limit.
+	s.rows = 2
+	for i := 1; i <= 3; i++ {
+		if s.Append(t.Context(), frame(now.Add(time.Duration(i)*time.Second))) != "recorded" {
+			t.Fatal(i)
+		}
+	}
+	rows, err := s.Read(t.Context())
+	if err != nil || len(rows) != 2 || !rows[0].At.Equal(now.Add(2*time.Second)) {
+		t.Fatal(rows, err)
+	}
+	db := dir.Path + "/timeline/events.db"
+	info, err := os.Lstat(db)
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatal("db mode")
+	}
+	entries, _ := os.ReadDir(dir.Path + "/timeline")
+	if len(entries) != 1 {
+		t.Fatal("residual sidecar")
+	}
+	for _, sidecar := range []string{"-journal", "-shm", "-wal"} {
+		p := db + sidecar
+		if err := os.WriteFile(p, []byte("untrusted"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if s.Append(t.Context(), frame(now.Add(time.Hour))) == "recorded" {
+			t.Fatal("sidecar accepted")
+		}
+		if data, _ := os.ReadFile(p); string(data) != "untrusted" {
+			t.Fatal("sidecar modified")
+		}
+	}
+}
+
+func TestTimelineInitAndSchema(t *testing.T) {
+	sd := fixture(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.WriteFile(home+"/.sqliterc", []byte(".quit 99\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	s := Store{Dir: sd}
+	if got := s.Append(t.Context(), frame(now)); got != "recorded" {
+		t.Fatal(got)
+	}
+	dir := sd.Path + "/timeline"
+	alterFixture(t, dir+"/events.db", "CREATE TABLE foreign_data(secret TEXT)")
+	before, _ := os.ReadFile(dir + "/events.db")
+	if got := s.Append(t.Context(), frame(now.Add(time.Minute))); got == "recorded" {
+		t.Fatal("accepted unexpected schema")
+	}
+	if _, err := s.Read(t.Context()); err == nil {
+		t.Fatal("unexpected schema readable")
+	}
+	after, _ := os.ReadFile(dir + "/events.db")
+	if !bytes.Equal(before, after) {
+		t.Fatal("unexpected schema modified")
+	}
+}
+
+// Only fixture setup opens a database by pathname.
+func alterFixture(t *testing.T, path, query string, args ...any) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.ExecContext(t.Context(), query, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTimelineRefusesInconsistentEvidence(t *testing.T) {
+	for name, corrupt := range map[string]func(*Frame){
+		"wrong root":          func(f *Frame) { f.Tasks[0].Root.Start-- },
+		"missing root":        func(f *Frame) { f.Tasks[0].Lineage = f.Tasks[0].Lineage[:1] },
+		"undeclared ancestor": func(f *Frame) { f.Tasks[0].Root = nil },
+		"repeated PID": func(f *Frame) {
+			e := &f.Tasks[0]
+			e.Lineage = []Process{e.Process, e.Process, *e.Root}
+		},
+		"younger parent": func(f *Frame) {
+			e := &f.Tasks[0]
+			e.Lineage = []Process{e.Process, {35, 50}, *e.Root}
+		},
+		"self root": func(f *Frame) {
+			f.Tasks[0].Root = &f.Tasks[0].Process
+			f.Tasks[0].Lineage = f.Tasks[0].Lineage[:1]
+		},
+		"missing slot":    func(f *Frame) { f.Changes[0].Slot = 2 },
+		"unmeasured slot": func(f *Frame) { f.Scopes[0] = Scope{Slot: 1, Kind: "temp", Gap: "timeout"} },
+		"duplicate slot":  func(f *Frame) { f.Scopes = append(f.Scopes, f.Scopes[0]) },
+		"wrong device":    func(f *Frame) { f.Changes[0].Device++ },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := Store{Dir: fixture(t)}
+			f := frame(time.Now())
+			id := digest(1)
+			worker, root := Process{42, 45}, Process{20, 30}
+			task := Task{Trigger: id, Task: id, Session: id, Actor: id, Project: id, Process: worker, Root: &root}
+			f.Tasks = []Evidence{{Task: task, DescriptorAt: f.At, Lineage: []Process{worker, root}}}
+			n := int64(4096)
+			f.Scopes = []Scope{{1, "temp", id, 1, &n, "protected_excluded"}}
+			f.Changes = []Change{{ObservedAt: f.At, Slot: 1, Device: 1, File: id, After: n, Delta: n, Link: 1, Writer: "writable_descriptor"}}
+			if got := s.Append(t.Context(), f); got != "recorded" {
+				t.Fatal(got)
+			}
+			corrupt(&f)
+			raw, err := json.Marshal(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			alterFixture(t, s.Dir.Path+"/timeline/events.db", "UPDATE events SET payload=?", raw)
+			checkDamagedRow(t, s, f.At)
+		})
+	}
+}
+
+func TestTimelineRefusesDamagedRows(t *testing.T) {
+	for name, query := range map[string]string{
+		"invalid frame":   "UPDATE events SET payload=CAST(replace(CAST(payload AS TEXT),'aaaa','zzzz') AS BLOB)",
+		"malformed":       "UPDATE events SET payload=X'7B'",
+		"noncanonical":    "UPDATE events SET payload=CAST(payload||' ' AS BLOB)",
+		"wrong timestamp": "UPDATE events SET at=at+1",
+		"wrong type":      "UPDATE events SET payload=CAST(payload AS TEXT)",
+		"oversized":       "UPDATE events SET payload=zeroblob(4*1024*1024)",
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := Store{Dir: fixture(t)}
+			now := time.Now()
+			if got := s.Append(t.Context(), frame(now)); got != "recorded" {
+				t.Fatal(got)
+			}
+			p := s.Dir.Path + "/timeline/events.db"
+			alterFixture(t, p, query)
+			checkDamagedRow(t, s, now)
+		})
+	}
+}
+
+func checkDamagedRow(t *testing.T, s Store, now time.Time) {
+	t.Helper()
+	p := s.Dir.Path + "/timeline/events.db"
+	before, err := os.ReadFile(p)
+	if err != nil || len(before) > maxDB {
+		t.Fatal("bad fixture", err)
+	}
+	if got := s.Append(t.Context(), frame(now.Add(25*time.Hour))); got == "recorded" {
+		t.Fatal("pruned damaged record")
+	}
+	if _, err := s.Read(t.Context()); err == nil {
+		t.Fatal("read damaged record")
+	}
+	if after, err := os.ReadFile(p); err != nil || !bytes.Equal(before, after) {
+		t.Fatal("changed damaged database")
+	}
+}
+
+func TestTimelineHeapLimit(t *testing.T) {
+	err := withSQLite(t.Context(), func(c *sql.Conn) error {
+		var n int
+		return c.QueryRowContext(t.Context(), "SELECT length(hex(zeroblob(?)))", heapLimit/2+1).Scan(&n)
+	})
+	var se *sqlite.Error
+	if !errors.As(err, &se) || se.Code() != lib.SQLITE_NOMEM {
+		t.Fatalf("expected SQLITE_NOMEM, got %v", err)
+	}
+}
+
+func TestTimelineReplacement(t *testing.T) {
+	for _, name := range []string{"directory", "database", "hardlink", "journal"} {
+		t.Run(name, func(t *testing.T) {
+			s := Store{Dir: fixture(t)}
+			other := Store{Dir: fixture(t)}
+			now := time.Now()
+			for _, st := range []Store{s, other} {
+				if got := st.Append(t.Context(), frame(now)); got != "recorded" {
+					t.Fatal(got)
+				}
+			}
+			dir := s.Dir.Path + "/timeline"
+			p := dir + "/events.db"
+			victim := other.Dir.Path + "/timeline/events.db"
+			before, err := os.ReadFile(victim)
+			if err != nil {
+				t.Fatal(err)
+			}
+			called := false
+			s.beforeCommit = func() {
+				called = true
+				switch name {
+				case "directory":
+					if err := os.Rename(dir, dir+"-old"); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Rename(filepath.Dir(victim), dir); err != nil {
+						t.Fatal(err)
+					}
+					victim = p
+				case "database", "hardlink":
+					if err := os.Rename(p, dir+"-original"); err != nil {
+						t.Fatal(err)
+					}
+					if name == "hardlink" {
+						if err := os.Link(victim, p); err != nil {
+							t.Fatal(err)
+						}
+					} else {
+						if err := os.Rename(victim, p); err != nil {
+							t.Fatal(err)
+						}
+						victim = p
+					}
+				case "journal":
+					if err := os.Link(victim, p+"-journal"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if got := s.Append(t.Context(), frame(now.Add(time.Second))); got == "recorded" || !called {
+				t.Fatal(got)
+			}
+			if after, err := os.ReadFile(victim); err != nil || !bytes.Equal(before, after) {
+				t.Fatal("neighbor changed", err)
+			}
+		})
+	}
+}
+
+func TestTimelineSeparateMount(t *testing.T) {
+	s := Store{Dir: fixture(t)}
+	dir, err := s.Dir.Subdir("timeline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mount, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := false
+	s.space = func(f *os.File) bool {
+		info, err := f.Stat()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if os.SameFile(info, mount) {
+			checked = true
+			return false
+		}
+		return true
+	}
+	if got := s.Append(t.Context(), frame(time.Now())); got != "low_disk" || !checked {
+		t.Fatal(got)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatal("created database on low mount")
+	}
+}
+
+// Every row is independently valid. Only the total count exceeds policy.
+func TestTimelineRefusesExcessRows(t *testing.T) {
+	s := Store{Dir: fixture(t)}
+	at := time.Now().UTC().Add(-time.Hour)
+	if got := s.Append(t.Context(), frame(at)); got != "recorded" {
+		t.Fatal(got)
+	}
+	path := s.Dir.Path + "/timeline/events.db"
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	stmt, err := tx.PrepareContext(t.Context(), "INSERT INTO events VALUES(?,?)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stmt.Close()
+	for i := 1; i <= maxRows; i++ {
+		next := frame(at.Add(time.Duration(i) * time.Millisecond))
+		data, err := json.Marshal(next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = stmt.ExecContext(t.Context(), next.At.UnixMicro(), data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil || len(before) > maxPayload {
+		t.Fatal("invalid count fixture", err)
+	}
+	if got := s.Append(t.Context(), frame(time.Now())); got == "recorded" {
+		t.Fatal("pruned excess rows")
+	}
+	if _, err := s.Read(t.Context()); err == nil {
+		t.Fatal("read excess rows")
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
+		t.Fatal("modified over-limit state")
+	}
+}

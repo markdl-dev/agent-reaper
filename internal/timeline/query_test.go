@@ -1,0 +1,214 @@
+package timeline
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/hygiene"
+	"github.com/markdl-dev/agent-reaper/internal/monitor"
+)
+
+func TestTimelineIncident(t *testing.T) {
+	at := time.Date(2027, 1, 2, 8, 0, 0, 0, time.UTC)
+	id := strings.Repeat("c", 32)
+	var rows []Frame
+	for i := 0; i <= 16; i++ {
+		f := frame(at.Add(time.Duration(i) * time.Minute))
+		f.Volumes = []Volume{{1, digest(1), uint64(100 + i)}}
+		n := int64(100)
+		if i == 1 {
+			f.Alerts = []Crossing{{id, 1, at, 500}}
+			n = 200
+		}
+		if i == 2 {
+			n = 350
+		}
+		if i >= 3 {
+			n = 150
+		}
+		f.Scopes = []Scope{{1, "temp", digest(1), 1, &n, ""}}
+		rows = append(rows, f)
+	}
+	r, err := Query(rows, id)
+	if err != nil || len(r.Incidents) != 1 {
+		t.Fatal(err)
+	}
+	inc := r.Incidents[0]
+	if inc.Five.AvailableDelta == nil || *inc.Five.AvailableDelta != 5 || inc.Fifteen.AvailableDelta == nil || *inc.Fifteen.AvailableDelta != 15 {
+		t.Fatal(inc)
+	}
+	v := inc.Fifteen.Scopes[0]
+	if v.Peak != 350 || v.Temporary != 200 || v.Retained != 50 {
+		t.Fatalf("%+v", v)
+	}
+	rows[4].Scopes[0].Bytes = nil
+	rows[10].Boot = digest(123)
+	r, _ = Query(rows, id)
+	if r.Incidents[0].Fifteen.AvailableDelta != nil || !r.Incidents[0].Five.Partial {
+		t.Fatal("concealed discontinuity")
+	}
+	if _, err := Query(rows, strings.Repeat("b", 32)); err == nil {
+		t.Fatal("unknown incident")
+	}
+}
+
+func TestTimelineDeclarations(t *testing.T) {
+	file := t.TempDir() + "/tasks"
+	id := strings.Repeat("e", 32)
+	data, _ := json.Marshal([]Task{{Trigger: id, Task: id, Actor: id, Project: id, Session: id, Process: Process{42, 45}}})
+	for _, b := range [][]byte{data, bytes.Replace(data, []byte("{"), []byte(`{"pid":99,`), 1), bytes.Replace(data, []byte(id), []byte("PRIVATE_SECRET"), 1), append(data, '1'), bytes.Repeat([]byte("x"), 4097)} {
+		if err := os.WriteFile(file, b, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := declarations(file); ok != bytes.Equal(data, b) {
+			t.Fatal("unexpected declaration validation")
+		}
+	}
+}
+
+func TestTimelineDeclarationAliases(t *testing.T) {
+	file := t.TempDir() + "/tasks"
+	id := digest(1)
+	task := Task{Trigger: id, Task: id, Actor: id, Project: id, Session: id, Process: Process{42, 45}, Root: &Process{20, 30}}
+	data, _ := json.Marshal([]Task{task})
+	for _, alias := range []string{"ſtart_us", `\u017ftart_us`, "Start_us", `\u0073tart_us`} {
+		for _, value := range []string{"45", "30"} {
+			key := `"start_us":` + value
+			b := strings.Replace(string(data), key, key+`,"`+alias+`":1`, 1)
+			if err := os.WriteFile(file, []byte(b), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := declarations(file); ok {
+				t.Fatalf("accepted %s at %s", alias, value)
+			}
+		}
+	}
+}
+
+func TestTimelineCoverageChange(t *testing.T) {
+	var tr Tracker
+	n := int64(1)
+	complete := monitor.LossScope{Kind: "build", Device: 1, Stamp: "root", Bytes: &n}
+	pass := func(second monitor.LossScope) bool {
+		f := frame(time.Now())
+		p := Pass{Scopes: []monitor.LossScope{{Kind: "temp", Gap: "incomplete"}, second}, Files: make([]map[hygiene.FileID]hygiene.FileObservation, 2)}
+		return tr.Observe(t.Context(), &f, p)
+	}
+	pass(complete)
+	pass(complete)
+	if pass(complete) {
+		t.Fatal("repeated coverage")
+	}
+	if !pass(monitor.LossScope{Kind: "build", Gap: "timeout"}) || !pass(monitor.LossScope{Kind: "build", Gap: "budget_exhausted"}) || !pass(complete) {
+		t.Fatal("lost per-slot coverage")
+	}
+	complete.Stamp = "new"
+	if !pass(complete) {
+		t.Fatal("lost identity change")
+	}
+}
+
+func TestTimelineIncidentCaps(t *testing.T) {
+	var tr Tracker
+	now := time.Now()
+	observe := func(i int, n int64) Frame {
+		f := frame(now.Add(time.Duration(i) * time.Minute))
+		f.Volumes = []Volume{{1, digest(1), 100}}
+		files := map[hygiene.FileID]hygiene.FileObservation{}
+		for j := range 65 {
+			files[hygiene.FileID{Device: 1, Inode: uint64(j + 1)}] = hygiene.FileObservation{Bytes: n, At: f.At}
+		}
+		p := Pass{Scopes: []monitor.LossScope{{Kind: "temp", Device: 1, Stamp: "x", Bytes: &n}}, Files: []map[hygiene.FileID]hygiene.FileObservation{files}}
+		tr.Observe(t.Context(), &f, p)
+		return f
+	}
+	base, first := observe(0, 0), observe(1, 1)
+	a := Crossing{digest(2), 1, base.At, 1}
+	inc := Incident{Crossing: a}
+	inc.link([]Frame{base, first}, first)
+	if len(inc.Evidence) != 64 || !inc.Capped {
+		t.Fatal("frame truncation lost")
+	}
+	second, broken, cross := observe(2, 2), observe(3, 2), observe(4, 2)
+	broken.Volumes[0].ID = digest(9)
+	inc = Incident{Crossing: a}
+	inc.link([]Frame{base, first, second, broken, cross}, cross)
+	if len(inc.Evidence) != 0 {
+		t.Fatal("ignored volume break after cap")
+	}
+}
+
+func TestTimelineHostGapBeforeCrossing(t *testing.T) {
+	at := time.Now().UTC()
+	id := digest(1)
+	var rows []Frame
+	for i := 0; i <= 18; i++ {
+		f := frame(at.Add(time.Duration(i) * time.Minute))
+		n := int64(i * 4096)
+		f.Scopes = []Scope{{1, "temp", id, 1, &n, ""}}
+		if i == 1 || i == 2 {
+			f.FilesOnly = true
+		} else {
+			f.Volumes = []Volume{{1, id, uint64(200 - i)}}
+		}
+		if i == 3 {
+			f.Alerts = []Crossing{{id, 1, at, 3}}
+			f.Changes = []Change{{ObservedAt: f.At, Slot: 1, Device: 1, File: id, After: n, Delta: n, Writer: "unknown"}}
+		}
+		rows = append(rows, f)
+	}
+	for _, gap := range []bool{true, false} {
+		if !gap {
+			rows[2].FilesOnly = false
+			rows[2].Volumes = []Volume{{1, id, 198}}
+		}
+		r, err := Query(rows, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inc := r.Incidents[0]
+		for _, x := range []Reading{inc.Initial, inc.Five, inc.Fifteen} {
+			if x.Partial != gap || x.AvailableDelta == nil || len(x.Scopes) != 1 {
+				t.Fatal("incorrect coverage", x)
+			}
+		}
+		if (len(inc.Evidence) == 0) != gap {
+			t.Fatal("unexpected references", inc.Evidence)
+		}
+	}
+}
+
+func TestTimelineIncidentLimit(t *testing.T) {
+	at := time.Now().UTC()
+	base, older, latest := frame(at), frame(at.Add(time.Minute)), frame(at.Add(2*time.Minute))
+	for i := range 16 {
+		latest.Alerts = append(latest.Alerts, Crossing{digest(i), uint64(i + 1), at, 1})
+	}
+	for _, extra := range []bool{false, true} {
+		if extra {
+			older.Alerts = []Crossing{{digest(16), 1, at, 1}}
+		}
+		r, err := Query([]Frame{base, older, latest}, "")
+		if err != nil || len(r.Incidents) != 16 || r.Truncated != extra {
+			t.Fatal(err, len(r.Incidents), r.Truncated)
+		}
+	}
+}
+
+func TestTimelineFrameLimit(t *testing.T) {
+	at := time.Now().UTC()
+	var rows []Frame
+	for i := range 101 {
+		rows = append(rows, frame(at.Add(time.Duration(i)*time.Second)))
+	}
+	for _, n := range []int{100, 101} {
+		r, err := Query(rows[:n], "")
+		if err != nil || len(r.Frames) != 100 || r.Truncated != (n > 100) || !r.Frames[0].At.Equal(rows[n-100].At) {
+			t.Fatal(err, len(r.Frames), r.Truncated)
+		}
+	}
+}

@@ -265,7 +265,7 @@ func sweepCommand(ctx context.Context, args []string, in io.Reader, out, errOut 
 	writeText := func(w io.Writer, text string, code int) int {
 		writeCtx, cancel := context.WithTimeout(ctx, limits.Budget)
 		defer cancel()
-		if !writeSweep(writeCtx, func() bool {
+		if !runBeforeDeadline(writeCtx, func() bool {
 			_, err := fmt.Fprint(w, text)
 			return err == nil
 		}) {
@@ -337,7 +337,7 @@ func sweepCommand(ctx context.Context, args []string, in io.Reader, out, errOut 
 		}
 		writeCtx, cancel := context.WithTimeout(ctx, limits.Budget)
 		defer cancel()
-		if !writeSweep(writeCtx, func() bool { return json.NewEncoder(out).Encode(report) == nil }) || report.TimedOut {
+		if !runBeforeDeadline(writeCtx, func() bool { return json.NewEncoder(out).Encode(report) == nil }) || report.TimedOut {
 			return ExitRuntime
 		}
 		return ExitOK
@@ -369,7 +369,7 @@ func sweepCommand(ctx context.Context, args []string, in io.Reader, out, errOut 
 			return code
 		}
 		writeCtx, cancel := context.WithTimeout(ctx, limits.Budget)
-		ok := writeSweep(writeCtx, func() bool { return emit(e) })
+		ok := runBeforeDeadline(writeCtx, func() bool { return emit(e) })
 		cancel()
 		if !ok {
 			return ExitRuntime
@@ -382,22 +382,6 @@ func sweepCommand(ctx context.Context, args []string, in io.Reader, out, errOut 
 		}
 	}
 	return ExitOK
-}
-
-// A Writer cannot always be interrupted. On cancellation the command exits
-// without starting another write, even if this one is still blocked.
-func writeSweep(ctx context.Context, write func() bool) bool {
-	if ctx.Err() != nil {
-		return false
-	}
-	done := make(chan bool, 1)
-	go func() { done <- ctx.Err() == nil && write() }()
-	select {
-	case ok := <-done:
-		return ok && ctx.Err() == nil
-	case <-ctx.Done():
-		return false
-	}
 }
 
 // ReadSlice can refill its buffer several times for a single reply.
@@ -422,7 +406,7 @@ func localReview(parent context.Context, in io.Reader, emit func(sweepEvent) boo
 	ctx, cancel := context.WithDeadline(parent, deadline)
 	defer cancel()
 	send := func(event sweepEvent) bool {
-		return writeSweep(ctx, func() bool { return emit(event) })
+		return runBeforeDeadline(ctx, func() bool { return emit(event) })
 	}
 	payload, _ := json.Marshal(e.Report)
 	id := fmt.Sprintf("%x", sha256.Sum256(payload))
@@ -460,7 +444,7 @@ func localReview(parent context.Context, in io.Reader, emit func(sweepEvent) boo
 			event.Action = "Response deadline expired. Recheck pressure and review locally."
 			// The response window is closed. Bound the final notice separately.
 			notice, stop := context.WithTimeout(parent, 100*time.Millisecond)
-			writeSweep(notice, func() bool { return emit(event) })
+			runBeforeDeadline(notice, func() bool { return emit(event) })
 			stop()
 			return ExitRuntime
 		}

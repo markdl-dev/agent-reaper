@@ -1,0 +1,171 @@
+// Package timeline records local disk observations. No evidence in this
+// package authorizes an action or identifies an authenticated owner.
+package timeline
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"regexp"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/policy"
+)
+
+var opaque = regexp.MustCompile("^[0-9a-f]{32}$")
+
+func digest(v any) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprint(v))))[:32] }
+
+type Process struct {
+	PID   int   `json:"pid"`
+	Start int64 `json:"start_us"`
+}
+
+func (p Process) valid() bool { return p.PID > 1 && p.PID <= 1<<30 && p.Start > 0 }
+
+type Task struct {
+	Trigger string `json:"trigger"`
+	Task    string `json:"task"`
+	Session string `json:"session"`
+	Actor   string `json:"actor"`
+	Project string `json:"project"`
+	Process
+	Root *Process `json:"root,omitempty"`
+}
+
+func (t Task) valid() bool {
+	return t.Process.valid() && (t.Root == nil || t.Root.valid()) && opaque.MatchString(t.Trigger) && opaque.MatchString(t.Task) && opaque.MatchString(t.Session) && opaque.MatchString(t.Actor) && opaque.MatchString(t.Project)
+}
+
+// Lineage starts with the worker and ends at the declared ancestor.
+// Without a root the collector checks only the worker.
+func (t Task) validLineage(line []Process) bool {
+	if len(line) == 0 || len(line) > 8 || line[0] != t.Process {
+		return false
+	}
+	if t.Root == nil {
+		return len(line) == 1
+	}
+	if len(line) < 2 || line[len(line)-1] != *t.Root {
+		return false
+	}
+	seen := map[int]bool{}
+	for i, p := range line {
+		if !p.valid() || seen[p.PID] || i > 0 && p.Start > line[i-1].Start {
+			return false
+		}
+		seen[p.PID] = true
+	}
+	return true
+}
+
+type Evidence struct {
+	Task
+	DescriptorAt time.Time `json:"descriptor_at"`
+	Lineage      []Process `json:"lineage"`
+}
+
+func (e Evidence) compatible(observed time.Time) bool {
+	return e.Start <= observed.UnixMicro() && !e.DescriptorAt.Before(observed)
+}
+
+type Scope struct {
+	Slot   int    `json:"slot"`
+	Kind   string `json:"kind"`
+	ID     string `json:"id,omitempty"`
+	Device uint64 `json:"device,omitempty"`
+	Bytes  *int64 `json:"allocated_bytes"`
+	Gap    string `json:"gap,omitempty"`
+}
+type Change struct {
+	ObservedAt time.Time `json:"observed_at"`
+	File       string    `json:"file"`
+	Device     uint64    `json:"device"`
+	Slot       int       `json:"slot"`
+	Before     int64     `json:"before_bytes"`
+	After      int64     `json:"after_bytes"`
+	Delta      int64     `json:"delta_bytes"`
+	Writer     string    `json:"writer_evidence"`
+	// One-based index into this frame's checked task list.
+	Link int `json:"task_link,omitempty"`
+}
+type Volume struct {
+	Device    uint64 `json:"device"`
+	ID        string `json:"volume"`
+	Available uint64 `json:"available_bytes"`
+}
+type Crossing struct {
+	ID     string    `json:"incident"`
+	Device uint64    `json:"device"`
+	Start  time.Time `json:"start"`
+	Lost   uint64    `json:"lost_bytes"`
+}
+type Frame struct {
+	FilesOnly bool       `json:"files_only,omitempty"`
+	At        time.Time  `json:"at"`
+	Boot      string     `json:"boot"`
+	Volumes   []Volume   `json:"volumes,omitempty"`
+	Alerts    []Crossing `json:"alerts,omitempty"`
+	Scopes    []Scope    `json:"scopes,omitempty"`
+	Tasks     []Evidence `json:"declared_tasks,omitempty"`
+	Changes   []Change   `json:"changes,omitempty"`
+	Gaps      []string   `json:"gaps,omitempty"`
+}
+
+func (f Frame) valid() bool {
+	if f.At.UnixMicro() <= 0 || !opaque.MatchString(f.Boot) || len(f.Tasks) > 8 || len(f.Scopes) > 8 || len(f.Changes) > 64 || len(f.Gaps) > 16 || len(f.Volumes) > 64 || len(f.Alerts) > 64 {
+		return false
+	}
+	for _, v := range f.Volumes {
+		if v.Device == 0 || !opaque.MatchString(v.ID) {
+			return false
+		}
+	}
+	for _, a := range f.Alerts {
+		if a.Device == 0 || !opaque.MatchString(a.ID) || a.Start.IsZero() || !a.Start.Before(f.At) || f.At.Sub(a.Start) > 15*time.Minute {
+			return false
+		}
+	}
+	devices := map[int]uint64{}
+	for _, s := range f.Scopes {
+		if _, duplicate := devices[s.Slot]; duplicate || s.Slot < 1 || s.Slot > 8 || !policy.ValidLossKind(s.Kind) {
+			return false
+		}
+		devices[s.Slot] = s.Device
+		if s.Bytes == nil {
+			if s.ID != "" || s.Device != 0 {
+				return false
+			}
+			switch s.Gap {
+			case "timeout", "incomplete", "budget_exhausted", "blocked":
+			default:
+				return false
+			}
+		} else if s.Gap != "" && s.Gap != "protected_excluded" || s.Device == 0 || !opaque.MatchString(s.ID) || *s.Bytes < 0 {
+			return false
+		}
+	}
+	for _, e := range f.Tasks {
+		if !e.valid() || e.DescriptorAt.UnixMicro() < e.Start || !e.validLineage(e.Lineage) {
+			return false
+		}
+	}
+	for _, c := range f.Changes {
+		if c.ObservedAt.IsZero() || !opaque.MatchString(c.File) || c.Device == 0 || devices[c.Slot] != c.Device || c.Before < 0 || c.After < 0 || c.Delta != c.After-c.Before || c.Link < 0 || c.Link > len(f.Tasks) {
+			return false
+		}
+		if c.Link > 0 && (c.After == 0 || !f.Tasks[c.Link-1].compatible(c.ObservedAt)) {
+			return false
+		}
+		if c.Link > 0 && c.Writer != "writable_descriptor" || c.Link == 0 && c.Writer != "unknown" {
+			return false
+		}
+	}
+	for _, g := range f.Gaps {
+		switch g {
+		case "no_scopes", "no_task_source", "task_unavailable", "identity_unverified", "descriptor_gap", "timing_unverified", "ambiguous", "baseline", "partial", "changes_capped", "recovered", "sample_gap", "volume_gap":
+		default:
+			return false
+		}
+	}
+	return true
+}

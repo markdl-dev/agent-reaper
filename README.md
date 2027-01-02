@@ -11,7 +11,7 @@
 >
 > The software is provided "AS IS" under Apache-2.0, without warranty.
 
-Source version [0.1.0-alpha.7](VERSION) · [Changelog](CHANGELOG.md).
+Source version [0.1.0-alpha.8](VERSION) · [Changelog](CHANGELOG.md).
 This version identifies the development source. No binary release has been tagged.
 
 Agent Reaper helps you inspect and clean up processes on hosts that run AI
@@ -19,7 +19,8 @@ agent harnesses such as OpenClaw, Hermes, Claude Code and Codex, alongside
 MCP servers, headless browsers, development servers and Docker/Colima.
 
 Scans are read-only. Some commands write local state even with cleanup disabled.
-For example, `watch` records history and `serve` writes a login token.
+For example, `watch` records history, `watch --timeline` also records disk evidence,
+and `serve` writes a login token.
 
 Cleanup requires a previewed, explicitly authorized plan. Agent Reaper
 revalidates each target immediately before acting and records actions in
@@ -281,8 +282,8 @@ read is `unavailable` with a reason, and never shows as `ok`. On Linux, macOS-on
 - `watch` stays in the foreground. It records each sample as append-only history under
   `<state>/samples/`, with owner-only permissions. Alert states use hysteresis, and repeated
   alerts use a cooldown. Derived values such as the fill rate need that history.
-- `watch` deletes only its own expired history segments: 14-day retention and a 64 MiB cap by
-  default. This is the narrow exception in constitution v1.2.0
+- History pruning defaults to 14 days and a 64 MiB cap. It covers only the
+  recorder's own history segments
   (`docs/decisions/0002-monitoring-history-retention.md`). The audit ledger and plans are never
   touched. Damaged or invalid history records stop recording, and so pruning, until the damaged
   segment is inspected or removed. `doctor` reports this.
@@ -331,12 +332,12 @@ kind = "build"
 ```
 
 Use up to eight entries. Choose `directory`, `cache`, `build`, `emulator`,
-`project` or `agent`. The number in the report starts at 1 in policy order.
-Each sample shares at most 2,048 entries and 250 ms across those directories,
-within the remaining sample budget. If the host sample uses up that budget,
-`budget_exhausted` means watch will try again next time. A walk that times
-out reports `timeout`. Later samples report `disabled_after_timeout` until
-you restart watch. Narrow the scope before restarting.
+`project`, `agent`, `temp` or `worktree`. The number in the report starts at 1 in policy order.
+Watch divides 2,048 entries evenly across the directories. Walks run
+concurrently for up to 250 ms within the remaining sample budget.
+`budget_exhausted` skips a sample. A `timeout` affects one scope.
+Watch discards late results and retries once the old worker returns.
+`rapid_loss_recovered_scopes` lists scopes that resume reporting.
 
 The report shows signed changes in host swap use and complete directory
 allocations. With intermediate readings, it can show whether a rise
@@ -352,6 +353,106 @@ overlap, the estimate subtracts only the largest increase from the loss,
 down to zero. Swap use has no known location and gets no credit. Recheck
 after work finishes to see what persists. See the [alert contract](specs/005-disk-requests/contracts/cli.md#increment-g)
 for gaps and private history fields.
+
+### Local disk timeline
+
+To investigate a rapid loss, start recording before the work begins.
+Use small, explicit `[[monitor.loss]]` directories on the volume of
+interest. For example, give a build output directory the kind `build`
+and a dedicated scratch directory the kind `temp`.
+
+```sh
+agent-reaper watch --timeline --interval 30s
+```
+
+In another terminal, run `agent-reaper timeline` for the latest 100
+frames and up to 16 incidents. To inspect one loss window and its
+follow-up readings, copy the `alert_id=...` assignment from the
+`RAPID LOSS` line into that shell, then run the query.
+
+```sh
+agent-reaper timeline --incident "$alert_id" --json
+```
+
+Use the same `--state-dir` as watch. Queries never create it
+and have two seconds to read and print the report. Ordinary watch
+never opens the timeline.
+
+At the crossing and again after 5 and 15 minutes, compare allocated
+bytes with the start of the loss window. Retained growth is the positive
+difference still present. Temporary growth is the rest of the observed
+rise to peak. A temporary file can come and go between polls. A negative
+file delta may also mean the file moved out of scope. The signed available
+space change uses the crossing as its baseline. A missing comparable
+reading shows as unknown. If host readings are more than two minutes
+apart before the crossing, the allocation figures are partial and the
+incident has no file links. File samples alone cannot fill that gap.
+Never add scope or volume figures. Roots can overlap and APFS volumes
+can share storage.
+
+Watch samples file metadata again roughly every two seconds between
+host readings when time permits. Each extra pass gets 100 ms. Watch
+with `--timeline` skips its state subtree. If that changes the coverage
+of a root, watch skips the allocation comparison across the switch in
+either direction. Neither mode reads workload file contents. A
+worktree with only protected entries excluded can supply a partial
+timeline baseline. Its ordinary rapid loss estimate stays incomplete.
+A restart starts a new file baseline. Stored readings remain queryable.
+Watch reports a recovered scope at the next host sample, even when
+the retry succeeded between samples. If only the visible part of a
+worktree recovers, its slot appears in `timeline.recovered_scopes`
+alone. A missing boot ID skips recording. The next recorded frame
+reports `sample_gap`.
+
+The timeline keeps the `temp` and `worktree` labels. Monitoring history
+records both as `directory` with distinct identity stamps. To revert to
+a build that predates the timeline, remove the new policy entries or
+change their kinds to `directory`. Leave the history files in place.
+
+#### Connect a cooperating macOS task
+
+Have the launcher supply five opaque, non-secret IDs. Each must be
+32 lowercase hexadecimal characters. The variable names are
+`AGENT_REAPER_TRIGGER_ID`, `AGENT_REAPER_TASK_ID`,
+`AGENT_REAPER_SESSION_ID`, `AGENT_REAPER_ACTOR_ID` and
+`AGENT_REAPER_PROJECT_ID`. Use random identifiers. Never use credentials,
+names, paths or prompts.
+
+Run `agent-reaper timeline-task` as a direct child of the worker, or
+of a launcher that will exec the worker in the same process. It prints
+a JSON array with the parent PID and kernel start time. The launcher
+can publish that array atomically in a private 0600 file outside the
+observed roots. Pass its absolute path to
+`watch --timeline --task-file "$file"`. The launcher owns this file.
+Replace it when task ownership changes. A supervisor can combine up to
+eight entries in 4 KiB and supply a `root` object with `pid` and
+`start_us` to require an ancestor match. The worker cannot be its own
+root. Register the actual writer.
+
+Watch checks the process and any declared lineage on both sides of
+the descriptor read. A process that started after the file observation
+gets no link, even if it has the file open when watch checks. A writable
+handle on the same device and inode shows access. It cannot prove who
+issued the write. Missing or conflicting evidence leaves the writer
+unknown. Task IDs are claims.
+No contact, deletion or incident closure follows. Linux only reports
+allocation and volume evidence.
+
+#### Storage and gaps
+
+The extra store is `<state>/timeline/events.db`. The binary includes
+SQLite. Watch checks every stored frame before pruning observations
+older than 24 hours. It keeps up to 4,096 frames or 3 MiB of payload,
+whichever fits. Allow 8 MiB for the database and another 8 MiB for
+a temporary copy of the previous image. SQLite has a 32 MiB heap limit.
+Go also holds the file images and decoded frames in memory.
+
+Recording stops below 64 MiB available on either the state or timeline
+filesystem. Watch retries on later samples. Check the `timeline` field
+for failures and coverage gaps. Unsafe permissions, damaged records or
+a leftover journal require operator review. Watch never repairs or
+migrates the database.
+Legacy history and audit retain their own formats and limits.
 
 ### Growth targets
 

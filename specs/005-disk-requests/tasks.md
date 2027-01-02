@@ -76,3 +76,17 @@ Rollback and aggregate D follow plan.md. C and E gates remain open.
 
 Run in order. G needs no C provider. Revert G and its policy settings
 independently. Require review and exact-head CI. Include SC-006 in D/T011.
+
+## Phase 11, H after G on 66f1ed1
+
+- [x] T027 [US1] Record ADR 0003, decision register and .specify/memory/constitution.md exception for FR-021.
+- [x] T028 [US1] Test then implement private storage in internal/timeline/store.go and internal/timeline/sqlite.go per data-model.md Timeline.bounds (FR-021).
+- [x] T029 [US1] Test then implement descriptor checks, file changes and independent retries in internal/timeline, internal/hygiene/sweep.go and internal/cli/monitor.go per data-model.md Task.identity and Observation.scope (FR-022–023).
+- [x] T030 [US1] Test and wire watch, text and JSON queries in internal/cli, internal/report and internal/timeline per data-model.md Incident.window (FR-024).
+- [ ] T031 [US1] Update README.md, CHANGELOG.md and VERSION. Record SC-007 and project gates in verification.md (FR-021–024).
+
+Follow plan.md H in order. Storage and worker fixtures are independent.
+Keep effects and controls together. Aggregate acceptance stays with D.
+
+T027–030 have local SC-007 evidence in verification.md. T031 has source
+and documentation updates. Full race and delivery gates remain open.

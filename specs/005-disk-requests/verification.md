@@ -261,3 +261,139 @@ can hide an alert if the sample later becomes visible. The tests do not
 prove durability after a failed flush or receipt by an output consumer.
 Earlier project gates above apply to the earlier candidate. Full gates,
 independent review and exact-head CI remain open for this revision.
+
+## H initial fixtures, 2027-01-02
+
+The first SC-007 run used darwin/arm64, Go 1.25.7 and the system SQLite
+3.51.0 shell. The checkout started at 66f1ed1 (#55). Native 1.4.5 plan,
+tasks and prerequisite helpers used the full feature directory with
+persistence disabled. Both checklists passed (16 and 8 items). H maps
+FR-021–024 to T027–031. The proposed amendment covers the two conflicts
+with 1.5.0, watch writes and the database restriction.
+
+`TestTimelineWrite` ran two disposable writer processes with separate
+parents. The declared worker also held the other file open read-only.
+Both allocated 12,288 bytes. Only the declared worker's writable file
+matched. Repeating the scope produced two changes in total. The fixture
+then truncated its own file. The recorded incident
+`f16d05ec6b29248d2c61adb1e9263f78` showed these values in bytes.
+
+| Reading | Observed peak | Temporary | Retained | Available change |
+|---|---:|---:|---:|---:|
+| Crossing | 24576 | 0 | 24576 | 0 |
+| +5 min | 24576 | 12288 | 12288 | +5120 |
+| +15 min | 24576 | 12288 | 12288 | +15360 |
+
+The allocation and descriptor evidence came from the filesystem and
+kernel. The incident, volume readings, boot token and timing were fixture
+inputs. No large allocation was needed. The fixture rejected changed
+worker and parent starts, a dead worker and conflicting declarations.
+A companion test read the launcher's parent identity and five IDs.
+
+`TestTimelineWatchQuery` used the real recorder and generated G ID,
+two aliases, fake host sources, restart and both query formats. The state
+subdirectory contributed no file changes. `TestTimelineOptIn` exercised
+CLI dispatch with and without recording. `TestTimelineShortWrite`
+observed a rise and fall between host samples in a worktree with Git
+metadata excluded. `TestLossIndependentRetries` held one worker across
+four attempts while the other returned results, then verified recovery.
+
+Storage tests covered the state lock, private modes, missing state,
+links, unexpected schema and sidecars, disabled initialization files,
+read-only queries, expiry, a reduced row limit, clock rollback and
+simulated low disk. They did not fill a disk or induce a kernel hang.
+On macOS the descriptor reader uses a direct proc_info call. The pinned
+x/sys has no libproc wrapper. The local SA1019 exception covers that
+call only. An unexpected ABI length makes evidence unavailable.
+
+Local gates passed with task-local temporary and build directories,
+four-way Go parallelism, `GOTOOLCHAIN=local` and `GOPROXY=off`.
+The versioned go run command requested a module lookup, so the check
+used a binary built offline from the cached v0.7.0 module with a private
+cache directory.
+
+```sh
+gofmt -l .
+git diff --check
+go vet ./...
+staticcheck ./...
+make cross
+go test -race -count=1 ./internal/{timeline,cli,hygiene,monitor,policy,report,doctor} -run '^Test(Timeline|Loss|RapidLoss|AmbiguousLoss|ActivityOutput|AwakeWatch|HeavyBeyondTop|UnknownEvidence|SweepCoverage|SweepProtectedAndBounded|SweepMountBoundary|SweepEntryLimit|PerCommandFlags|UsageErrorsRedacted)'
+go test -race -count=1 ./test/lint
+```
+
+The full race suite includes live collectors outside this fixture scope.
+T031 remains open for full gates. Amendment review, independent review,
+exact-head CI and aggregate D acceptance remain pending. No release or
+deployment.
+
+## H review fixes, 2027-01-02
+
+The revised store uses the Go SQLite driver in ADR 0003. The earlier
+shell results describe the first candidate only. The table below records
+the additional regression checks on the working tree based on 66f1ed1.
+
+| Finding | Fixture and result |
+|---|---|
+| H1 | `TestTimelineRefusesDamagedRows` refused malformed and invalid frames in the expected schema, including expired rows. The database stayed byte-for-byte identical. |
+| H2 | `TestTimelineReplacement` swapped the directory or database after validation, or supplied a hard link at the database or journal name. Watch refused each append and preserved the neighboring database. |
+| H3 | `TestLossHistoryRollbackToG` decoded recorded samples against the six kinds accepted at 66f1ed1, including a failed slot. `TestTimelineWatchQuery` retained the worktree label. |
+| H4 | `TestTimelineLateOpener` started a disposable macOS process after the walk. It held the changed file open for writing. Watch verified the task but left the change unlinked. |
+| M1 | `TestTimelineModeChange` switched both ways with private state under the root. Neither crossing credited a change in coverage. |
+| M2 | `TestTimelineSubsampleRecovery` retried a timed-out slot between host samples. The next JSON sample reported the recovery once. |
+| M3 | `TestTimelineCoverageChange` kept a second slot's timeout and changed gap while the first slot stayed incomplete. |
+| M4 | `TestTimelineSeparateMount` simulated low space on the timeline directory alone. The Linux fragment-size test cross-compiled. It still needs a Linux run. |
+| M5 | `TestTimelineHeapLimit` received SQLITE_NOMEM for an allocation above 32 MiB. The store refused a 4 MiB payload and 4,097 individually valid rows without modifying either database. |
+| M6 | `TestTimelineDeclarationAliases` refused literal and escaped Unicode aliases in task and root fields. |
+| M7 | `TestTimelineIncidentCaps` reported a single capped frame and discarded links across a later volume change after reaching 64 references. |
+
+The local checks used Go 1.25.7 on darwin/arm64, task-local temporary
+and cache directories, `GOTOOLCHAIN=local`, `GOPROXY=off`, `GOMAXPROCS=3`
+and `GOFLAGS=-p=2`. The pinned modules and staticcheck v0.7.0 were
+available locally. The focused commands above passed. The Linux
+test build used `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null ./internal/timeline`.
+
+The mount test injected capacity readings. No mount, live host collector
+suite, migration or power-loss test ran. Readback rejects development
+frames with missing file or descriptor timestamps. T031 still needs
+full gates, fresh independent review and CI on the proposed head.
+Amendment review and aggregate D acceptance remain open.
+
+## H independent review follow-up, 2027-01-02
+
+The working tree still uses 66f1ed1 as its base. The following fixtures
+passed locally on darwin/arm64.
+
+- `TestTimelineRefusesInconsistentEvidence` injected canonical rows
+  with invalid lineage, missing or duplicate slots, unmeasured scopes
+  and mismatched devices. Reads and expiry failed. The database bytes
+  stayed unchanged. `TestTimelineWrite` also rejected a live fixture
+  worker declared as its own root.
+- `TestTimelineQueryDeadline` held a reader past cancellation and
+  released it after exit 1. No late result reached stdout. With 1.5
+  seconds spent reading, a stalled text, JSON or diagnostic write had
+  half a second left. The fixture used a virtual clock. A blocked
+  system call can outlive the command's wait.
+- `TestTimelineHostGapBeforeCrossing` kept file samples in a three-minute
+  host gap. All three allocation readings were partial and the incident
+  had no links. A host reading at two minutes restored coverage.
+- `TestTimelineSubsampleRecovery` checked the stored retry and the next
+  two JSON outputs. The protected worktree reported one timeline
+  recovery while ordinary rapid loss stayed incomplete.
+  `TestTimelineMissingBoot` found `sample_gap` on the next stored frame
+  only.
+- `TestTimelineWatchQuery` checked the text alert ID against both lookup
+  formats. `TestTimelineIncidentLimit` and `TestTimelineFrameLimit` checked
+  the exact limits and one more result in each case.
+
+The focused H gates above passed again with the same offline settings,
+including the Linux timeline test build. The query and sweep commands
+share a deadline helper, so these additional race tests ran too.
+
+```sh
+go test -race -count=1 ./internal/cli -run '^TestDisk(Sweep(Blocked|OutputCancellation)|Review(Blocked|Deadline))'
+```
+
+No live collector suite or Linux runtime tests ran. T031, fresh
+independent review, exact-head CI, amendment review and aggregate D
+acceptance remain open.

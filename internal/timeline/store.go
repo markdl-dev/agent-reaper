@@ -1,0 +1,318 @@
+package timeline
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"syscall"
+	"time"
+
+	"github.com/markdl-dev/agent-reaper/internal/monitor"
+	"github.com/markdl-dev/agent-reaper/internal/state"
+	"golang.org/x/sys/unix"
+)
+
+const (
+	database       = "events.db"
+	journal        = database + "-journal"
+	maxDB          = 8 << 20
+	maxPayload     = 3 << 20
+	maxFrame       = 32 << 10
+	directoryFlags = unix.O_RDONLY | unix.O_CLOEXEC | unix.O_NOFOLLOW | unix.O_DIRECTORY
+)
+
+var errStore = errors.New("timeline unavailable")
+
+type Store struct {
+	Dir          *state.Dir
+	space        func(*os.File) bool
+	rows         int
+	beforeCommit func()
+}
+
+func enoughSpace(fs unix.Statfs_t) bool {
+	capacity, err := monitor.StatfsCapacity(fs)
+	return err == nil && capacity.Avail >= 64<<20
+}
+
+func (s Store) hasSpace(f *os.File) bool {
+	if s.space != nil {
+		return s.space(f)
+	}
+	var fs unix.Statfs_t
+	return unix.Fstatfs(int(f.Fd()), &fs) == nil && enoughSpace(fs)
+}
+
+func (s Store) safe() bool {
+	if s.Dir == nil || state.CheckPrivateDirPath(s.Dir.Path) != nil {
+		return false
+	}
+	p, err := filepath.EvalSymlinks(s.Dir.Path)
+	return err == nil && p == s.Dir.Path
+}
+
+func openAt(dir *os.File, name string, flags int) (*os.File, error) {
+	fd, err := unix.Openat(int(dir.Fd()), name, flags|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0600)
+	if err != nil {
+		return nil, errStore
+	}
+	return os.NewFile(uintptr(fd), filepath.Join(dir.Name(), name)), nil
+}
+
+func sameDir(dir *os.File) bool {
+	info, err := dir.Stat()
+	current, e := os.Lstat(dir.Name())
+	return err == nil && e == nil && os.SameFile(info, current) && state.CheckPrivateOpenDir(dir) == nil
+}
+
+// Recheck both names and open descriptors. All mutations use openat
+// relative to the pinned directory or writes on the original file.
+func attached(dir, f *os.File) bool {
+	info, err := f.Stat()
+	if err != nil || state.CheckPrivateOpen(f) != nil {
+		return false
+	}
+	st := info.Sys().(*syscall.Stat_t)
+	var entry, parent unix.Stat_t
+	return st.Nlink == 1 && unix.Fstat(int(dir.Fd()), &parent) == nil && parent.Dev == st.Dev &&
+		unix.Fstatat(int(dir.Fd()), filepath.Base(f.Name()), &entry, unix.AT_SYMLINK_NOFOLLOW) == nil && entry.Dev == st.Dev && entry.Ino == st.Ino && entry.Nlink == 1
+}
+
+func entries(dir *os.File, want ...string) bool {
+	d, err := openAt(dir, ".", directoryFlags)
+	if err != nil {
+		return false
+	}
+	defer d.Close()
+	names, err := d.Readdirnames(len(want) + 1)
+	slices.Sort(names)
+	return (err == nil || err == io.EOF) && slices.Equal(names, want)
+}
+
+type custody struct {
+	dir, db *os.File
+	snapshot
+}
+
+func inspect(root *os.File, write bool) (*custody, error) {
+	dir, err := openAt(root, "timeline", directoryFlags)
+	if err != nil {
+		return nil, errStore
+	}
+	h := &custody{dir: dir}
+	ok := false
+	defer func() {
+		if !ok {
+			h.close()
+		}
+	}()
+	if !sameDir(root) || !sameDir(dir) {
+		return nil, errStore
+	}
+	if write && entries(dir) {
+		ok = true
+		return h, nil
+	}
+	if !entries(dir, database) {
+		return nil, errStore
+	}
+	var prior unix.Stat_t
+	if unix.Fstatat(int(dir.Fd()), database, &prior, unix.AT_SYMLINK_NOFOLLOW) != nil || prior.Mode&unix.S_IFMT != unix.S_IFREG || prior.Nlink != 1 {
+		return nil, errStore
+	}
+	flags := unix.O_RDONLY
+	if write {
+		flags = unix.O_RDWR
+	}
+	h.db, err = openAt(dir, database, flags)
+	if err != nil || !attached(dir, h.db) {
+		return nil, errStore
+	}
+	info, err := h.db.Stat()
+	if err != nil || info.Size() < 8192 || info.Size() > maxDB || info.Size()%4096 != 0 {
+		return nil, errStore
+	}
+	st := info.Sys().(*syscall.Stat_t)
+	if st.Dev != prior.Dev || st.Ino != prior.Ino {
+		return nil, errStore
+	}
+	h.info = info
+	h.data = make([]byte, info.Size())
+	if _, err = io.ReadFull(h.db, h.data); err != nil || string(h.data[:20]) != "SQLite format 3\x00\x10\x00\x01\x01" {
+		return nil, errStore
+	}
+	ok = true
+	return h, nil
+}
+
+func (h *custody) close() {
+	if h.db != nil {
+		h.db.Close()
+	}
+	h.dir.Close()
+}
+
+func (h *custody) unchanged() bool {
+	if !sameDir(h.dir) {
+		return false
+	}
+	if h.db == nil {
+		return entries(h.dir)
+	}
+	if !attached(h.dir, h.db) {
+		return false
+	}
+	info, err := h.db.Stat()
+	if err != nil || info.Size() != h.info.Size() || !info.ModTime().Equal(h.info.ModTime()) {
+		return false
+	}
+	var buf [32 << 10]byte
+	for off := 0; off < len(h.data); off += len(buf) {
+		chunk := buf[:min(len(buf), len(h.data)-off)]
+		if _, err := h.db.ReadAt(chunk, int64(off)); err != nil || !bytes.Equal(chunk, h.data[off:off+len(chunk)]) {
+			return false
+		}
+	}
+	return sameDir(h.dir) && attached(h.dir, h.db)
+}
+
+// A synced copy of the previous image survives any interrupted overwrite.
+// A leftover journal always stops both readers and writers for inspection.
+func (h *custody) commit(ctx context.Context, image []byte) bool {
+	const create = unix.O_WRONLY | unix.O_CREAT | unix.O_EXCL
+	if !h.unchanged() || ctx.Err() != nil {
+		return false
+	}
+	if h.db == nil {
+		db, err := openAt(h.dir, database, create)
+		if err != nil {
+			return false
+		}
+		h.db = db
+		if !attached(h.dir, db) || !sameDir(h.dir) || !entries(h.dir, database) {
+			return false
+		}
+		_, err = db.Write(image)
+		return err == nil && db.Sync() == nil && h.dir.Sync() == nil && attached(h.dir, db) && sameDir(h.dir)
+	}
+	if !entries(h.dir, database) {
+		return false
+	}
+	backup, err := openAt(h.dir, journal, create)
+	if err != nil {
+		return false
+	}
+	defer backup.Close()
+	if !attached(h.dir, backup) {
+		return false
+	}
+	if _, err = backup.Write(h.data); err != nil || backup.Sync() != nil || h.dir.Sync() != nil {
+		return false
+	}
+	if !entries(h.dir, database, journal) || !attached(h.dir, backup) || !h.unchanged() || ctx.Err() != nil {
+		return false
+	}
+	if _, err = h.db.WriteAt(image, 0); err != nil || h.db.Truncate(int64(len(image))) != nil || h.db.Sync() != nil {
+		return false
+	}
+	if !sameDir(h.dir) || !attached(h.dir, h.db) || !attached(h.dir, backup) {
+		return false
+	}
+	return unix.Unlinkat(int(h.dir.Fd()), journal, 0) == nil && h.dir.Sync() == nil
+}
+
+func (s Store) Append(parent context.Context, frame Frame) string {
+	if !s.safe() {
+		return "unavailable"
+	}
+	if parent.Err() != nil || !frame.valid() {
+		return "invalid"
+	}
+	data, err := json.Marshal(frame)
+	if err != nil || len(data) > maxFrame {
+		return "frame_limit"
+	}
+	root, err := os.OpenFile(s.Dir.Path, directoryFlags, 0)
+	if err != nil {
+		return "unsafe_state"
+	}
+	defer root.Close()
+	if !s.hasSpace(root) {
+		return "low_disk"
+	}
+	lock, err := s.Dir.Lock()
+	if err != nil {
+		return "busy"
+	}
+	defer lock.Release()
+	if !sameDir(root) {
+		return "unsafe_state"
+	}
+	ctx, cancel := context.WithTimeout(parent, 1500*time.Millisecond)
+	defer cancel()
+	if err := unix.Mkdirat(int(root.Fd()), "timeline", 0700); err != nil {
+		if err != unix.EEXIST {
+			return "unsafe_state"
+		}
+	} else if root.Sync() != nil {
+		return "write_failed"
+	}
+	h, err := inspect(root, true)
+	if err != nil {
+		return "unsafe_state"
+	}
+	defer h.close()
+	if !s.hasSpace(h.dir) {
+		return "low_disk"
+	}
+	_, image, err := h.process(ctx, frame.At, data, s.rows)
+	if err != nil {
+		return "unavailable"
+	}
+	if s.beforeCommit != nil {
+		s.beforeCommit()
+	}
+	if !sameDir(root) {
+		return "unsafe_state"
+	}
+	if !s.hasSpace(h.dir) {
+		return "low_disk"
+	}
+	if !h.commit(ctx, image) {
+		return "write_failed"
+	}
+	return "recorded"
+}
+
+// Read uses the query's deadline. The CLI bounds the wait for filesystem
+// calls that cannot be interrupted by context cancellation.
+func (s Store) Read(parent context.Context) ([]Frame, error) {
+	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+	defer cancel()
+	if !s.safe() || ctx.Err() != nil {
+		return nil, errStore
+	}
+	root, err := os.OpenFile(s.Dir.Path, directoryFlags, 0)
+	if err != nil {
+		return nil, errStore
+	}
+	defer root.Close()
+	h, err := inspect(root, false)
+	if err != nil {
+		return nil, errStore
+	}
+	defer h.close()
+	if ctx.Err() != nil {
+		return nil, errStore
+	}
+	frames, _, err := h.process(ctx, time.Time{}, nil, 0)
+	if err != nil || !sameDir(root) || !h.unchanged() || !entries(h.dir, database) || ctx.Err() != nil {
+		return nil, errStore
+	}
+	return frames, nil
+}

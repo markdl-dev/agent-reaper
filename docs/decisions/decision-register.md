@@ -892,3 +892,20 @@ window per recognized process and resets on restart. Use the largest demand sign
 instead of adding overlapping measurements. Reserve one CPU for other work.
 The estimate cannot authorize actions. Revisit the reserve if workload measurements
 show systematic overestimates. See the F03 quickstart for regression tests.
+
+## DR-030. Private disk timeline
+
+2027-01-02. The owner approved opt-in SQLite evidence for #43 H.
+[ADR 0003](0003-local-timeline.md) records the proposed custody rules,
+costs, alternatives and review conditions. The proposed Go driver keeps
+SQLite off state paths and enforces a hard heap limit. Every build gains
+the pinned dependencies in go.mod. Supersede DR-029's permanent
+timeout stop with one outstanding walk per scope. A slow mount should
+not silence every other scope. No delivery, cleanup or migration.
+
+The loss detector can accept a baseline older than the timeline's
+two-minute limit between host samples. Keep the alert, mark allocation
+coverage partial and omit incident links across that gap. Available
+space changes since the crossing still use comparable host readings.
+The [CLI contract](../../specs/005-disk-requests/contracts/cli.md#increment-h)
+defines both windows. Revisit the limit if the host cadence changes.

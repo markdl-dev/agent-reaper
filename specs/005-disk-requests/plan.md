@@ -113,3 +113,26 @@ X reuses E and F03. No deviation. Accept on SC-006, project gates, independent
 review and exact-head CI. Revert G alone and remove its optional policy
 entries. Keep old history readable with additive sample fields. D/T011
 must include SC-004–006 alongside SC-001–003 before closing #43.
+
+## H after G on 66f1ed1
+
+One change covers T027–031, FR-021–024 and SC-007. Keep #55 intact.
+Use a private timeline package, pass metadata out of the existing walker
+and add the CLI only with custody and negative fixtures in place.
+Query by recorded ID across restarts. Keep process claims separate from
+observed facts. Test independent stalled roots and a controlled child
+before accepting the join. Test directory and file swaps, damaged rows,
+mode changes and rollback against the G reader's kind list. Exercise
+the query deadline with stalled I/O, validate references before pruning
+and check gaps between the loss baseline and crossing. Revert H
+alone and remove the new policy entries. Leave private data in place.
+Requires independent review and CI on the exact head. D/T011 includes
+SC-007 and FR-021–024. No dependency on C and no provider activation.
+
+Constitution check before and after design: I–II need amendment 1.6.0
+with H. III–IV allow no actions. V–VI require bounded local helpers
+and a closed metadata format. VII retains the state lock and leaves
+audit alone. VIII has no dashboard changes. IX requires hostile fixtures.
+X and the database restriction limit SQLite use to the optional timeline.
+ADR 0003 explains the pinned Go driver and memory accounting. No other
+exception.

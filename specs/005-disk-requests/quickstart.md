@@ -77,3 +77,14 @@ unattributed. No large file or live workload is needed.
 one fixture. Expect one alert when the first write reports an error but
 lands, and one in a separate run where the other recorder writes a
 different sample at the same time after the first write leaves no line.
+
+## Exercise H
+
+On macOS with the pinned modules cached, run
+`GOPROXY=off go test -race ./internal/timeline ./internal/cli -run '^Test(Timeline|Loss)'`.
+Expect one controlled writable descriptor link and an unrelated file
+without that link. The volume drop and recovery clock are synthetic.
+`TestTimelineWatchQuery` checks the ID on the text alert and looks it
+up in both query formats. `TestTimelineQueryDeadline` stalls a reader
+and each output format under a virtual clock. Expect exit 1 at two
+seconds in each case.

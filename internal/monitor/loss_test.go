@@ -980,3 +980,42 @@ func TestLossInvalidGrowthUnicode(t *testing.T) {
 		t.Fatal("accepted malformed growth history")
 	}
 }
+
+func TestLossHistoryRollbackToG(t *testing.T) {
+	d := privateState(t)
+	for i, kind := range []string{"temp", "worktree", "directory"} {
+		s := lossSample(i, int64(i)*3<<30)
+		s.LossScopes = []LossScope{{Kind: kind, Device: 7, Stamp: "0123456789abcdef", Bytes: new(int64)}, {Kind: kind, Gap: "timeout"}}
+		res := recorder(d).Record(s, fixed(nil))
+		if !res.Recorded || s.LossScopes[0].Kind != kind {
+			t.Fatal(res.Reason, s.LossScopes)
+		}
+		if i == 1 && (len(res.View.LossAlerts) != 1 || len(res.View.LossAlerts[0].Changes) != 0) {
+			t.Fatal("compared across classifications")
+		}
+	}
+	st, err := history.Open(d.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lines, err := st.Read(history.SeriesSample, at(0).Time)
+	if err != nil || len(lines.Lines) != 3 {
+		t.Fatal(err)
+	}
+	for _, line := range lines.Lines {
+		var r Record
+		if json.Unmarshal(line, &r) != nil || !validRecord(r) || len(r.LossScopes) != 2 {
+			t.Fatal("invalid v1 record")
+		}
+		for _, scope := range r.LossScopes {
+			// Frozen kind allowlist at 66f1ed1. LossScope.UnmarshalJSON
+			// also rejects extra fields, including nested classifications.
+			switch scope.Kind {
+			case "directory", "cache", "build", "emulator", "project", "agent":
+			default:
+				t.Fatalf("G rejects %q", scope.Kind)
+			}
+		}
+	}
+}

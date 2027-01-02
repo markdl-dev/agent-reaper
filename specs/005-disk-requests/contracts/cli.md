@@ -256,7 +256,7 @@ persistence is unknown. Neither conclusion predicts future use.
 
 The alert lists each intermediate walk failure once per scope number,
 kind and reason in `gaps`, even if the scope disappeared before the alert.
-Eight positions, six kinds and four reasons allow at most 192 walk failures.
+Eight positions, eight kinds and four reasons allow at most 256 walk failures.
 The alert reports missing intermediate swap readings once. It flags scopes
 that disappear or appear only between endpoints. Watch compares successive
 kinds and checks identity and device across successive complete readings,
@@ -268,21 +268,22 @@ Matching complete endpoints still supply the signed change and estimate.
 
 Each optional `[[monitor.loss]]` requires a `path` (absolute or starting
 with `~/`, no parent traversal) and a `kind` of `directory`, `cache`, `build`,
-`emulator`, `project` or `agent`. Supply at most eight. Watch visits these
+`emulator`, `project`, `agent`, `temp` or `worktree`. Supply at most eight. Watch returns results
 in policy order after host collection, before waiting for the health probe.
 The probe has its own timeout. All scopes share 2,048 entries and at most
 250 ms of remaining sample time. The walker stops at depth 16 and reads
 no file contents. Scope gaps identify why a measurement is missing.
 
 - `budget_exhausted` skips this sample. Watch retries on the next sample.
-- `timeout` means the walk timed out. Watch stops walking for the session.
-- `disabled_after_timeout` marks later skips until watch restarts.
+- `timeout` means the walk timed out. Retry this scope after the worker returns.
+- `disabled_after_timeout` is readable in legacy records.
 - `incomplete` means the walk could not establish a complete total.
 
 If directory sampling uses up the host budget, watch reports a sample
 overrun. A walk can time out at 250 ms while the host still has time.
-In that case watch reports only the scope timeout. Once sampling is
-disabled, a host overrun leaves `loss directories` out of `budget_reasons`.
+In that case watch reports only the scope timeout. Each recovered slot
+appears once in `rapid_loss_recovered_scopes` at the next host output,
+including recovery during an intermediate pass.
 
 Alert gaps distinguish baseline and current scope failures. When a scope
 changes kind, the alert names both kinds and reports any baseline failure
@@ -291,3 +292,61 @@ its baseline failure even when the new list is empty. Neither case
 contributes an allocation estimate.
 Scope settings show only position and kind. The hourly growth series and
 manual sweep checkpoints stay separate.
+
+## Increment H
+
+History v1 records `temp` and `worktree` as `directory`. The timeline and
+live change list retain the configured kind. A different classification
+or a change in state subtree exclusion breaks the allocation comparison.
+
+`watch --timeline [--task-file ABSOLUTE]` adds timeline health to
+watch output. Read private task declarations as described in the README.
+`timeline [--incident ID] [--json]` reads existing frames without creating
+state. Take the ID from `alert_id=` on the text alert or
+`rapid_loss_alerts[].alert_id` in JSON. Both commands accept `--state-dir`.
+One two-second deadline covers state lookup, snapshot validation,
+incident selection and output. Query errors return 1. Diagnostics are
+generic and stop at the deadline.
+Scope workers retry after return. Only old history can say
+`disabled_after_timeout`. A timeout affects one slot.
+
+`timeline-task` emits a declaration array to stdout. Each object has
+`trigger`, `task`, `session`, `actor`, `project`, `pid`, `start_us` and
+optionally `root` with its own PID and start. Read only the five
+allowlisted IDs from the command's own environment. Declarations confer
+no authority. Require exact lowercase ASCII field names, including in
+`root`. Refuse duplicates after decoding escapes. A declared root must
+be a distinct ancestor of the worker.
+
+Frame `at` anchors host comparisons. Change `observed_at` records the
+start of the file metadata check, or pass completion for disappearance.
+Task `descriptor_at` records when the descriptor read finished. A task
+that started after the file observation gets no link. Watch reports
+`timing_unverified` for a match that fails this check.
+
+Watch includes `timeline.status`, a change count and optional gaps.
+`timeline.recovered_scopes` lists each resumed slot once at the next
+host sample. A worktree with only protected entries excluded can
+recover here while its ordinary rapid loss scope stays incomplete.
+Missing boot or state identity gives `identity_unavailable` and marks
+the next recorded frame with `sample_gap`. Failure does not change the
+result of a legacy append. Host samples carry the G claim when available.
+A file-only observation can record intermediate changes, task arrivals
+and exits, and changes in coverage. Query returns
+`confidence`, `frames`, `incidents` and `truncated`. Frame task references
+start at one. Each incident includes up to 64 references for the same
+device in frames after the baseline through the crossing. Reference
+`at` uses the file observation time. `evidence_capped` covers both the
+64-change frame limit and the incident limit. A later boot or volume
+break invalidates the references even after truncation. The default
+view sets `truncated` only when it omits frames beyond 100 or incidents
+beyond 16.
+
+Use the first host reading no more than one minute after each horizon.
+Check host intervals starting at the loss baseline. File-only frames
+do not count as host readings. A gap over two minutes through the
+crossing invalidates file references and marks all allocation readings
+partial. Available space uses the crossing as its baseline. After the
+crossing a different boot, volume key, capacity or gap over two minutes
+leaves recovery unknown. A missing scope endpoint means no growth
+estimate for that scope. Never infer pressure closure.
