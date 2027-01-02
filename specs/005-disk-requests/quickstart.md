@@ -81,7 +81,7 @@ different sample at the same time after the first write leaves no line.
 ## Exercise H
 
 On macOS with the pinned modules cached, run
-`GOPROXY=off go test -race ./internal/timeline ./internal/cli -run '^Test(Timeline|Loss)'`.
+`GOPROXY=off go test -race ./internal/{timeline,cli,hygiene} -run '^Test(Timeline|Loss)'`.
 Expect one controlled writable descriptor link and an unrelated file
 without that link. The volume drop and recovery clock are synthetic.
 `TestTimelineWatchQuery` checks the ID on the text alert and looks it
@@ -101,3 +101,11 @@ and grows it through the original descriptor. Expect one change in
 the parent scope with one writable access link. `TestTimelineLockIsolation`
 swaps the state directory during the capacity check. Expect both
 directories to stay empty.
+
+`TestTimelineCommitLock` replaces the held lock during sync. After
+journal sync, expect the original database bytes. After database sync,
+expect the previous image in the journal. Neither append can report
+success. `TestTimelineOverlapBaseline` reverses the order of two walks.
+Expect one 4 KiB increase across both passes. `TestTimelineBindRoots`
+and `TestTimelineBindAliases` simulate distinct mount IDs without
+mounting anything. Expect one allocation reading for the two aliases.

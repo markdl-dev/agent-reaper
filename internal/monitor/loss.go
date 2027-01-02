@@ -13,9 +13,13 @@ import (
 const lossWindow = 15 * time.Minute
 const lossLimit = 2 << 30
 
+// ExceedsLossLimit applies the same strict threshold to live and stored crossings.
+func ExceedsLossLimit(lost uint64) bool { return lost > lossLimit }
+
 // LossScope contains only a policy category, opaque root identity and a
 // complete allocation. A failed walk has neither a size nor an identity.
 type LossScope struct {
+	Root   string `json:"-"` // Physical root for timeline aliases only.
 	Kind   string `json:"kind"`
 	Stamp  string `json:"stamp,omitempty"`
 	Device uint64 `json:"device,omitempty"`
@@ -230,7 +234,7 @@ func lossCrossings(s Sample, hist []Sample, p alert.Params) map[uint64]lossPeak 
 			if base <= end {
 				continue
 			}
-			if lost := base - end; lost > lossLimit && lost > peaks[dev].lost {
+			if lost := base - end; ExceedsLossLimit(lost) && lost > peaks[dev].lost {
 				peaks[dev] = lossPeak{i, lost}
 			}
 		}

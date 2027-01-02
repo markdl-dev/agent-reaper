@@ -128,11 +128,15 @@ and check gaps between the loss baseline and crossing. Replace the
 state directory between walks, during a walk and during the capacity
 check before locking. Test an extra SQLite page, conflicting links to
 one file and a growing file moved between overlapping scopes in both
-policy orders. Check current alert labels and sweep help when commands
-share an invalid argument. Test boot changes on
+policy orders. Move an inode into a recovering slot and reverse the
+order of overlapping measurements. Simulate two bind mounts of one
+root and replace one mount. Replace the held lock during journal and
+database sync. Check stored gaps, duplicate incident IDs and the
+2 GiB boundary before expiry. Check current alert labels and sweep
+help when commands share an invalid argument. Test boot changes on
 both sides of a descriptor read, a missed observation, a failed alias
-and a closed output pipe. Revert H
-alone and remove the new policy entries. Leave private data in place.
+and a closed output pipe. Revert H alone and remove the new policy
+entries. Leave private data in place.
 Requires independent review and CI on the exact head. D/T011 includes
 SC-007 and FR-021–024. No dependency on C and no provider activation.
 

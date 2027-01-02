@@ -1,6 +1,7 @@
 package timeline
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"slices"
@@ -61,10 +62,14 @@ func volume(f Frame, dev uint64) Volume {
 	return Volume{}
 }
 
-func scope(f Frame, base Scope) *int64 {
-	for _, s := range f.Scopes {
+func scope(f Frame, base Scope) *Scope {
+	for i := range f.Scopes {
+		s := &f.Scopes[i]
 		if s.Slot == base.Slot && s.Device == base.Device && s.ID == base.ID && s.Kind == base.Kind {
-			return s.Bytes
+			if s.Bytes == nil || s.Root != "" && base.Root != "" && s.Root != base.Root {
+				return nil
+			}
+			return s
 		}
 	}
 	return nil
@@ -133,9 +138,6 @@ func measure(rows []Frame, start, cross int, a Crossing, delay time.Duration) Re
 	r.Partial = hasHostGap(rows[start : cross+1])
 	seen := map[string]bool{}
 	for _, s := range rows[start].Scopes {
-		if seen[s.ID] {
-			continue
-		}
 		if s.Device != a.Device || s.Bytes == nil {
 			continue
 		}
@@ -144,7 +146,13 @@ func measure(rows []Frame, start, cross int, a Crossing, delay time.Duration) Re
 			r.Partial = true
 			continue
 		}
-		seen[s.ID] = true
+		// Pair on the mount-sensitive ID before counting physical roots.
+		// Older frames may only have the slot identity.
+		root := cmp.Or(s.Root, last.Root, s.ID)
+		if seen[root] {
+			continue
+		}
+		seen[root] = true
 		peak := *s.Bytes
 		for j, f := range rows[start : end+1] {
 			if j > 0 && slices.Contains(f.Gaps, "baseline") {
@@ -155,7 +163,7 @@ func measure(rows []Frame, start, cross int, a Crossing, delay time.Duration) Re
 				continue
 			}
 			if x := scope(f, s); x != nil {
-				peak = max(peak, *x)
+				peak = max(peak, *x.Bytes)
 			} else {
 				r.Partial = true
 			}
@@ -163,8 +171,8 @@ func measure(rows []Frame, start, cross int, a Crossing, delay time.Duration) Re
 				r.Partial = true
 			}
 		}
-		retained := max(0, *last-*s.Bytes)
-		r.Scopes = append(r.Scopes, Allocation{s.Slot, s.Kind, *s.Bytes, peak, *last, peak - *s.Bytes - retained, retained})
+		retained := max(0, *last.Bytes-*s.Bytes)
+		r.Scopes = append(r.Scopes, Allocation{s.Slot, s.Kind, *s.Bytes, peak, *last.Bytes, peak - *s.Bytes - retained, retained})
 	}
 	if len(r.Scopes) == 0 {
 		r.Partial = true
@@ -215,8 +223,9 @@ func Query(rows []Frame, id string) (Report, error) {
 		"scope_to_incident": "same device and time window only, no causal credit",
 		"recovery":          "observed available space change, no cause or closure",
 	}, Incidents: []Incident{}}
+	ids := make(map[string]bool)
 	for i, f := range rows {
-		if !f.valid() || i > 0 && !f.At.After(rows[i-1].At) {
+		if !f.validWith(ids) || i > 0 && !f.At.After(rows[i-1].At) {
 			return Report{}, errStore
 		}
 	}
@@ -230,9 +239,6 @@ incidents:
 			}
 			if id != "" && a.ID != id {
 				continue
-			}
-			if id != "" && len(r.Incidents) > 0 {
-				return Report{}, errStore
 			}
 			start, _ := slices.BinarySearchFunc(rows[:i], a.Start, func(x Frame, t time.Time) int { return x.At.Compare(t) })
 			inc := Incident{Crossing: a, At: f.At}

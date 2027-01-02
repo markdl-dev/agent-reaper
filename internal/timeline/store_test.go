@@ -215,7 +215,22 @@ func TestTimelineRefusesInconsistentEvidence(t *testing.T) {
 		"duplicate volume": func(f *Frame) {
 			f.Volumes = append(f.Volumes, Volume{1, digest(2), 999})
 		},
-		"missing volume":     func(f *Frame) { f.Alerts[0].Device++ },
+		"missing volume":       func(f *Frame) { f.Alerts[0].Device++ },
+		"at loss limit":        func(f *Frame) { f.Alerts[0].Lost = 2 << 30 },
+		"below loss limit":     func(f *Frame) { f.Alerts[0].Lost = 1 },
+		"volume alongside gap": func(f *Frame) { f.Gaps = []string{"volume_gap"} },
+		"tasks without source": func(f *Frame) { f.Gaps = []string{"no_task_source"} },
+		"unavailable tasks":    func(f *Frame) { f.Gaps = []string{"task_unavailable"} },
+		"unexpected scopes":    func(f *Frame) { f.Gaps = []string{"no_scopes"} },
+		"false truncation":     func(f *Frame) { f.Gaps = []string{"changes_capped"} },
+		"zero loss":            func(f *Frame) { f.Alerts[0].Lost = 0 },
+		"linked after gap":     func(f *Frame) { f.Gaps = []string{"baseline", "sample_gap"} },
+		"disappeared after gap": func(f *Frame) {
+			f.Gaps = []string{"sample_gap"}
+			c := &f.Changes[0]
+			c.Link, c.Writer = 0, "unknown"
+			c.Before, c.After, c.Delta = c.After, 0, -c.Delta
+		},
 		"file-only crossing": func(f *Frame) { f.FilesOnly = true },
 		"file-only volume":   func(f *Frame) { f.FilesOnly = true; f.Alerts = nil },
 		"duplicate crossing": func(f *Frame) {
@@ -239,6 +254,15 @@ func TestTimelineRefusesInconsistentEvidence(t *testing.T) {
 		"self root": func(f *Frame) {
 			f.Tasks[0].Root = &f.Tasks[0].Process
 			f.Tasks[0].Lineage = f.Tasks[0].Lineage[:1]
+		},
+		"invalid physical root": func(f *Frame) { f.Scopes[0].Root = "raw-inode" },
+		"conflicting physical roots": func(f *Frame) {
+			alias := f.Scopes[0]
+			alias.Slot, alias.Root = 2, digest("different")
+			f.Scopes = append(f.Scopes, alias)
+		},
+		"root on failed walk": func(f *Frame) {
+			f.Scopes = append(f.Scopes, Scope{Slot: 2, Kind: "build", Gap: "timeout", Root: digest(1)})
 		},
 		"missing slot":    func(f *Frame) { f.Changes[0].Slot = 2 },
 		"unmeasured slot": func(f *Frame) { f.Scopes[0] = Scope{Slot: 1, Kind: "temp", Gap: "timeout"} },
@@ -274,7 +298,7 @@ func TestTimelineRefusesInconsistentEvidence(t *testing.T) {
 			task := Task{Trigger: id, Task: id, Session: id, Actor: id, Project: id, Process: worker, Root: &root}
 			f.Tasks = []Evidence{{Task: task, DescriptorAt: f.At, Lineage: []Process{worker, root}}}
 			n := int64(4096)
-			f.Scopes = []Scope{{1, "temp", id, 1, &n, "protected_excluded"}}
+			f.Scopes = []Scope{{Slot: 1, Kind: "temp", ID: id, Device: 1, Bytes: &n, Gap: "protected_excluded", Root: digest("root")}}
 			f.Changes = []Change{{ObservedAt: f.At, Slot: 1, Device: 1, File: id, After: n, Delta: n, Link: 1, Writer: "writable_descriptor"}}
 			if got := s.Append(t.Context(), f); got != "recorded" {
 				t.Fatal(got)
@@ -442,6 +466,64 @@ func TestTimelineDetachedLock(t *testing.T) {
 	rows, err := s.Read(t.Context())
 	if err != nil || len(rows) != 1 || !rows[0].At.Equal(now) {
 		t.Fatal("lost expired row", rows, err)
+	}
+}
+
+func TestTimelineCommitLock(t *testing.T) {
+	for _, stage := range []string{"create", journal, database} {
+		t.Run(stage, func(t *testing.T) {
+			s := Store{Dir: fixture(t)}
+			now := time.Now()
+			path := s.Dir.Path + "/timeline/" + database
+			var before []byte
+			if stage != "create" {
+				if got := s.Append(t.Context(), frame(now)); got != "recorded" {
+					t.Fatal(got)
+				}
+				var err error
+				before, err = os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			replaced := false
+			s.syncFile = func(f *os.File) error {
+				if err := f.Sync(); err != nil {
+					return err
+				}
+				if stage != "create" && filepath.Base(f.Name()) != stage {
+					return nil
+				}
+				if err := os.Rename(s.Dir.Path+"/lock", s.Dir.Path+"/detached"); err != nil {
+					t.Fatal(err)
+				}
+				other, err := s.Dir.Lock()
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { other.Release() })
+				replaced = true
+				return nil
+			}
+			if got := s.Append(t.Context(), frame(now.Add(25*time.Hour))); !replaced || got == "recorded" {
+				t.Fatalf("replacement=%t, append=%s", replaced, got)
+			}
+			if held, err := s.Dir.LockHeld(); err != nil || !held {
+				t.Fatal("replacement lock lost", err)
+			}
+			if stage == "create" {
+				return
+			}
+			if b, err := os.ReadFile(path + "-journal"); err != nil || !bytes.Equal(b, before) {
+				t.Fatal("lost recovery image", err)
+			}
+			if b, err := os.ReadFile(path); err != nil || bytes.Equal(b, before) != (stage == journal) {
+				t.Fatal("unexpected database contents", err)
+			}
+			if _, err := s.Read(t.Context()); err == nil {
+				t.Fatal("read interrupted transaction")
+			}
+		})
 	}
 }
 
@@ -644,4 +726,34 @@ func TestTimelineCancelBeforeCommit(t *testing.T) {
 	if after, err := os.ReadFile(dir + "/events.db"); err != nil || !bytes.Equal(before, after) {
 		t.Fatal("cancelled append changed expired row", err)
 	}
+}
+
+func TestTimelineRepeatedIncident(t *testing.T) {
+	s := Store{Dir: fixture(t)}
+	at := time.Now().UTC()
+	id := digest("repeated")
+	cross := func(at time.Time) Frame {
+		f := frame(at)
+		f.Volumes = []Volume{{1, digest(1), 100}}
+		f.Alerts = []Crossing{{id, 1, at.Add(-time.Minute), 3 << 30}}
+		return f
+	}
+	a, b := cross(at), cross(at.Add(time.Hour))
+	if got := s.Append(t.Context(), a); got != "recorded" {
+		t.Fatal(got)
+	}
+	if got := s.Append(t.Context(), b); got == "recorded" {
+		t.Fatal("reused incident ID")
+	}
+	for _, filter := range []string{"", id} {
+		if _, err := Query([]Frame{a, b}, filter); err == nil {
+			t.Fatal("ambiguous query", filter)
+		}
+	}
+	raw, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alterFixture(t, s.Dir.Path+"/timeline/events.db", "INSERT INTO events VALUES(?,?)", b.At.UnixMicro(), raw)
+	checkDamagedDatabase(t, s, b.At)
 }

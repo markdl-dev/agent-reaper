@@ -35,6 +35,7 @@ type Store struct {
 	space        func(*os.File) bool
 	rows         int
 	beforeCommit func()
+	syncFile     func(*os.File) error
 }
 
 func enoughSpace(fs unix.Statfs_t) bool {
@@ -179,24 +180,35 @@ func (h *custody) unchanged(ctx context.Context) bool {
 
 // A synced copy of the previous image survives any interrupted overwrite.
 // A leftover journal always stops both readers and writers for inspection.
-func (h *custody) commit(ctx context.Context, image []byte) bool {
+func (h *custody) commit(ctx context.Context, image []byte, held func() bool, syncFile func(*os.File) error) bool {
+	if syncFile == nil {
+		syncFile = (*os.File).Sync
+	}
 	const create = unix.O_WRONLY | unix.O_CREAT | unix.O_EXCL
-	if !h.unchanged(ctx) || ctx.Err() != nil {
+	if !h.unchanged(ctx) {
 		return false
 	}
+	// Check the lock last. Both the byte comparison and the syncs can
+	// block long enough for another recorder to acquire a replacement.
+	attached := func() bool {
+		return sameDir(h.dir) && state.PrivateFileAttached(h.dir, h.db) && held()
+	}
 	if h.db == nil {
+		if !held() {
+			return false
+		}
 		db, err := openAt(h.dir, database, create)
 		if err != nil {
 			return false
 		}
 		h.db = db
-		if !state.PrivateFileAttached(h.dir, db) || !sameDir(h.dir) || !entries(h.dir, database) || ctx.Err() != nil {
+		if !entries(h.dir, database) || !attached() {
 			return false
 		}
 		_, err = db.Write(image)
-		return err == nil && db.Sync() == nil && h.dir.Sync() == nil && state.PrivateFileAttached(h.dir, db) && sameDir(h.dir)
+		return err == nil && syncFile(db) == nil && h.dir.Sync() == nil && entries(h.dir, database) && attached()
 	}
-	if !entries(h.dir, database) || ctx.Err() != nil {
+	if !entries(h.dir, database) || !attached() {
 		return false
 	}
 	backup, err := openAt(h.dir, journal, create)
@@ -204,22 +216,25 @@ func (h *custody) commit(ctx context.Context, image []byte) bool {
 		return false
 	}
 	defer backup.Close()
-	if !state.PrivateFileAttached(h.dir, backup) || ctx.Err() != nil {
+	intact := func() bool {
+		return entries(h.dir, database, journal) && state.PrivateFileAttached(h.dir, backup) && attached()
+	}
+	if !intact() {
 		return false
 	}
-	if _, err = backup.Write(h.data); err != nil || backup.Sync() != nil || h.dir.Sync() != nil {
+	if _, err = backup.Write(h.data); err != nil || syncFile(backup) != nil || h.dir.Sync() != nil {
 		return false
 	}
-	if !entries(h.dir, database, journal) || !state.PrivateFileAttached(h.dir, backup) || !h.unchanged(ctx) || ctx.Err() != nil {
+	if !h.unchanged(ctx) || !intact() {
 		return false
 	}
-	if _, err = h.db.WriteAt(image, 0); err != nil || ctx.Err() != nil || h.db.Truncate(int64(len(image))) != nil || h.db.Sync() != nil {
+	if _, err = h.db.WriteAt(image, 0); err != nil || !intact() {
 		return false
 	}
-	if !sameDir(h.dir) || !state.PrivateFileAttached(h.dir, h.db) || !state.PrivateFileAttached(h.dir, backup) || ctx.Err() != nil {
+	if h.db.Truncate(int64(len(image))) != nil || syncFile(h.db) != nil || !intact() {
 		return false
 	}
-	return unix.Unlinkat(int(h.dir.Fd()), journal, 0) == nil && h.dir.Sync() == nil
+	return unix.Unlinkat(int(h.dir.Fd()), journal, 0) == nil && h.dir.Sync() == nil && attached()
 }
 
 func (s Store) Append(parent context.Context, frame Frame) string {
@@ -295,7 +310,7 @@ func (s Store) Append(parent context.Context, frame Frame) string {
 	if ctx.Err() != nil {
 		return "timeout"
 	}
-	_, image, err := h.process(ctx, frame.At, data, s.rows)
+	_, image, err := h.process(ctx, frame, data, s.rows)
 	if err != nil {
 		return "unavailable"
 	}
@@ -317,7 +332,10 @@ func (s Store) Append(parent context.Context, frame Frame) string {
 	if !sameDir(root) || !lock.AttachedTo(root) {
 		return "unsafe_state"
 	}
-	if !h.commit(ctx, image) {
+	held := func() bool {
+		return ctx.Err() == nil && sameDir(root) && lock.AttachedTo(root) && ctx.Err() == nil
+	}
+	if !h.commit(ctx, image, held, s.syncFile) {
 		return "write_failed"
 	}
 	return "recorded"
@@ -344,7 +362,7 @@ func (s Store) Read(parent context.Context) ([]Frame, error) {
 	if ctx.Err() != nil {
 		return nil, errStore
 	}
-	frames, _, err := h.process(ctx, time.Time{}, nil, 0)
+	frames, _, err := h.process(ctx, Frame{}, nil, 0)
 	if err != nil || !sameDir(root) || !h.unchanged(ctx) || !entries(h.dir, database) || ctx.Err() != nil {
 		return nil, errStore
 	}

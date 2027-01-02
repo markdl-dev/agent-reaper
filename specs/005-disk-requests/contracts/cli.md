@@ -323,7 +323,10 @@ be a distinct ancestor of the worker.
 Frame `at` anchors host comparisons. Each file ID appears at most once
 in the frame's changes. If a file grows while moving between comparable
 scopes, watch reports the difference and checks writable access at the
-destination. Change `observed_at` records the start of the file metadata
+destination. Overlapping walks share the latest measured baseline for
+each file. A sighting in a recovering scope prevents a disappearance
+claim even when that scope lacks a baseline.
+Change `observed_at` records the start of the file metadata
 check, or pass completion for disappearance.
 Task `descriptor_at` records when the descriptor read finished. Watch
 checks the boot ID and lineage on both sides of the read. A missing
@@ -339,7 +342,9 @@ Watch checks state identity before and after each walk and discards
 the result if the directory changed. Missing state or boot identity,
 including a stale boot ID on a file-only pass, gives `identity_unavailable`.
 An outstanding recorder gives `blocked`. After either skip the next
-recorded frame carries `sample_gap` and starts a new file baseline.
+recorded frame carries `sample_gap` and starts a new file baseline
+without changes. Reads and appends reject changes on such a frame,
+reused incident IDs and crossings at or below 2 GiB.
 Timeline failures leave the history append result intact. Host samples
 carry the G claim when available.
 A file-only observation can record intermediate changes, task arrivals
@@ -360,5 +365,8 @@ crossing invalidates file references and marks all allocation readings
 partial. Available space uses the crossing as its baseline. After the
 crossing a different boot, volume key, capacity or gap over two minutes
 leaves recovery unknown. A missing scope endpoint makes the reading
-partial. If another alias has comparable endpoints, use the first
-such slot once. Never infer pressure closure.
+partial. On measured scopes, `id` checks continuity within a slot,
+including the mount. The optional `root_id` identifies the physical
+directory across slots. Both are opaque. Use the first comparable
+slot for each directory, even across Linux bind mounts.
+Never infer pressure closure.

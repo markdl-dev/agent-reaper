@@ -610,12 +610,17 @@ func (r Inventory) LossScope(t policy.LossTarget) monitor.LossScope {
 // only exclusions are protected entries such as .git. Keep the exclusion
 // explicit. Never feed this subset back into rapid loss estimates.
 func (r Inventory) TimelineScope(t policy.LossTarget) (monitor.LossScope, bool) {
-	// The same root reached through an APFS alias has one identity.
 	t.Path = ""
-	if len(r.Gaps) == 1 && r.Gaps["protected"] > 0 && r.CapacityKnown && r.device != 0 {
+	protected := len(r.Gaps) == 1 && r.Gaps["protected"] > 0 && r.CapacityKnown && r.device != 0
+	if protected {
 		r.Gaps = nil
 		r.Complete = true
-		return r.LossScope(t), true
 	}
-	return r.LossScope(t), false
+	x := r.LossScope(t)
+	if x.Bytes != nil {
+		// Bind mounts share a physical directory. Keep the mount and
+		// state exclusion in Stamp for comparisons within each slot.
+		x.Root = monitor.GrowthDef("", r.Identity)
+	}
+	return x, protected
 }

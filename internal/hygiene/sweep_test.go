@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/markdl-dev/agent-reaper/internal/policy"
 	"golang.org/x/sys/unix"
 )
 
@@ -481,5 +482,32 @@ func TestSweepCancelDuringCapacity(t *testing.T) {
 	}
 	if probes != 0 || r.Complete || r.Gaps["timeout_or_cancel"] != 1 || left != 10 || pin.file != nil {
 		t.Fatalf("probes=%d left=%d pin=%v inventory=%+v", probes, left, pin.file != nil, r)
+	}
+}
+
+// Model two statx mount IDs for one device and inode without mounting anything.
+func TestTimelineBindRoots(t *testing.T) {
+	r := Inventory{Identity: "7-2a", device: 7, mount: 10, Complete: true, CapacityKnown: true}
+	target := policy.LossTarget{Path: "/first", Kind: "build"}
+	a, _ := r.TimelineScope(target)
+	r.mount++
+	target.Path = "/second"
+	b, _ := r.TimelineScope(target)
+	if a.Root == "" || a.Root != b.Root || a.Stamp == b.Stamp {
+		t.Fatal("lost physical identity or mount continuity", a, b)
+	}
+	r.excluded = FileID{Device: 7, Inode: 99}
+	c, _ := r.TimelineScope(target)
+	if c.Root != b.Root || c.Stamp == b.Stamp {
+		t.Fatal("state exclusion did not break continuity", b, c)
+	}
+	r.Identity = "7-2b"
+	d, _ := r.TimelineScope(target)
+	if d.Root == c.Root || d.Stamp == c.Stamp {
+		t.Fatal("different roots collided", c, d)
+	}
+	r.gap("mount")
+	if failed, _ := r.TimelineScope(target); failed.Root != "" || failed.Bytes != nil {
+		t.Fatal("failed mount advertised a measured root", failed)
 	}
 }

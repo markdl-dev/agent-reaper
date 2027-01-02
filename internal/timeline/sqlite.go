@@ -81,7 +81,7 @@ func (s snapshot) Open(name string) (fs.File, error) {
 	return snapshotFile{bytes.NewReader(s.data), s.info}, nil
 }
 
-func readFrames(ctx context.Context, c *sql.Conn, name string) ([]Frame, []int, error) {
+func readFrames(ctx context.Context, c *sql.Conn, name string, incoming []Crossing) ([]Frame, []int, error) {
 	if _, err := c.ExecContext(ctx, "ATTACH ? AS prior", "file:events.db?immutable=1&mode=ro&vfs="+name); err != nil {
 		return nil, nil, errStore
 	}
@@ -102,12 +102,16 @@ func readFrames(ctx context.Context, c *sql.Conn, name string) ([]Frame, []int, 
 	defer rows.Close()
 	var frames []Frame
 	var sizes []int
+	ids := make(map[string]bool)
+	for _, a := range incoming {
+		ids[a.ID] = true
+	}
 	total := 0
 	for rows.Next() {
 		var at int64
 		var raw []byte
 		var f Frame
-		if len(frames) >= maxRows || rows.Scan(&at, &raw) != nil || len(raw) > maxPayload-total || json.Unmarshal(raw, &f) != nil || !f.valid() || f.At.UnixMicro() != at {
+		if len(frames) >= maxRows || rows.Scan(&at, &raw) != nil || len(raw) > maxPayload-total || json.Unmarshal(raw, &f) != nil || !f.validWith(ids) || f.At.UnixMicro() != at {
 			return nil, nil, errStore
 		}
 		canonical, err := json.Marshal(f)
@@ -126,7 +130,7 @@ func readFrames(ctx context.Context, c *sql.Conn, name string) ([]Frame, []int, 
 
 // Build a complete image only after every prior row passes validation,
 // including rows that will expire. The attached snapshot cannot change.
-func (s snapshot) process(ctx context.Context, at time.Time, data []byte, limit int) ([]Frame, []byte, error) {
+func (s snapshot) process(ctx context.Context, next Frame, data []byte, limit int) ([]Frame, []byte, error) {
 	if !configureSQLite() {
 		return nil, nil, errStore
 	}
@@ -145,7 +149,7 @@ func (s snapshot) process(ctx context.Context, at time.Time, data []byte, limit 
 		var sizes []int
 		if name != "" {
 			var err error
-			frames, sizes, err = readFrames(ctx, c, name)
+			frames, sizes, err = readFrames(ctx, c, name, next.Alerts)
 			if err != nil {
 				return err
 			}
@@ -153,6 +157,7 @@ func (s snapshot) process(ctx context.Context, at time.Time, data []byte, limit 
 		if data == nil {
 			return nil
 		}
+		at := next.At
 		if len(frames) > 0 && at.UnixMicro() <= frames[len(frames)-1].At.UnixMicro() {
 			return errStore
 		}

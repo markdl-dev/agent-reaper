@@ -206,11 +206,14 @@ func (t *Tracker) Observe(ctx context.Context, f *Frame, p Pass) bool {
 		f.gap("recovered")
 	}
 	links := t.links(ctx, f)
-	var comparable []int
+	comparable := make([]bool, len(p.Scopes))
 	for i, s := range p.Scopes {
 		r := Scope{Slot: i + 1, Kind: s.Kind, Gap: s.Gap, Device: s.Device, Bytes: s.Bytes}
 		if s.Bytes != nil {
 			r.ID = digest(s.Stamp)
+			if s.Root != "" {
+				r.Root = digest(s.Root)
+			}
 		}
 		if i < len(p.Protected) && p.Protected[i] {
 			r.Gap = "protected_excluded"
@@ -225,7 +228,7 @@ func (t *Tracker) Observe(ctx context.Context, f *Frame, p Pass) bool {
 			f.gap("baseline")
 			continue
 		}
-		comparable = append(comparable, i)
+		comparable[i] = true
 	}
 	f.compareFiles(t.last, p, comparable, links)
 	// Record the arrival or exit of a short-lived task, even on an
@@ -238,40 +241,63 @@ func (t *Tracker) Observe(ctx context.Context, f *Frame, p Pass) bool {
 	return changed
 }
 
-// Prefer a slot that saw the inode on both passes. If a move crossed
-// disjoint roots, compare the last sighting with the destination. A
-// file still in view cannot have disappeared, even if its size is zero.
-func (f *Frame) compareFiles(old, now Pass, slots []int, links map[hygiene.FileID]int) {
-	prior := map[hygiene.FileID]int{}
-	current := map[hygiene.FileID]int{}
-	for _, i := range slots {
-		for id, a := range old.Files[i] {
-			if j, ok := prior[id]; !ok || a.At.After(old.Files[j][id].At) {
-				prior[id] = i
+// Even an incomplete walk can disprove absence. Only measured walks
+// supply allocation baselines, and only comparable slots can own changes.
+type sighting struct {
+	latest hygiene.FileObservation
+	slot   int // latest comparable slot, one-based or zero if none
+	paired int // latest such slot that also saw the file on the previous pass
+}
+
+func (p Pass) sightings(comparable []bool, previous *Pass) map[hygiene.FileID]sighting {
+	out := make(map[hygiene.FileID]sighting)
+	for i, files := range p.Files {
+		for id, obs := range files {
+			s := out[id]
+			if p.Scopes[i].Bytes != nil && obs.At.After(s.latest.At) {
+				s.latest = obs
 			}
-		}
-		for id, b := range now.Files[i] {
-			if j, ok := current[id]; ok {
-				_, paired := old.Files[i][id]
-				_, wasPaired := old.Files[j][id]
-				if wasPaired && !paired || paired == wasPaired && !b.At.After(now.Files[j][id].At) {
-					continue
+			if i < len(comparable) && comparable[i] {
+				newer := func(slot int) bool {
+					return slot == 0 || obs.At.After(p.Files[slot-1][id].At)
+				}
+				if newer(s.slot) {
+					s.slot = i + 1
+				}
+				if previous != nil {
+					if _, paired := previous.Files[i][id]; paired && newer(s.paired) {
+						s.paired = i + 1
+					}
 				}
 			}
-			current[id] = i
+			out[id] = s
 		}
 	}
-	for id, i := range current {
-		a, paired := old.Files[i][id]
-		if j, ok := prior[id]; ok && !paired {
-			a = old.Files[j][id]
+	return out
+}
+
+// Prefer a continuing slot if it saw the same allocation as the latest
+// comparable walk. Never substitute that slot's older baseline.
+func (f *Frame) compareFiles(old, now Pass, comparable []bool, links map[hygiene.FileID]int) {
+	prior := old.sightings(comparable, nil)
+	current := now.sightings(comparable, &old)
+	for id, b := range current {
+		a, seen := prior[id]
+		if b.slot == 0 || seen && a.slot == 0 {
+			continue
 		}
-		delete(prior, id)
-		b := now.Files[i][id]
-		f.addChange(id, i+1, a.Bytes, b.Bytes, b.At, links[id])
+		obs := now.Files[b.slot-1][id]
+		if b.paired != 0 {
+			if paired := now.Files[b.paired-1][id]; paired.Bytes == obs.Bytes {
+				b.slot, obs = b.paired, paired
+			}
+		}
+		f.addChange(id, b.slot, a.latest.Bytes, obs.Bytes, obs.At, links[id])
 	}
-	for id, i := range prior {
-		f.addChange(id, i+1, old.Files[i][id].Bytes, 0, now.Finished, 0)
+	for id, a := range prior {
+		if _, seen := current[id]; !seen && a.slot != 0 {
+			f.addChange(id, a.slot, a.latest.Bytes, 0, now.Finished, 0)
+		}
 	}
 }
 
@@ -279,7 +305,7 @@ func (f *Frame) addChange(id hygiene.FileID, slot int, a, b int64, observed time
 	if a == b {
 		return
 	}
-	if len(f.Changes) >= 64 {
+	if len(f.Changes) >= maxChanges {
 		f.gap("changes_capped")
 		return
 	}

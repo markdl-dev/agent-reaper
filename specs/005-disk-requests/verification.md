@@ -484,3 +484,50 @@ Linux timeline test build passed. Linux runtime tests and the live
 collector suite did not run. Full gates under T031, fresh independent
 review, exact-head CI, amendment approval and aggregate D acceptance
 remain open.
+
+## H review of 3b429ef, 2027-01-02
+
+Local fixtures reproduced all five findings before the fixes. The
+following tests passed on the revised working tree.
+
+- `TestTimelineCommitLock` acquired a replacement lock during the first
+  database sync, journal sync and database sync after an overwrite.
+  Each append failed. Losing the lock during journal sync left the
+  database untouched. Losing it after the overwrite left the old image
+  in the journal. Readers refused both interrupted updates.
+- `TestTimelineMoveAcrossGap` moved a file into a recovering slot and
+  out of a slot that became unavailable. An incomplete walk could rule
+  out a disappearance or a new file without supplying a baseline.
+  `TestTimelineOverlapBaseline` reversed observation order and then
+  dropped the slot with the latest reading in a separate run. Both
+  orders counted the 4 KiB increase once. `TestTimelineNewOverlap`
+  checked which slot supplied the change when readings differed.
+- `TestTimelineRefusesInconsistentEvidence` rejected losses at or below
+  2 GiB, contradictory gaps, conflicting physical root IDs and both
+  linked growth and disappearance on a fresh baseline after a gap.
+  `TestTimelineRepeatedIncident` rejected one incident ID in two frames.
+  Reads and expiry left the damaged fixtures unchanged.
+- `TestTimelineBindRoots` simulated distinct mount IDs on one directory.
+  `TestTimelineBindAliases` checked the stored frames and incident.
+  The first comparable alias counted once. After a remount the second
+  slot supplied the reading. The result held with an older baseline
+  missing `root_id`. Two older endpoints cannot identify distinct bind
+  mounts of the same directory.
+
+The focused H and G race commands above passed on darwin/arm64 with
+Go 1.25.7, including lint, recorder, sweep, review and state lock tests.
+Formatting, `git diff --check`, vet, Staticcheck v0.7.0 and `make cross`
+passed. Both test packages compiled for linux/amd64. The runs reused
+the task directory and build cache with `GOTOOLCHAIN=local`,
+`GOPROXY=off`, `GOMAXPROCS=2` and `GOFLAGS=-p=2`.
+
+```sh
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null ./internal/timeline
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null ./internal/hygiene
+```
+
+No Linux runtime, real mount or live collector tests ran. The lock
+checks and filesystem calls are separate operations. They cannot
+cancel an in-flight write. T031 still needs the full race suite.
+Fresh independent review, exact-head CI, amendment approval and
+aggregate D acceptance remain open.

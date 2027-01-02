@@ -168,8 +168,11 @@ write access to growing files, what persisted and where observation failed.
   Validate all rows and their references before query or mutation.
   Reject a database whose declared page count disagrees with its size.
   Reject repeated file identities or volume devices within a frame and
-  crossings without a matching host reading. Open the lock relative to
-  the checked state directory descriptor. Bind writes to checked
+  crossings without a matching host reading. Require the FR-018 loss
+  threshold and a unique incident ID across stored frames. Refuse file
+  changes in a frame marked `sample_gap`. Open the lock relative to
+  the checked state directory descriptor. Recheck the held lock before
+  database writes, truncation and journal removal. Bind writes to checked
   descriptors. Start the append deadline on entry and check cancellation
   before mutations.
   Refuse low space on either filesystem. Preserve G history compatibility,
@@ -183,7 +186,9 @@ write access to growing files, what persisted and where observation failed.
 - FR-023 Observe allocated bytes and changes in selected trees, including
   temporary and build worktrees. Exclude the recorder itself and recheck
   its state directory on each walk. Pair observations by device and inode
-  before inferring disappearance. Moving a file between comparable roots
+  before inferring disappearance. A sighting in a recovering or incomplete
+  walk rules out disappearance. Use the latest measured allocation for
+  each inode as its next baseline. Moving a file between comparable roots
   must give the same allocation change in either policy order. Never sum
   overlapping roots or shared volume readings. Show gaps and start a
   fresh file baseline after missed observations.
@@ -193,8 +198,9 @@ write access to growing files, what persisted and where observation failed.
   read-only text and JSON queries by ID. Give each query two seconds,
   including filesystem calls. Report observed
   peaks, temporary and retained growth and signed available space changes
-  at five and fifteen minutes. Deduplicate aliases after pairing comparable
-  readings. Report truncation only for omitted results.
+  at five and fifteen minutes. Check mount continuity in each slot before
+  counting a physical directory once across aliases, including bind
+  mounts. Report truncation only for omitted results.
   Check host continuity from the loss baseline through each horizon.
   No owner contact or incident closure.
 

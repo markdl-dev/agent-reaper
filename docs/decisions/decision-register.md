@@ -912,10 +912,20 @@ defines both windows. Revisit the limit if the host cadence changes.
 
 For H review, pair file observations before counting disappearances.
 Taking the first scope in policy order lost growth when an open file
-moved out of a nested directory. Prefer a scope that saw the inode on
-both passes. For a move between sibling roots, use the destination
-and compare against the previous allocation. Both slots must have
-comparable walks. The two indexes use only the existing bounded file
-samples. A matching descriptor still proves access alone. Revisit
-pairing if the sampler gains evidence of inode reuse between passes.
-See the [fixture results](../../specs/005-disk-requests/verification.md#h-review-of-0da5fac-2027-01-02).
+moved out of a nested directory. Use the latest measured allocation
+as the file's next baseline. Otherwise a change in walk order can
+count growth twice. Prefer a continuing scope when it saw the same
+allocation as the latest comparable walk. A sighting during recovery
+can rule out disappearance even when the slot cannot supply a delta.
+The indexes use the existing bounded samples. A matching descriptor
+still proves access alone. Revisit pairing if the sampler gains
+evidence of inode reuse between passes.
+
+Linux bind mounts can give one directory several mount IDs. Keep the
+mount in the comparison for each slot. Add an opaque physical root ID
+to measured timeline scopes so the incident counts that directory once.
+This costs one extra field per measured scope within the same frame
+limit. Earlier frames remain readable. If both endpoints lack the field,
+distinct bind mounts cannot be identified as aliases. Revisit this
+choice if the walker can distinguish independent views of a directory.
+See the [fixture results](../../specs/005-disk-requests/verification.md#h-review-of-3b429ef-2027-01-02).

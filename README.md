@@ -385,15 +385,22 @@ rise to peak. A temporary file can come and go between polls. A negative
 file delta may also mean the file moved out of scope. If a file moves
 between two watched directories and grows from 4 KiB to 12 KiB, watch
 reports 8 KiB of growth when both walks are comparable. A move alone
-adds no file change.
+adds no file change. If the destination just recovered after a timeout,
+watch can see that the file is still present. It waits for another
+measurement there before reporting growth. When overlapping walks see
+different sizes, the latest measured allocation becomes the next baseline.
 
 The signed change in available space uses the crossing as its baseline.
-A missing comparable reading shows as unknown. If host readings are more than two minutes
-apart before the crossing, the allocation figures are partial and the
-incident has no file links. File samples alone cannot fill that gap.
-If several slots point to the same root, the report uses the first
-slot with comparable readings at both ends. Never add scope or volume
-figures. Roots can overlap and APFS volumes can share storage.
+A missing comparable reading shows as unknown. If host readings are
+more than two minutes apart before the crossing, the allocation figures
+are partial and the incident has no file links. File samples alone
+cannot fill that gap.
+If several slots point to the same directory, including through Linux
+bind mounts, the report uses the first slot with comparable readings at
+both ends. A different mount in that slot breaks the comparison. If
+both readings predate `root_id`, separate bind mounts can appear twice.
+Never add scope or volume figures. Roots can overlap and APFS volumes
+can share storage.
 
 Watch samples file metadata again roughly every two seconds between
 host readings when time permits. Each extra pass gets 100 ms. Watch
@@ -459,11 +466,14 @@ Go also holds the file images and decoded frames in memory.
 
 Recording stops below 64 MiB available on either the state or timeline
 filesystem. Watch retries on later samples. Check the `timeline` field
-for failures and coverage gaps. Unsafe permissions, damaged records or
-a leftover journal require operator review. Reads and writes stop if
-the database length disagrees with its page count or a frame reports
-two changes for the same file. Watch never repairs or migrates the
-database. Legacy history and audit retain their own formats and limits.
+for failures and coverage gaps. Watch rechecks the state lock before
+overwriting the database and before removing the journal. A lost lock
+can leave the journal in place for inspection. Unsafe permissions,
+damaged records or a leftover journal stop reads and writes. Watch
+rejects page count mismatches, repeated file changes within one frame,
+duplicate incident IDs and file changes in a frame marked `sample_gap`.
+Watch never repairs or migrates the database. Legacy history and audit
+retain their own formats and limits.
 
 ### Growth targets
 

@@ -129,8 +129,11 @@ All host swap and process evidence stays outside that calculation.
   number of 4 KiB pages in the open file. Before returning rows or
   pruning, check every frame's canonical encoding, timestamp, lineage
   and scope references. A host frame has at most one volume and one
-  crossing per device. Each crossing
-  needs a matching volume and a unique incident ID within the frame.
+  crossing per device. Each crossing needs a matching volume, a loss
+  above 2 GiB and an incident ID unique across the store. Check incoming
+  IDs against all rows, including those about to expire.
+  Reject a gap that contradicts the evidence. A `sample_gap` frame
+  has no file changes. A `changes_capped` frame has 64.
   File-only frames carry neither volumes nor crossings. Keep at most
   24 hours, 4,096 frames and 3 MiB of payload.
   Limit each frame to 32 KiB. Check the 32 MiB SQLite hard heap limit
@@ -139,7 +142,10 @@ All host swap and process evidence stays outside that calculation.
   cancellation before creating the lock file or changing timeline data.
   Open `lock` relative to the state directory used for the capacity check.
   Verify that the directory still names the same single-link lock file
-  before creating `timeline` and before committing.
+  before creating `timeline`. Check again after the journal sync and
+  byte comparison, immediately before the overwrite. Repeat before
+  truncation, before removing the journal and before reporting success.
+  Leave an existing journal in place if custody fails.
   Allow 2 seconds per query including state lookup, reads, the final byte
   comparison and output. Require at least 64 MiB available on the state
   and timeline filesystems. Refuse any other file, schema or link.
@@ -156,10 +162,12 @@ All host swap and process evidence stays outside that calculation.
   bytes once per device and inode. A missed observation resets the file
   baseline. A gap cannot prove disappearance.
   Each slot appears at most once per frame. Each file ID can have one
-  nonzero allocation change per frame across all slots. Prefer a slot
-  that saw the inode on both passes. Otherwise pair the previous sighting
-  with the destination in another comparable slot. Use the latest
-  observation to break ties. A file change requires a measured slot on
+  nonzero allocation change per frame across all slots. A file seen
+  during recovery or an incomplete walk cannot count as missing on
+  that pass. Only measured slots supply allocation baselines.
+  Compare the latest prior measurement with the latest comparable
+  reading. Prefer a slot that saw the inode on both passes when it
+  agrees with that reading. A file change requires a measured slot on
   the same device in that frame. Persist changes to
   each slot's identity, availability and gap reason. Track recovery of
   protected subsets separately from recovery of full measurements.
@@ -173,6 +181,10 @@ All host swap and process evidence stays outside that calculation.
   same boot and volume. Check for gaps over two minutes between host
   samples throughout the window, even after 64 references. File-only
   observations cannot establish host continuity.
-  Report missing endpoints explicitly. For aliases of one root, use the
-  first slot with a comparable endpoint. Separate the observed peak above
-  baseline, growth still present and the remainder.
+  Report missing endpoints explicitly. The slot `id` includes mount
+  and state exclusions. The opaque `root_id` derives from device and
+  inode alone. Pair by slot, kind, device and `id` before choosing the
+  first comparable slot per physical root. If both endpoints predate
+  `root_id`, only matching `id` values identify aliases.
+  Separate the observed peak above baseline, growth still present and
+  the remainder.

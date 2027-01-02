@@ -8,8 +8,11 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/markdl-dev/agent-reaper/internal/monitor"
 	"github.com/markdl-dev/agent-reaper/internal/policy"
 )
+
+const maxChanges = 64
 
 var opaque = regexp.MustCompile("^[0-9a-f]{32}$")
 
@@ -75,6 +78,7 @@ type Scope struct {
 	Device uint64 `json:"device,omitempty"`
 	Bytes  *int64 `json:"allocated_bytes"`
 	Gap    string `json:"gap,omitempty"`
+	Root   string `json:"root_id,omitempty"`
 }
 type Change struct {
 	ObservedAt time.Time `json:"observed_at"`
@@ -111,8 +115,11 @@ type Frame struct {
 	Gaps      []string   `json:"gaps,omitempty"`
 }
 
-func (f Frame) valid() bool {
-	if f.At.UnixMicro() <= 0 || !opaque.MatchString(f.Boot) || len(f.Tasks) > 8 || len(f.Scopes) > 8 || len(f.Changes) > 64 || len(f.Gaps) > 16 || len(f.Volumes) > 64 || len(f.Alerts) > 64 {
+func (f Frame) valid() bool { return f.validWith(make(map[string]bool)) }
+
+// Share the incident index across a read so every ID has a single lookup result.
+func (f Frame) validWith(incidents map[string]bool) bool {
+	if f.At.UnixMicro() <= 0 || !opaque.MatchString(f.Boot) || len(f.Tasks) > 8 || len(f.Scopes) > 8 || len(f.Changes) > maxChanges || len(f.Gaps) > 16 || len(f.Volumes) > 64 || len(f.Alerts) > 64 {
 		return false
 	}
 	if f.FilesOnly && (len(f.Volumes) != 0 || len(f.Alerts) != 0) {
@@ -125,22 +132,25 @@ func (f Frame) valid() bool {
 		}
 		volumes[v.Device] = true
 	}
-	incidents := map[string]bool{}
 	for _, a := range f.Alerts {
-		if !volumes[a.Device] || incidents[a.ID] || !opaque.MatchString(a.ID) || a.Start.IsZero() || !a.Start.Before(f.At) || f.At.Sub(a.Start) > 15*time.Minute {
+		if !volumes[a.Device] || incidents[a.ID] || !opaque.MatchString(a.ID) || !monitor.ExceedsLossLimit(a.Lost) {
+			return false
+		}
+		if a.Start.UnixMicro() <= 0 || !a.Start.Before(f.At) || f.At.Sub(a.Start) > 15*time.Minute {
 			return false
 		}
 		delete(volumes, a.Device)
 		incidents[a.ID] = true
 	}
 	devices := map[int]uint64{}
+	roots := map[string]string{}
 	for _, s := range f.Scopes {
 		if _, duplicate := devices[s.Slot]; duplicate || s.Slot < 1 || s.Slot > 8 || !policy.ValidLossKind(s.Kind) {
 			return false
 		}
 		devices[s.Slot] = s.Device
 		if s.Bytes == nil {
-			if s.ID != "" || s.Device != 0 {
+			if s.ID != "" || s.Root != "" || s.Device != 0 {
 				return false
 			}
 			switch s.Gap {
@@ -148,9 +158,18 @@ func (f Frame) valid() bool {
 			default:
 				return false
 			}
-		} else if s.Gap != "" && s.Gap != "protected_excluded" || s.Device == 0 || !opaque.MatchString(s.ID) || *s.Bytes < 0 {
+			continue
+		}
+		if s.Gap != "" && s.Gap != "protected_excluded" || s.Device == 0 || !opaque.MatchString(s.ID) || *s.Bytes < 0 {
 			return false
 		}
+		if s.Root != "" && !opaque.MatchString(s.Root) {
+			return false
+		}
+		if root, seen := roots[s.ID]; seen && root != s.Root {
+			return false
+		}
+		roots[s.ID] = s.Root
 	}
 	for _, e := range f.Tasks {
 		if !e.valid() || e.DescriptorAt.UnixMicro() < e.Start || !e.validLineage(e.Lineage) {
@@ -176,7 +195,27 @@ func (f Frame) valid() bool {
 	}
 	for _, g := range f.Gaps {
 		switch g {
-		case "no_scopes", "no_task_source", "task_unavailable", "identity_unverified", "descriptor_gap", "timing_unverified", "ambiguous", "baseline", "partial", "changes_capped", "recovered", "sample_gap", "volume_gap":
+		case "sample_gap":
+			if len(f.Changes) != 0 {
+				return false
+			}
+		case "changes_capped":
+			if len(f.Changes) != maxChanges {
+				return false
+			}
+		case "no_scopes":
+			if len(f.Scopes) != 0 {
+				return false
+			}
+		case "no_task_source", "task_unavailable":
+			if len(f.Tasks) != 0 {
+				return false
+			}
+		case "volume_gap":
+			if len(f.Volumes) != 0 || f.FilesOnly {
+				return false
+			}
+		case "identity_unverified", "descriptor_gap", "timing_unverified", "ambiguous", "baseline", "partial", "recovered":
 		default:
 			return false
 		}
