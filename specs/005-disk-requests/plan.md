@@ -136,6 +136,10 @@ after serialization. Move a file into another root, add a hard link
 and move it back. Close a descriptor between two task claims on the
 same process. Check stored gaps, duplicate incident IDs, the 2 GiB
 boundary and the exact drop in available bytes before expiry.
+Stall a walk after it sees a moved file. Simulate a bind mount of each
+recorder directory and replace each during a walk. Test per-slot
+allocation sums near the integer limit and scope gaps without a
+frame summary.
 Check current alert labels and sweep
 help when commands share an invalid argument. Test boot changes on
 both sides of a descriptor read, a missed observation, a failed alias

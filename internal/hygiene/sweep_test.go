@@ -496,7 +496,7 @@ func TestTimelineBindRoots(t *testing.T) {
 	if a.Root == "" || a.Root != b.Root || a.Stamp == b.Stamp {
 		t.Fatal("lost physical identity or mount continuity", a, b)
 	}
-	r.excluded = FileID{Device: 7, Inode: 99}
+	r.excluded = []FileID{{Device: 7, Inode: 99}}
 	c, _ := r.TimelineScope(target)
 	if c.Root != b.Root || c.Stamp == b.Stamp {
 		t.Fatal("state exclusion did not break continuity", b, c)
@@ -509,5 +509,53 @@ func TestTimelineBindRoots(t *testing.T) {
 	r.gap("mount")
 	if failed, _ := r.TimelineScope(target); failed.Root != "" || failed.Bytes != nil {
 		t.Fatal("failed mount advertised a measured root", failed)
+	}
+}
+
+func TestTimelineSightingsDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		var seen Sightings
+		first := FileID{Device: 1, Inode: 1}
+		seen.add(ctx, first)
+		time.Sleep(time.Second)
+		seen.add(ctx, FileID{Device: 1, Inode: 2})
+		files := seen.Presence()
+		if obs, ok := files[first]; !ok || obs != (FileObservation{}) || len(files) != 1 {
+			t.Fatal("late or missing sighting", files)
+		}
+	})
+}
+
+func TestTimelineMultipleExclusions(t *testing.T) {
+	root := tree(t)
+	var ids []FileID
+	for _, name := range []string{"a", "b"} {
+		dir := root + "/" + name
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dir+"/private", []byte("private"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var st unix.Stat_t
+		if err := unix.Lstat(dir, &st); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, fileID(st))
+	}
+	stamp := func(exclude []FileID, count int) string {
+		t.Helper()
+		inv, files := WatchInventory(t.Context(), root, 32, exclude, &Sightings{})
+		s := inv.LossScope(policy.LossTarget{Path: root, Kind: "build"})
+		if s.Bytes == nil || inv.Files != count || len(files) != count {
+			t.Fatal("lost exclusions", inv, files)
+		}
+		return s.Stamp
+	}
+	both := stamp(ids, 2)
+	if both == stamp(ids[:1], 3) || both == stamp(ids[1:], 3) || both != stamp([]FileID{ids[1], ids[0]}, 2) {
+		t.Fatal("stamp must identify the set of skipped directories")
 	}
 }

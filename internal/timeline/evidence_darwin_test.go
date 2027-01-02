@@ -137,7 +137,7 @@ func TestTimelineWrite(t *testing.T) {
 	tr := Tracker{Source: taskFile, BootID: func() string { return "fixture" }}
 	at := time.Now().UTC()
 	sample := func() Frame {
-		inv, files := hygiene.WatchInventory(t.Context(), dir, 256, nil, true)
+		inv, files := hygiene.WatchInventory(t.Context(), dir, 256, nil, &hygiene.Sightings{})
 		scope := inv.LossScope(policy.LossTarget{Kind: "build", Path: dir})
 		if scope.Bytes == nil {
 			t.Fatal(inv.Gaps)
@@ -369,7 +369,7 @@ func TestTimelineMovedWriter(t *testing.T) {
 		f.Boot = digest("fixture")
 		var p Pass
 		for _, path := range []string{dir + "/child", dir} {
-			inv, files := hygiene.WatchInventory(t.Context(), path, 256, nil, true)
+			inv, files := hygiene.WatchInventory(t.Context(), path, 256, nil, &hygiene.Sightings{})
 			p.Scopes = append(p.Scopes, inv.LossScope(policy.LossTarget{Kind: "build", Path: path}))
 			p.Files = append(p.Files, files)
 		}
@@ -398,7 +398,7 @@ func TestTimelineLateOpener(t *testing.T) {
 		t.Fatal(err)
 	}
 	walk := func() Pass {
-		inv, files := hygiene.WatchInventory(t.Context(), dir, 256, nil, true)
+		inv, files := hygiene.WatchInventory(t.Context(), dir, 256, nil, &hygiene.Sightings{})
 		scope := inv.LossScope(policy.LossTarget{Kind: "temp", Path: dir})
 		if scope.Bytes == nil {
 			t.Fatal(inv.Gaps)

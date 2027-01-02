@@ -138,6 +138,10 @@ All host swap and process evidence stays outside that calculation.
   overflow even when the start frame is missing.
   Reject a gap that contradicts the evidence. A `sample_gap` frame
   has no file changes. A `changes_capped` frame has 64.
+  Each scope ID and physical root ID must refer to one device per frame.
+  Start with the slot's `allocated_bytes`. For each distinct changed file,
+  reject `after_bytes` above the remaining bytes, then subtract it.
+  A disappearance uses zero bytes.
   File-only frames carry neither volumes nor crossings. Keep at most
   24 hours, 4,096 frames and 3 MiB of payload.
   Limit each frame to 32 KiB. Check the 32 MiB SQLite hard heap limit
@@ -178,28 +182,36 @@ All host swap and process evidence stays outside that calculation.
   during recovery or an incomplete walk cannot count as missing on
   that pass. For a regular file with a protected name, multiple links
   or an invalid size, retain just the device and inode in memory.
-  This sighting supplies no bytes or task links.
-  Only measured slots supply allocation baselines.
+  A timed-out walk also retains only the identities seen before its
+  deadline, within the same entry budget. Never reuse a pending
+  worker's sightings on a later pass. These sightings supply no bytes
+  or task links. Only measured slots supply allocation baselines.
   Compare the latest prior measurement with the latest comparable
   reading. Prefer a slot that saw the inode on both passes when it
   agrees with that reading. A file change requires a measured slot on
   the same device in that frame. Persist changes to
   each slot's identity, availability and gap reason. Track recovery of
   protected subsets separately from recovery of full measurements.
-  Check the private state directory's device and inode before and after
-  each walk. Discard a walk across a replacement. Include the excluded
-  directory's identity in the stamp of each root that skipped it. History v1
+  Check the device and inode of state and each existing recorder
+  directory (`timeline` and `samples`) before and after each walk.
+  Compare each name separately, including when a directory was absent.
+  Exclude them at scope entry and during traversal, even via aliases.
+  Discard a walk across a replacement. Include each skipped identity
+  once in the root's stamp, in device and inode order. History v1
   uses `directory` for `temp` and `worktree` and includes the kind in
   their stamps. The timeline and current alert details retain the
   configured kind. Earlier gaps use the kind saved in history.
 - Incident.window uses G start and crossing frames. Pair readings on the
   same boot and volume. Check for gaps over two minutes between host
   samples throughout the window, even after 64 references. File-only
-  observations cannot establish host continuity.
-  Report missing endpoints explicitly. The slot `id` includes mount
-  and state exclusions. The opaque `root_id` derives from device and
-  inode alone. Pair by slot, kind, device and `id` before choosing the
-  first comparable slot per physical root. If both endpoints predate
-  `root_id`, only matching `id` values identify aliases.
+  observations cannot establish host continuity. Check scope gaps in
+  every frame from the baseline through each reading, including file-only
+  frames. A gap in any slot makes allocation coverage partial, even if
+  the frame lacks `partial`. Report missing endpoints explicitly.
+  The slot `id` includes mount and state exclusions. The opaque `root_id`
+  derives from device and inode alone. Pair by slot, kind, device and
+  `id` before choosing the first comparable slot per physical root.
+  If both endpoints predate `root_id`, only matching `id` values
+  identify aliases.
   Separate the observed peak above baseline, growth still present and
   the remainder.

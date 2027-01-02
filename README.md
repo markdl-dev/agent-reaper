@@ -387,9 +387,13 @@ between two watched directories and grows from 4 KiB to 12 KiB, watch
 reports 8 KiB of growth when both walks are comparable. A move alone
 adds no file change. If the destination just recovered after a timeout,
 watch can see that the file is still present. It waits for another
-measurement there before reporting growth. Finding a hard link also
-rules out disappearance, even when the walk is incomplete. If overlapping
-walks see different sizes, the latest measurement becomes the next baseline.
+measurement there before reporting growth. If watch spots the file
+before a walk times out, it keeps the device and inode in memory.
+Watch won't report a disappearance on that pass or a creation if
+the file moves back on the next pass. That sighting supplies no size
+or writer evidence. The same applies to hard links. If overlapping
+walks see different sizes, the latest measurement becomes the next
+baseline.
 
 The signed change in available space uses the crossing as its baseline.
 A missing comparable reading shows as unknown. If host readings are
@@ -405,13 +409,18 @@ can share storage.
 
 Watch samples file metadata again roughly every two seconds between
 host readings when time permits. Each extra pass gets 100 ms. Watch
-with `--timeline` checks which directory holds state before and after
-each walk. It skips that subtree and discards the walk if the directory
-changes mid-pass. A change in what watch excludes starts a new baseline
+with `--timeline` checks the state directory and its `timeline` and
+`samples` directories before and after each walk. It skips them even
+through bind mounts. A replacement during the walk invalidates the
+measurement. A change in what watch excludes starts a new baseline
 for that root, including when you switch recording on or off.
 Neither mode reads workload file contents. A worktree with only
 protected entries excluded can supply a partial timeline baseline.
-Its ordinary rapid loss estimate stays incomplete.
+Its ordinary rapid loss estimate stays incomplete. A gap in any slot
+makes the allocation figures partial for that reading and later readings
+in the same incident. This includes protected entries skipped between
+host samples.
+
 A restart starts a new file baseline. Stored readings remain queryable.
 Watch reports a recovered scope at the next host sample, even when
 the retry succeeded between samples. If only the visible part of a

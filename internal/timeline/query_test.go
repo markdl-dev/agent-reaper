@@ -32,7 +32,7 @@ func TestTimelinePresenceOnly(t *testing.T) {
 				f := frame(time.Now())
 				var p Pass
 				for _, root := range []string{a, b} {
-					inv, files := hygiene.WatchInventory(t.Context(), root, 32, nil, true)
+					inv, files := hygiene.WatchInventory(t.Context(), root, 32, nil, &hygiene.Sightings{})
 					scope, protected := inv.TimelineScope(policy.LossTarget{Kind: "build", Path: root})
 					p.Scopes = append(p.Scopes, scope)
 					p.Protected = append(p.Protected, protected)
@@ -249,8 +249,12 @@ func TestTimelineIncidentCaps(t *testing.T) {
 		for j := range 65 {
 			files[hygiene.FileID{Device: 1, Inode: uint64(j + 1)}] = hygiene.FileObservation{Bytes: n, At: f.At}
 		}
-		p := Pass{Scopes: []monitor.LossScope{{Kind: "temp", Device: 1, Stamp: "x", Bytes: &n}}, Files: []map[hygiene.FileID]hygiene.FileObservation{files}}
+		total := n * int64(len(files))
+		p := Pass{Scopes: []monitor.LossScope{{Kind: "temp", Device: 1, Stamp: "x", Bytes: &total}}, Files: []map[hygiene.FileID]hygiene.FileObservation{files}}
 		tr.Observe(t.Context(), &f, p)
+		if !f.valid() {
+			t.Fatal("invalid capped frame")
+		}
 		return f
 	}
 	base, first := observe(0, 0), observe(1, 1)
@@ -529,5 +533,56 @@ func TestTimelineNewOverlap(t *testing.T) {
 		if len(f.Changes) != 1 || f.Changes[0].Slot != want || f.Changes[0].Delta != 4096 {
 			t.Fatal("wrong destination for growth", f.Changes)
 		}
+	}
+}
+
+func TestTimelineScopeGaps(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		minute int
+		gap    string
+	}{
+		{"baseline", 0, "protected_excluded"},
+		{"crossing", 1, "protected_excluded"},
+		{"intermediate", 3, "protected_excluded"},
+		{"failed sibling", 8, "timeout"},
+		{"complete", 0, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, cross := lossEndpoints()
+			var rows []Frame
+			for i := range 17 {
+				f := frame(base.At.Add(time.Duration(i) * time.Minute))
+				f.Volumes = cross.Volumes
+				if i == 0 {
+					f.Volumes = base.Volumes
+				}
+				if i == 1 {
+					f.Alerts = cross.Alerts
+				}
+				f.Scopes = []Scope{cross.Scopes[0]}
+				if i == tc.minute {
+					if tc.gap == "timeout" {
+						f.Scopes = append(f.Scopes, Scope{Slot: 2, Kind: "build", Gap: tc.gap})
+					} else {
+						f.Scopes[0].Gap = tc.gap
+					}
+					if i > 1 {
+						f.FilesOnly, f.Volumes = true, nil
+					}
+				}
+				rows = append(rows, f)
+			}
+			r, err := Query(rows, cross.Alerts[0].ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			inc := r.Incidents[0]
+			for minute, got := range map[int]Reading{1: inc.Initial, 6: inc.Five, 16: inc.Fifteen} {
+				if got.Partial != (tc.gap != "" && minute >= tc.minute) || got.AvailableDelta == nil || len(got.Scopes) != 1 {
+					t.Errorf("minute %d: %+v", minute, got)
+				}
+			}
+		})
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
@@ -244,7 +245,7 @@ func (r *scopeRecovery) take() []int {
 
 type lossSampler struct {
 	session          *timelineSession
-	walk             func(context.Context, string, int, []hygiene.FileID, bool) (hygiene.Inventory, map[hygiene.FileID]hygiene.FileObservation)
+	walk             func(context.Context, string, int, []hygiene.FileID, *hygiene.Sightings) (hygiene.Inventory, map[hygiene.FileID]hygiene.FileObservation)
 	pending          [policy.MaxLossTargets]chan walkResult
 	lossRecovery     scopeRecovery
 	timelineRecovery scopeRecovery
@@ -255,20 +256,19 @@ type lossSampler struct {
 
 // Check state inside the bounded slot worker. A replacement during
 // the walk makes both the history total and the file list unusable.
-func (l *lossSampler) walkTarget(ctx context.Context, t policy.LossTarget, limit int) walkResult {
+func (l *lossSampler) walkTarget(ctx context.Context, t policy.LossTarget, limit int, detail *hygiene.Sightings) walkResult {
 	var exclude []hygiene.FileID
 	unsafe := walkResult{scope: monitor.LossScope{Kind: t.Kind, Gap: "incomplete"}, unsafeState: true}
-	if l.detail {
-		id := l.session.stateID()
-		if id == (hygiene.FileID{}) {
+	if detail != nil {
+		exclude = l.session.recorderIDs(ctx)
+		if len(exclude) == 0 {
 			return unsafe
 		}
-		exclude = []hygiene.FileID{id}
 	}
-	inv, files := l.walk(ctx, t.Path, limit, exclude, l.detail)
+	inv, files := l.walk(ctx, t.Path, limit, exclude, detail)
 	r := walkResult{scope: inv.LossScope(t), files: files}
-	if l.detail && ctx.Err() == nil {
-		if l.session.stateID() != exclude[0] {
+	if detail != nil && ctx.Err() == nil {
+		if !slices.Equal(l.session.recorderIDs(ctx), exclude) {
 			return unsafe
 		}
 		r.subset, r.protected = inv.TimelineScope(t)
@@ -292,6 +292,8 @@ func (l *lossSampler) collect(parent context.Context, targets []policy.LossTarge
 	l.pass.Protected = make([]bool, len(out))
 	l.pass.Files = make([]map[hygiene.FileID]hygiene.FileObservation, len(targets))
 	started := make([]bool, len(targets))
+	sightings := make([]*hygiene.Sightings, len(targets))
+	deadline, _ := ctx.Deadline()
 	for i, t := range targets {
 		out[i] = monitor.LossScope{Kind: t.Kind, Gap: "timeout"}
 		if l.pending[i] != nil {
@@ -312,9 +314,12 @@ func (l *lossSampler) collect(parent context.Context, targets []policy.LossTarge
 		done := make(chan walkResult, 1)
 		l.pending[i] = done
 		started[i] = true
+		if l.detail {
+			sightings[i] = &hygiene.Sightings{}
+		}
 		go func() {
-			r := l.walkTarget(ctx, t, 2048/len(targets))
-			if ctx.Err() != nil {
+			r := l.walkTarget(ctx, t, 2048/len(targets), sightings[i])
+			if ctx.Err() != nil || !time.Now().Before(deadline) {
 				r = walkResult{scope: monitor.LossScope{Kind: t.Kind, Gap: "timeout"}}
 			}
 			done <- r
@@ -345,6 +350,9 @@ func (l *lossSampler) collect(parent context.Context, targets []policy.LossTarge
 	}
 	l.pass.Finished = time.Now().UTC()
 	for i, x := range out {
+		if x.Gap == "timeout" && sightings[i] != nil {
+			l.pass.Files[i] = sightings[i].Presence()
+		}
 		if l.pass.Scopes[i].Bytes == nil {
 			l.pass.Scopes[i] = x
 		}

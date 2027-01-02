@@ -152,7 +152,7 @@ func TestLossIndependentRetries(t *testing.T) {
 	stalled := make(chan struct{})
 	finished := make(chan struct{})
 	var calls atomic.Int32
-	l := lossSampler{walk: func(ctx context.Context, path string, limit int, exclude []hygiene.FileID, detail bool) (hygiene.Inventory, map[hygiene.FileID]hygiene.FileObservation) {
+	l := lossSampler{walk: func(ctx context.Context, path string, limit int, exclude []hygiene.FileID, detail *hygiene.Sightings) (hygiene.Inventory, map[hygiene.FileID]hygiene.FileObservation) {
 		if path == root && calls.Add(1) == 1 {
 			<-stalled
 			close(finished)

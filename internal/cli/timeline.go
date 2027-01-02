@@ -3,10 +3,14 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"path/filepath"
 	"time"
 
+	"github.com/markdl-dev/agent-reaper/internal/history"
 	"github.com/markdl-dev/agent-reaper/internal/hygiene"
 	"github.com/markdl-dev/agent-reaper/internal/monitor"
 	"github.com/markdl-dev/agent-reaper/internal/policy"
@@ -93,6 +97,34 @@ func (s *timelineSession) stateID() hygiene.FileID {
 		return hygiene.FileID{}
 	}
 	return hygiene.FileID{Device: dev, Inode: ino}
+}
+
+// A bind mount can expose a recorder directory without exposing its
+// parent. Both directories are optional until their first write.
+func (s *timelineSession) recorderIDs(ctx context.Context) []hygiene.FileID {
+	root := s.stateID()
+	if root == (hygiene.FileID{}) {
+		return nil
+	}
+	// Keep a slot for each name. Moving the only child from one
+	// recorder name to the other leaves the set of inodes unchanged.
+	names := [...]string{timeline.DirName, history.DirName}
+	ids := make([]hygiene.FileID, 1+len(names))
+	ids[0] = root
+	for i, name := range names {
+		if ctx.Err() != nil {
+			return nil
+		}
+		dev, ino, err := state.PrivateDirIdentity(filepath.Join(s.store.Dir.Path, name))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil
+		}
+		ids[i+1] = hygiene.FileID{Device: dev, Inode: ino}
+	}
+	return ids
 }
 
 // Subsamples cover short-lived allocation between host samples. Only

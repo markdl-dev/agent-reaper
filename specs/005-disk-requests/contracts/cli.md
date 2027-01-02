@@ -330,6 +330,8 @@ destination. Overlapping walks share the latest measured baseline for
 each file. A sighting in a recovering scope prevents a disappearance
 claim even when that scope lacks a baseline. A hard link can rule out
 disappearance or creation without contributing an allocation reading.
+On timeout, only device and inode pairs seen before the deadline can
+supply that evidence. Late results cannot supply a new baseline.
 Change `observed_at` records the start of the file metadata
 check, or pass completion for disappearance.
 Task `descriptor_at` records when the descriptor read finished. Watch
@@ -342,13 +344,16 @@ Watch includes `timeline.status`, a change count and optional gaps.
 `timeline.recovered_scopes` lists each resumed slot once at the next
 host sample. A worktree with only protected entries excluded can
 recover here while its ordinary rapid loss scope stays incomplete.
-Watch checks state identity before and after each walk and discards
-the result if the directory changed. Missing state or boot identity,
+Watch excludes state and its `timeline` and `samples` directories even
+through bind mounts. It checks their identities before and after each
+walk and discards the result on replacement. Missing state or boot identity,
 including a stale boot ID on a file-only pass, gives `identity_unavailable`.
 An outstanding recorder gives `blocked`. After either skip the next
 recorded frame carries `sample_gap` and starts a new file baseline
 without changes. Reads and appends reject changes on such a frame,
-reused incident IDs and crossings at or below 2 GiB.
+reused incident IDs and crossings at or below 2 GiB. They also reject
+a slot whose changed files together claim more `after_bytes` than its
+`allocated_bytes`.
 When both endpoints identify the same boot, device and volume, reads
 and appends reject a `lost_bytes` value that differs from the drop in
 `available_bytes`. A missing baseline leaves the incident partial.
@@ -371,8 +376,10 @@ do not count as host readings. A gap over two minutes through the
 crossing invalidates file references and marks all allocation readings
 partial. Available space uses the crossing as its baseline. After the
 crossing a different boot, volume key, capacity or gap over two minutes
-leaves recovery unknown. A missing scope endpoint makes the reading
-partial. On measured scopes, `id` checks continuity within a slot,
+leaves recovery unknown. A missing scope endpoint or any scope gap
+through the reading sets `partial` to true. This includes
+`protected_excluded` without a frame-level marker.
+On measured scopes, `id` checks continuity within a slot,
 including the mount. The optional `root_id` identifies the physical
 directory across slots. Both are opaque. Use the first comparable
 slot for each directory, even across Linux bind mounts.

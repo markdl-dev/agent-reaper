@@ -161,8 +161,8 @@ func (f Frame) validWith(prior []Frame, incidents map[string]bool) bool {
 		incidents[a.ID] = true
 	}
 	devices := map[int]uint64{}
-	roots := map[string]string{}
-	for _, s := range f.Scopes {
+	remaining := map[int]int64{}
+	for i, s := range f.Scopes {
 		if _, duplicate := devices[s.Slot]; duplicate || s.Slot < 1 || s.Slot > 8 || !policy.ValidLossKind(s.Kind) {
 			return false
 		}
@@ -184,10 +184,17 @@ func (f Frame) validWith(prior []Frame, incidents map[string]bool) bool {
 		if s.Root != "" && !opaque.MatchString(s.Root) {
 			return false
 		}
-		if root, seen := roots[s.ID]; seen && root != s.Root {
-			return false
+		// Both IDs include the device. Bind mounts can differ in ID
+		// while still referring to the same physical root.
+		for _, other := range f.Scopes[:i] {
+			if s.ID == other.ID && (s.Root != other.Root || s.Device != other.Device) {
+				return false
+			}
+			if s.Root != "" && s.Root == other.Root && s.Device != other.Device {
+				return false
+			}
 		}
-		roots[s.ID] = s.Root
+		remaining[s.Slot] = *s.Bytes
 	}
 	claims := make(map[Process]int)
 	for _, e := range f.Tasks {
@@ -206,6 +213,12 @@ func (f Frame) validWith(prior []Frame, incidents map[string]bool) bool {
 		if c.ObservedAt.IsZero() || c.Before < 0 || c.After < 0 || c.Delta == 0 || c.Delta != c.After-c.Before || c.Link < 0 || c.Link > len(f.Tasks) {
 			return false
 		}
+		// Charge each distinct file to its slot. Subtraction keeps the
+		// check safe even when the claimed sum would overflow int64.
+		if c.After > remaining[c.Slot] {
+			return false
+		}
+		remaining[c.Slot] -= c.After
 		if c.Link > 0 {
 			task := f.Tasks[c.Link-1]
 			if c.After == 0 || claims[task.Process] != 1 || !task.compatible(c.ObservedAt) {

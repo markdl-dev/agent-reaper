@@ -123,3 +123,10 @@ when the writer exits between checks. Expect an unlinked change.
 `TestTimelineLossEndpoints` claims a 3 GiB loss with identical readings.
 Expect queries with and without an incident ID to fail. Pruning must
 leave the database unchanged.
+
+`TestTimelineTimeoutPresence` stalls the destination walk after it sees
+a moved file. Expect no disappearance or creation when the file returns.
+`TestTimelineRecorderAliases` simulates direct access to `timeline` and
+`samples` through bind mounts. Neither directory should yield a reading.
+`TestTimelineScopeGaps` omits the frame's summary marker. Expect partial
+coverage starting with the first reading that includes the gap.

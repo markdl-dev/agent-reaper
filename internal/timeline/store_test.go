@@ -268,6 +268,17 @@ func TestTimelineRefusesInconsistentEvidence(t *testing.T) {
 			alias.Slot, alias.Root = 2, digest("different")
 			f.Scopes = append(f.Scopes, alias)
 		},
+		"physical root on two devices": func(f *Frame) {
+			alias := f.Scopes[0]
+			alias.Slot, alias.ID, alias.Device = 2, digest("alias"), 2
+			f.Scopes = append(f.Scopes, alias)
+		},
+		"legacy scope ID on two devices": func(f *Frame) {
+			f.Scopes[0].Root = ""
+			alias := f.Scopes[0]
+			alias.Slot, alias.Device = 2, 2
+			f.Scopes = append(f.Scopes, alias)
+		},
 		"root on failed walk": func(f *Frame) {
 			f.Scopes = append(f.Scopes, Scope{Slot: 2, Kind: "build", Gap: "timeout", Root: digest(1)})
 		},
@@ -275,6 +286,21 @@ func TestTimelineRefusesInconsistentEvidence(t *testing.T) {
 		"unmeasured slot": func(f *Frame) { f.Scopes[0] = Scope{Slot: 1, Kind: "temp", Gap: "timeout"} },
 		"duplicate slot":  func(f *Frame) { f.Scopes = append(f.Scopes, f.Scopes[0]) },
 		"wrong device":    func(f *Frame) { f.Changes[0].Device++ },
+		"allocation exceeds slot": func(f *Frame) {
+			c := &f.Changes[0]
+			c.Before, c.After, c.Delta = 4096, 8192, 4096
+		},
+		"combined allocations exceed slot": func(f *Frame) {
+			c := f.Changes[0]
+			c.File = digest("other")
+			f.Changes = append(f.Changes, c)
+		},
+		"allocation sum overflow": func(f *Frame) {
+			*f.Scopes[0].Bytes = math.MaxInt64
+			c := f.Changes[0]
+			c.File, c.After, c.Delta = digest("other"), math.MaxInt64, math.MaxInt64
+			f.Changes = append(f.Changes, c)
+		},
 		"duplicate file": func(f *Frame) {
 			f.Changes = append(f.Changes, f.Changes[0])
 		},
@@ -944,5 +970,26 @@ func TestTimelineLossUnavailableBaseline(t *testing.T) {
 		if err != nil || len(r.Incidents) != 1 || !r.Incidents[0].Initial.Partial || len(r.Incidents[0].Evidence) != 0 {
 			t.Fatalf("%s: %v %+v", reason, err, r.Incidents)
 		}
+	}
+}
+
+func TestTimelineAllocationBySlot(t *testing.T) {
+	_, f := lossEndpoints()
+	other := f.Scopes[0]
+	other.Slot, other.ID = 3, digest("other scope")
+	f.Scopes = append(f.Scopes, other)
+	change := f.Changes[0]
+	change.File, change.Slot = digest("other file"), 3
+	f.Changes = append(f.Changes, change)
+	// A disappearance costs nothing against the current allocation.
+	change.File = digest("gone")
+	change.Before, change.After, change.Delta = 8192, 0, -8192
+	f.Changes = append(f.Changes, change)
+	if !f.valid() {
+		t.Fatal("exact fit on separate slots rejected")
+	}
+	f.Changes[1].Slot = 1
+	if f.valid() {
+		t.Fatal("unused allocation on another slot credited")
 	}
 }

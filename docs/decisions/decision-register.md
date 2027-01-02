@@ -939,3 +939,13 @@ the cost if these reads interrupt sampling. The
 [review fixtures](../../specs/005-disk-requests/verification.md#h-review-of-e379aa2-2027-01-02)
 also cover changes in file visibility, competing task declarations
 and the loss calculation before pruning.
+
+A stalled walk can see a moved file before the deadline. Keep those
+device and inode pairs in memory so another slot cannot report a false
+disappearance. The shared entry limit bounds the extra list. Late
+results supply no measurements. Check the identities of `timeline` and
+`samples` separately because a bind mount can hide their parent.
+Derive partial coverage from scope gaps so older frames remain readable
+without a summary marker. Revisit the identity checks if the recorder
+adds another directory. See the
+[review fixtures](../../specs/005-disk-requests/verification.md#h-review-of-1617ff5-2027-01-02).

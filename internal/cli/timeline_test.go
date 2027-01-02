@@ -484,7 +484,7 @@ func TestTimelineStateSwap(t *testing.T) {
 			}
 		}
 		if during {
-			l.walk = func(ctx context.Context, path string, limit int, exclude []hygiene.FileID, detail bool) (hygiene.Inventory, map[hygiene.FileID]hygiene.FileObservation) {
+			l.walk = func(ctx context.Context, path string, limit int, exclude []hygiene.FileID, detail *hygiene.Sightings) (hygiene.Inventory, map[hygiene.FileID]hygiene.FileObservation) {
 				swap()
 				return hygiene.WatchInventory(ctx, path, limit, exclude, detail)
 			}
@@ -509,5 +509,140 @@ func TestTimelineStateSwap(t *testing.T) {
 				t.Fatal("recorder observed itself", h)
 			}
 		}
+	}
+}
+
+func TestTimelineTimeoutPresence(t *testing.T) {
+	root := sweepFixture(t)
+	sd, err := state.Open(root+"/state", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a", "b"} {
+		if err := os.Mkdir(root+"/"+name, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	src, dst := root+"/a/file", root+"/b/file"
+	if err := os.WriteFile(src, bytes.Repeat([]byte("x"), 8192), 0600); err != nil {
+		t.Fatal(err)
+	}
+	targets := []policy.LossTarget{{Path: root + "/a", Kind: "temp"}, {Path: root + "/b", Kind: "build"}}
+	var l lossSampler
+	l.configure(sd, "", fixtureBootID)
+	release := make(chan struct{})
+	stall := false
+	l.walk = func(ctx context.Context, path string, limit int, exclude []hygiene.FileID, detail *hygiene.Sightings) (hygiene.Inventory, map[hygiene.FileID]hygiene.FileObservation) {
+		inv, files := hygiene.WatchInventory(ctx, path, limit, exclude, detail)
+		if path == targets[1].Path && stall {
+			<-release
+		}
+		return inv, files
+	}
+	sample := func() timeline.Frame {
+		l.collect(t.Context(), targets, time.Second)
+		f := timeline.NewFrame(monitor.Sample{Time: time.Now(), Boot: "fixture"}, nil)
+		l.session.tracker.Observe(t.Context(), &f, l.pass)
+		return f
+	}
+	if f := sample(); f.Scopes[0].Bytes == nil || *f.Scopes[0].Bytes == 0 || f.Scopes[1].Bytes == nil {
+		t.Fatal("missing baseline", f)
+	}
+	if err := os.Rename(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	stall = true
+	f := sample()
+	defer close(release)
+	if f.Scopes[0].Bytes == nil || f.Scopes[1].Gap != "timeout" || f.Scopes[1].Bytes != nil || len(f.Changes) != 0 {
+		t.Error("false disappearance or lost timeout", f)
+	}
+	if len(l.pass.Files[1]) != 1 {
+		t.Error("missing presence")
+	}
+	for _, obs := range l.pass.Files[1] {
+		if obs != (hygiene.FileObservation{}) {
+			t.Error("timeout supplied allocation", obs)
+		}
+	}
+	if err := os.Rename(dst, src); err != nil {
+		t.Fatal(err)
+	}
+	if f := sample(); len(f.Changes) != 0 || len(l.pass.Files[1]) != 0 {
+		t.Error("false creation or stale sighting", f.Changes, l.pass.Files[1])
+	}
+	if err := os.Truncate(src, 0); err != nil {
+		t.Fatal(err)
+	}
+	if f := sample(); len(f.Changes) != 1 || f.Changes[0].Delta >= 0 {
+		t.Fatal("lost measured change", f)
+	}
+}
+
+func TestTimelineRecorderAliases(t *testing.T) {
+	root := sweepFixture(t)
+	sd, err := state.Open(root+"/state", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var targets []policy.LossTarget
+	for _, name := range []string{"timeline", "samples"} {
+		path, err := sd.Subdir(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path+"/private", []byte("private"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		targets = append(targets, policy.LossTarget{Path: path, Kind: "build"})
+	}
+	var l lossSampler
+	l.configure(sd, "", fixtureBootID)
+	l.walk = func(ctx context.Context, path string, limit int, exclude []hygiene.FileID, detail *hygiene.Sightings) (hygiene.Inventory, map[hygiene.FileID]hygiene.FileObservation) {
+		// Simulate a bind mount whose ancestors do not include state.
+		return hygiene.WatchInventory(ctx, path, limit, exclude[1:], detail)
+	}
+	for i, s := range l.collect(t.Context(), targets, time.Second) {
+		if s.Bytes != nil || l.pass.Scopes[i].Bytes != nil || len(l.pass.Files[i]) != 0 {
+			t.Errorf("counted recorder through alias %d: %+v", i, s)
+		}
+	}
+}
+
+func TestTimelineRecorderSwap(t *testing.T) {
+	for _, tc := range []struct{ name, from, to string }{
+		{"replace timeline", "timeline", "old"},
+		{"replace samples", "samples", "old"},
+		{"rename timeline to samples", "timeline", "samples"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := sweepFixture(t)
+			sd, err := state.Open(root+"/state", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir, err := sd.Subdir(tc.from)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var l lossSampler
+			l.configure(sd, "", fixtureBootID)
+			l.walk = func(ctx context.Context, path string, limit int, exclude []hygiene.FileID, detail *hygiene.Sightings) (hygiene.Inventory, map[hygiene.FileID]hygiene.FileObservation) {
+				inv, files := hygiene.WatchInventory(ctx, path, limit, exclude, detail)
+				if err := os.Rename(dir, sd.Path+"/"+tc.to); err != nil {
+					t.Error(err)
+				}
+				if tc.to == "old" {
+					if err := os.Mkdir(dir, 0700); err != nil {
+						t.Error(err)
+					}
+				}
+				return inv, files
+			}
+			s := l.collect(t.Context(), []policy.LossTarget{{Path: root, Kind: "build"}}, time.Second)[0]
+			if !l.unsafeState || s.Bytes != nil || l.pass.Scopes[0].Bytes != nil || len(l.pass.Files[0]) != 0 {
+				t.Fatal("kept walk across recorder swap", s)
+			}
+		})
 	}
 }

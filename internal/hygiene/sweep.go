@@ -1,6 +1,7 @@
 package hygiene
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/monitor"
@@ -49,7 +51,7 @@ type Item struct {
 	Attribution Attribution `json:"attribution"`
 }
 type Inventory struct {
-	excluded      FileID
+	excluded      []FileID
 	device, mount uint64
 
 	Tier          string           `json:"provisional_free_tier,omitempty"`
@@ -200,11 +202,43 @@ type FileObservation struct {
 
 func fileID(st unix.Stat_t) FileID { return FileID{uint64(st.Dev), st.Ino} }
 
+// Sightings belongs to one walk. The sampler can read the IDs even
+// while the worker is stuck in a syscall and still owns its file map.
+type Sightings struct {
+	mu  sync.Mutex
+	ids []FileID
+}
+
+func (s *Sightings) add(ctx context.Context, id FileID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	deadline, limited := ctx.Deadline()
+	if ctx.Err() == nil && (!limited || time.Now().Before(deadline)) {
+		s.ids = append(s.ids, id)
+	}
+}
+
+// Presence returns a detached snapshot without allocation or timing evidence.
+func (s *Sightings) Presence() map[FileID]FileObservation {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.ids) == 0 {
+		return nil
+	}
+	files := make(map[FileID]FileObservation, len(s.ids))
+	for _, id := range s.ids {
+		files[id] = FileObservation{}
+	}
+	return files
+}
+
 // WatchInventory runs synchronously so the caller owns the worker until
 // even a stalled system call has returned. Never nest a timed-out Sweep.
-func WatchInventory(ctx context.Context, path string, entries int, exclude []FileID, detail bool) (Inventory, map[FileID]FileObservation) {
+// Pass fresh Sightings for timeline detail or nil for totals alone.
+func WatchInventory(ctx context.Context, path string, entries int, exclude []FileID, detail *Sightings) (Inventory, map[FileID]FileObservation) {
 	ops := sweepFS{openat: unix.Openat, fstatfs: unix.Fstatfs, statChild: statChild, exclude: exclude}
-	if detail {
+	if detail != nil {
+		ops.sightings = detail
 		ops.files = make(map[FileID]FileObservation)
 	}
 	r := ops.inventory(ctx, path, Limits{Depth: 16}, &entries, nil, nil)
@@ -212,6 +246,7 @@ func WatchInventory(ctx context.Context, path string, entries int, exclude []Fil
 }
 
 type sweepFS struct {
+	sightings *Sightings
 	files     map[FileID]FileObservation
 	exclude   []FileID
 	fstatfs   func(int, *unix.Statfs_t) error
@@ -357,8 +392,12 @@ func (ops sweepFS) inventory(ctx context.Context, path string, l Limits, left *i
 	}
 	r.Complete = true
 	r.Groups = make(map[string]int64)
-	w := walk{files: ops.files, exclude: ops.exclude, statChild: ops.statChild, ctx: ctx, left: left, seen: make(map[string]bool), report: &r}
+	w := walk{sightings: ops.sightings, files: ops.files, exclude: ops.exclude, statChild: ops.statChild, ctx: ctx, left: left, seen: make(map[string]bool), report: &r}
 	w.dir(f, st, l.Depth, kind, path == "/")
+	// Directory enumeration order must not change the coverage stamp.
+	slices.SortFunc(r.excluded, func(a, b FileID) int {
+		return cmp.Or(cmp.Compare(a.Device, b.Device), cmp.Compare(a.Inode, b.Inode))
+	})
 	if canceled() {
 		return r
 	}
@@ -394,6 +433,7 @@ func (r *Inventory) childError(err error) {
 }
 
 type walk struct {
+	sightings *Sightings
 	files     map[FileID]FileObservation
 	exclude   []FileID
 	statChild func(context.Context, int, string, *unix.Stat_t) error
@@ -468,7 +508,9 @@ func (w *walk) dir(f *os.File, base unix.Stat_t, depth int, kind string, atRoot 
 			continue
 		}
 		if slices.Contains(w.exclude, fileID(st)) {
-			r.excluded = fileID(st)
+			if !slices.Contains(r.excluded, fileID(st)) {
+				r.excluded = append(r.excluded, fileID(st))
+			}
 			continue
 		}
 		// Even a protected name, hard link or invalid size can rule
@@ -476,6 +518,7 @@ func (w *walk) dir(f *os.File, base unix.Stat_t, depth int, kind string, atRoot 
 		if w.files != nil && st.Mode&unix.S_IFMT == unix.S_IFREG {
 			id := fileID(st)
 			if _, seen := w.files[id]; !seen {
+				w.sightings.add(w.ctx, id)
 				w.files[id] = FileObservation{}
 			}
 		}
@@ -606,8 +649,8 @@ func (r Inventory) LossScope(t policy.LossTarget) monitor.LossScope {
 	x.Device = r.device
 	x.Stamp = monitor.GrowthDef(t.Path, fmt.Sprintf("%s/%d", r.Identity, r.mount))
 	// Preserve G's stamp unless the walk actually skipped private state.
-	if r.excluded != (FileID{}) {
-		x.Stamp = monitor.GrowthDef(x.Stamp, fmt.Sprintf("excluded/%d/%d", r.excluded.Device, r.excluded.Inode))
+	for _, id := range r.excluded {
+		x.Stamp = monitor.GrowthDef(x.Stamp, fmt.Sprintf("excluded/%d/%d", id.Device, id.Inode))
 	}
 	n := r.Allocated
 	x.Bytes = &n

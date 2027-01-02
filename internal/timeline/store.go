@@ -19,6 +19,7 @@ import (
 )
 
 const (
+	DirName        = "timeline"
 	database       = "events.db"
 	journal        = database + "-journal"
 	maxDB          = 8 << 20
@@ -90,7 +91,7 @@ type custody struct {
 }
 
 func inspect(root *os.File, write bool) (*custody, error) {
-	dir, err := openAt(root, "timeline", directoryFlags)
+	dir, err := openAt(root, DirName, directoryFlags)
 	if err != nil {
 		return nil, errStore
 	}
@@ -303,7 +304,7 @@ func (s Store) Append(parent context.Context, frame Frame) string {
 	if ctx.Err() != nil {
 		return "timeout"
 	}
-	if err := unix.Mkdirat(int(root.Fd()), "timeline", 0700); err != nil {
+	if err := unix.Mkdirat(int(root.Fd()), DirName, 0700); err != nil {
 		if err != unix.EEXIST {
 			return "unsafe_state"
 		}

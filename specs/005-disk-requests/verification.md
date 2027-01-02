@@ -573,3 +573,44 @@ can still occur between a check and the next filesystem call.
 The live collector suite did not run. T031 still needs full race
 coverage. Fresh independent review, exact-head CI, amendment approval
 and aggregate D acceptance remain open.
+
+## H review of 1617ff5, 2027-01-02
+
+Disposable fixtures reproduced all four findings before the fixes.
+The following checks passed on the revised working tree.
+
+- `TestTimelineTimeoutPresence` moved an 8 KiB file into a second
+  directory, stalled that worker after the sighting and moved the file
+  back. The original code reported an 8 KiB loss and gain. The revised
+  sampler reported only the later truncation. `TestTimelineSightingsDeadline`
+  excluded a sighting at the deadline.
+- `TestTimelineRecorderAliases` simulated a scope rooted at each recorder
+  directory without its state ancestor. Neither returned bytes or files.
+  `TestTimelineRecorderSwap` replaced each directory and also renamed
+  the only child from `timeline` to `samples`. All three walks failed.
+  `TestTimelineMultipleExclusions` checked the stamp for each combination
+  of skipped directories.
+- `TestTimelineRefusesInconsistentEvidence` rejected single and combined
+  allocations above the slot total, an overflowing sum and two devices
+  sharing one scope or physical root ID. Reads and expiry left the
+  database unchanged. `TestTimelineAllocationBySlot` accepted an exact
+  fit in separate slots and a disappearance.
+- `TestTimelineScopeGaps` checked protected exclusions at the baseline,
+  crossing and between host readings. A second slot timed out in another
+  case. Without a frame summary, only readings whose windows included
+  the gap were partial. Available space remained measurable.
+
+The focused H and G race commands above passed on darwin/arm64 with
+Go 1.25.7, including lint, recorder, sweep, review and state lock tests.
+The new timeout, exclusion, allocation-by-slot and coverage tests passed
+three consecutive race runs. Formatting, `git diff --check`, vet,
+Staticcheck v0.7.0 and `make cross` passed. The timeline, hygiene and
+CLI test packages compiled for linux/amd64. The checks reused the task
+directory and build cache with `GOTOOLCHAIN=local`, `GOPROXY=off`,
+`GOMAXPROCS=2` and `GOFLAGS=-p=2`.
+
+The fixtures simulated a stall and bind mounts. No Linux runtime,
+real mount or live host collector tests ran. A filesystem call can
+still outlast the deadline. T031 needs the full race suite. Fresh
+independent review, exact-head CI, amendment approval and aggregate
+D acceptance remain open.
