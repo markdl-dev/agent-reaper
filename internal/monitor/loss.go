@@ -434,7 +434,11 @@ func explainLoss(history []Sample, b Sample, dev, lost uint64) LossReport {
 			continue
 		}
 		if recorded.Stamp != y.Stamp || x.Device != dev || y.Device != dev {
-			r.Gaps = append(r.Gaps, fmt.Sprintf("scope %d changed or on another device", i+1))
+			gap := fmt.Sprintf("scope %d changed or on another device", i+1)
+			if y.Kind != x.Kind {
+				gap += fmt.Sprintf(" (baseline %s, current %s)", y.Kind, x.Kind)
+			}
+			r.Gaps = append(r.Gaps, gap)
 			continue
 		}
 		delta := *x.Bytes - *y.Bytes

@@ -1030,6 +1030,27 @@ func TestLossLiveKinds(t *testing.T) {
 }
 
 func TestLossHistoryRollbackToG(t *testing.T) {
+	for _, kind := range []string{"temp", "worktree"} {
+		t.Run("directory_to_"+kind, func(t *testing.T) {
+			d := privateState(t)
+			a, b := lossSample(0, 0), lossSample(1, 3<<30)
+			growth := int64(4096)
+			a.LossScopes = []LossScope{{Kind: "directory", Device: 7, Stamp: "0123456789abcdef", Bytes: new(int64)}}
+			b.LossScopes = []LossScope{{Kind: kind, Device: 7, Stamp: "0123456789abcdef", Bytes: &growth}}
+			if res := recorder(d).Record(a, fixed(nil)); !res.Recorded {
+				t.Fatal(res.Reason)
+			}
+			res := recorder(d).Record(b, fixed(nil))
+			if !res.Recorded || len(res.View.LossAlerts) != 1 {
+				t.Fatal("missing crossing", res.Reason)
+			}
+			got := res.View.LossAlerts[0]
+			if len(got.Changes) != 0 || got.CreditScope != 0 || got.Unattributed != got.Lost ||
+				!strings.Contains(strings.Join(got.Gaps, " "), "scope 1 changed or on another device (baseline directory, current "+kind+")") {
+				t.Fatal(got)
+			}
+		})
+	}
 	d := privateState(t)
 	for i, kind := range []string{"temp", "worktree", "directory"} {
 		s := lossSample(i, int64(i)*3<<30)

@@ -194,8 +194,9 @@ write access to growing files, what persisted and where observation failed.
   ambiguous writers unknown. If multiple declarations share a PID
   and start time, leave that process unlinked. If distinct declared
   processes hold writable descriptors for one inode, leave that file
-  unlinked. Withhold all writer links for a frame if any declaration
-  lacks verified identity or complete descriptor coverage.
+  unlinked. If a descriptor scan fails, finish the identity checks
+  and keep each verified task. Withhold all writer links for a frame
+  if any declaration lacks verified identity or complete descriptor coverage.
   Require a regular task file owned by the current user with
   mode 0600 and one link before and after reading it.
 - FR-023 Observe allocated bytes and changes in selected trees, including

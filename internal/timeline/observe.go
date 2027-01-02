@@ -187,7 +187,6 @@ func (t *Tracker) links(ctx context.Context, f *Frame) map[hygiene.FileID]int {
 		descriptorAt := time.Now().UTC()
 		if !ok {
 			f.gap("descriptor_gap")
-			continue
 		}
 		if !slices.Equal(before, chain(task)) || !t.SameBoot(f) {
 			f.gap("identity_unverified")

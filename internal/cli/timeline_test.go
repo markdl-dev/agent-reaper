@@ -25,6 +25,21 @@ import (
 
 func fixtureBootID() string { return "fixture" }
 
+func TestTimelineParserPrivacy(t *testing.T) {
+	for _, args := range [][]string{
+		{"watch", "-timeline", "--verdict", "-task-file=/tmp/client-name"},
+		{"watch", "--verdict", "-task-file=/tmp/client-name"},
+		{"watch", "-timeline", "--verdict", "/tmp/client-name"},
+		{"watch", "--verdict", "-incident=client-name"},
+		{"watch", "--verdict", "---task-file=/tmp/client-name"},
+	} {
+		code, out, diagnostic := run(args...)
+		if code != ExitUsage || out != "" || diagnostic != "agent-reaper: invalid timeline arguments. See --help.\n" {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q", args, code, out, diagnostic)
+		}
+	}
+}
+
 func TestTimelineQueryDeadline(t *testing.T) {
 	for _, stage := range []string{"reader", "text", "json", "diagnostic"} {
 		t.Run(stage, func(t *testing.T) {

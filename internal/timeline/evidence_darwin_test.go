@@ -393,17 +393,26 @@ func TestTimelineCompetingWriters(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, pid := range map[string]int{"first": first.PID, "second": second.PID} {
-		t.Run("descriptor_gap_"+name, func(t *testing.T) {
-			defer func() { procInfo = kernelProcInfo }()
-			tr = baseline
-			files := map[int][]*unix.Stat_t{first.PID: {&st}, second.PID: {&st}}
-			files[pid] = append(files[pid], nil)
-			procInfo = fixtureDescriptors(files)
-			f := sample(1 << 30)
-			if !f.valid() || !slices.Contains(f.Gaps, "descriptor_gap") || len(f.Changes) != 1 || f.Changes[0].Link != 0 || f.Changes[0].Writer != "unknown" {
-				t.Fatal("linked despite a disappearing descriptor", f)
-			}
-		})
+		for reason, descriptors := range map[string][]*unix.Stat_t{
+			"missing_vnode": {&st, nil},
+			"full_buffer":   make([]*unix.Stat_t, 128),
+		} {
+			t.Run(reason+"_"+name, func(t *testing.T) {
+				defer func() { procInfo = kernelProcInfo }()
+				tr = baseline
+				files := map[int][]*unix.Stat_t{first.PID: {&st}, second.PID: {&st}}
+				files[pid] = descriptors
+				procInfo = fixtureDescriptors(files)
+				f := sample(1 << 30)
+				if !f.valid() || !slices.Contains(f.Gaps, "descriptor_gap") || len(f.Changes) != 1 || f.Changes[0].Link != 0 || f.Changes[0].Writer != "unknown" {
+					t.Fatal("expected an unlinked change after a descriptor gap", f)
+				}
+				if len(f.Tasks) != 2 || !slices.Equal(f.Tasks[0].Lineage, []Process{first, parent}) ||
+					!slices.Equal(f.Tasks[1].Lineage, []Process{second, otherParent}) {
+					t.Fatal("lost verified task identities", f.Tasks)
+				}
+			})
+		}
 		t.Run("link_count_"+name, func(t *testing.T) {
 			defer func() { procInfo = kernelProcInfo }()
 			multi, other := st, st
@@ -420,6 +429,24 @@ func TestTimelineCompetingWriters(t *testing.T) {
 			}
 		})
 	}
+	t.Run("boot_change_after_descriptor_gap", func(t *testing.T) {
+		defer func() { procInfo = kernelProcInfo }()
+		tr = baseline
+		procInfo = fixtureDescriptors(map[int][]*unix.Stat_t{first.PID: {nil}, second.PID: {&st}})
+		reads := 0
+		tr.BootID = func() string {
+			reads++
+			if reads == 2 {
+				return "changed"
+			}
+			return "fixture"
+		}
+		f := sample(1 << 30)
+		if !slices.Contains(f.Gaps, "descriptor_gap") || !slices.Contains(f.Gaps, "identity_unverified") ||
+			len(f.Tasks) != 1 || f.Tasks[0].Process != second {
+			t.Fatal("expected only the verified second task", f)
+		}
+	})
 	tr = baseline
 	cross := sample(1 << 30)
 	cross.Alerts = []Crossing{{key, cross.Volumes[0].Device, base.At, 3 << 30}}

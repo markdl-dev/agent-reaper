@@ -133,8 +133,14 @@ coverage starting with the first reading that includes the gap.
 
 `TestTimelineMountIsolation` simulates a bind mount with the same
 device and inode. Expect the state checks to refuse the lock, database,
-journal and timeline directory. `TestTimelineCompetingWriters` drops
-a descriptor after the shared handle and varies the shared inode's
-link count. Neither writer should get the file. `TestTimelineVolumeCoverage`
+journal and timeline directory. `TestTimelineCompetingWriters` simulates
+a missing vnode and a full descriptor buffer. Expect both verified
+tasks and no file links. A changed boot ID excludes the affected task.
+A change in link count rules out only the shared file. `TestTimelineVolumeCoverage`
 looks up an alert on device 65. Expect `volumes_capped` and a partial
 reading because the baseline omitted that device.
+
+`TestLossHistoryRollbackToG` relabels a measured `directory` as `temp`
+or `worktree`. Check that the alert names both labels and leaves the
+loss unattributed. `TestTimelineParserPrivacy` passes a single-dash
+task file flag as a verdict. Expect exit 2 and no path in the diagnostic.

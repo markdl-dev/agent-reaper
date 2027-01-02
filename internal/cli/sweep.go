@@ -109,7 +109,7 @@ func sweepArgs(args []string) ([]string, bool) {
 		if arg == "--" || arg == "-" || !strings.HasPrefix(arg, "-") {
 			return nil, false
 		}
-		name, _, inline := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		name, _, inline := splitFlag(arg)
 		switch name {
 		case "policy", "state-dir":
 		case "json", "no-color", "help", "h", "version":

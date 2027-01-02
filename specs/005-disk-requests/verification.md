@@ -702,3 +702,34 @@ collector tests ran. A separate filesystem for `timeline` still needs
 to be dedicated to one state directory. T031 needs the full race suite.
 Fresh independent review, exact-head CI, amendment approval and
 aggregate D acceptance remain open.
+
+## H review of 26dfb7c, 2027-01-02
+
+All three findings reproduced before the fixes. These tests passed
+three consecutive runs on the working tree.
+
+```sh
+go test -race -count=3 ./internal/{timeline,monitor,cli} -run '^Test(TimelineCompetingWriters|LossHistoryRollbackToG|TimelineParserPrivacy)$'
+```
+
+- `TestTimelineCompetingWriters` simulated a failed vnode lookup and
+  a full descriptor buffer for each macOS fixture process in turn.
+  Both lineages survived and the file stayed unlinked. When the boot
+  ID changed after the failed lookup, only the second task survived.
+- `TestLossHistoryRollbackToG` changed a measured `directory` to
+  `temp` or `worktree`. Each alert showed the stored and current
+  labels. The 4 KiB increase earned no credit against the 3 GiB loss.
+- `TestTimelineParserPrivacy` passed single-dash flags to a malformed
+  watch command. Each case returned exit 2 with empty stdout and the
+  fixed timeline diagnostic on stderr.
+
+The focused H and G race checks above passed, including recorder,
+sweep, review, state lock and lint tests. Formatting, `git diff --check`,
+vet and Staticcheck v0.7.0 passed. The runs used Go 1.25.7 on darwin/arm64
+with the existing task directory and caches, `GOTOOLCHAIN=local`,
+`GOPROXY=off`, `GOMAXPROCS=2` and `GOFLAGS="-p=2 -mod=readonly"`.
+
+No live host collector suite, Linux runtime tests or cross-builds ran
+for this revision. T031 still needs full race coverage. Fresh independent
+review, exact-head CI, amendment approval and aggregate D acceptance
+remain open.

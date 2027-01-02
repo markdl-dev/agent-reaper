@@ -301,6 +301,8 @@ History v1 records `temp` and `worktree` as `directory`. The timeline,
 live changes and current alert gaps retain the configured kind. Earlier
 failures use the label stored in history. A different classification
 or a change in state subtree exclusion breaks the allocation comparison.
+If the stamps differ and history calls the scope `directory`, show
+that baseline label alongside the current `temp` or `worktree` label.
 
 `watch --timeline [--task-file ABSOLUTE]` adds timeline health to
 watch output. Read private task declarations as described in the README.
@@ -310,6 +312,11 @@ state. Take the ID from `alert_id=` on the text alert or
 One two-second deadline covers state lookup, snapshot validation,
 incident selection and output. Query errors, including a closed stdout
 pipe, return 1. Diagnostics are generic and stop at the deadline.
+
+Malformed timeline arguments return 2 without echoing paths or IDs.
+This applies to both single and double dashes, even when another flag
+consumes the task file argument as its value.
+
 Scope workers retry after return. Only old history can say
 `disabled_after_timeout`. A timeout affects one slot.
 
@@ -342,9 +349,11 @@ On timeout, only device and inode pairs seen before the deadline can
 supply that evidence. Late results cannot supply a new baseline.
 Change `observed_at` records the start of the file metadata
 check, or pass completion for disappearance.
-Task `descriptor_at` records when the descriptor read finished. Watch
-checks the boot ID and lineage on both sides of the read. A missing
-or changed boot ID leaves the task unverified (`identity_unverified`).
+Task `descriptor_at` records when the descriptor read attempt ended.
+Watch checks the boot ID and lineage on both sides of the read and
+keeps verified tasks even if the descriptor buffer fills or a vnode
+lookup fails. A missing or changed boot ID leaves the task unverified
+(`identity_unverified`).
 If any declaration fails identity checks or any descriptor scan is
 incomplete (`descriptor_gap`), the entire frame has unknown writers.
 This includes a vnode lookup that fails after watch finds a match.

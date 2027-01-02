@@ -176,6 +176,10 @@ var valueFlags = map[string]bool{"task-file": true, "incident": true, "policy": 
 	"interval": true, "count": true, "listen": true, "allow-host": true}
 var boolFlags = map[string]bool{"timeline": true, "json": true, "no-color": true, "all": true, "help": true, "h": true, "version": true}
 
+func splitFlag(arg string) (name, value string, inline bool) {
+	return strings.Cut(strings.TrimLeft(arg, "-"), "=")
+}
+
 func parse(args []string) (*options, error) {
 	o := &options{set: map[string]bool{}}
 	for i := 0; i < len(args); i++ {
@@ -192,7 +196,7 @@ func parse(args []string) (*options, error) {
 			}
 			continue
 		}
-		name, val, hasVal := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		name, val, hasVal := splitFlag(a)
 		o.set[name] = true
 		switch {
 		case valueFlags[name]:
@@ -520,6 +524,14 @@ type cliDiagnostics struct {
 	stdout, stderr io.Writer
 }
 
+func timelineArgument(arg string) bool {
+	if !strings.HasPrefix(arg, "-") {
+		return arg == "timeline" || arg == "timeline-task"
+	}
+	name, _, _ := splitFlag(arg)
+	return name == "timeline" || strings.HasPrefix(name, "task-file") || strings.HasPrefix(name, "incident")
+}
+
 // Malformed flags can obscure the command. Check the original arguments
 // only on failure so a flag value never redirects a valid command.
 func (u cliDiagnostics) usageError(diagnostic func()) int {
@@ -529,7 +541,7 @@ func (u cliDiagnostics) usageError(diagnostic func()) int {
 		}
 	}
 	for _, arg := range u.args {
-		if arg == "timeline" || arg == "timeline-task" || arg == "--timeline" || strings.HasPrefix(arg, "--task-file") || strings.HasPrefix(arg, "--incident") {
+		if timelineArgument(arg) {
 			fmt.Fprintln(u.stderr, "agent-reaper: invalid timeline arguments. See --help.")
 			return ExitUsage
 		}

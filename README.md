@@ -442,7 +442,9 @@ file baseline and reports no disappearances across the gap.
 
 The timeline and current alert details keep the `temp` and `worktree`
 labels, even for a timeout. Monitoring history records both as
-`directory` with distinct identity stamps. To revert to
+`directory` with distinct identity stamps. If you relabel a measured
+`directory` as `temp`, the alert shows `baseline directory, current temp`
+and gives that scope no credit for the loss. To revert to
 a build that predates the timeline, remove the new policy entries or
 change their kinds to `directory`. Leave the history files in place.
 
@@ -474,9 +476,10 @@ processes both hold the same file open for writing, watch reports
 file gains a hard link between scans.
 
 Watch checks the boot ID, process and any declared lineage before and
-after reading the descriptors. If any declaration fails those checks
-(`identity_unverified`) or a descriptor scan falls short (`descriptor_gap`),
-watch leaves every file in that frame unlinked. A missing handle could
+after reading the descriptors, even if a scan fails. If any declaration
+fails those checks (`identity_unverified`) or a scan falls short
+(`descriptor_gap`), watch keeps the verified tasks and leaves every
+file in that frame unlinked. A missing handle could
 belong to a second writer. Queries also hide links in older frames with
 either gap. A process that started after the file
 observation gets no link, even if it has the file open when watch checks.
