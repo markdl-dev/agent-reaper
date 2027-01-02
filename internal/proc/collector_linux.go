@@ -30,6 +30,7 @@ type statEntry struct {
 	tty             bool
 	startTicks      uint64
 	cpuTicks        uint64
+	countersOK      bool
 	rssPages        int64
 	comm            string
 }
@@ -66,11 +67,13 @@ func parseStat(b []byte) (statEntry, error) {
 	e.pgid, _ = strconv.Atoi(f[2])
 	tty, _ := strconv.Atoi(f[4])
 	e.tty = tty != 0
-	ut, _ := strconv.ParseUint(f[11], 10, 64)
-	st, _ := strconv.ParseUint(f[12], 10, 64)
+	ut, uerr := strconv.ParseUint(f[11], 10, 64)
+	st, serr := strconv.ParseUint(f[12], 10, 64)
 	e.cpuTicks = ut + st
 	e.startTicks, _ = strconv.ParseUint(f[19], 10, 64)
-	e.rssPages, _ = strconv.ParseInt(f[21], 10, 64)
+	rss, rerr := strconv.ParseInt(f[21], 10, 64)
+	e.rssPages = rss
+	e.countersOK = uerr == nil && serr == nil && rerr == nil && e.cpuTicks >= ut
 	return e, nil
 }
 
@@ -217,12 +220,14 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 
 	var cpu0 map[int]statEntry
 	var begin time.Time
+	var first time.Duration
 	if opt.SampleWindow > 0 {
 		cpu0, err = c.readStats() // fresh counters taken after all detail reads
 		if err != nil {
 			return nil, err
 		}
 		begin = time.Now()
+		first = awakeNow()
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -233,6 +238,7 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 		snap.SamplingError = "sampling disabled"
 	}
 	t1, err := c.readStats()
+	last := awakeNow()
 	if err != nil {
 		return nil, err
 	}
@@ -269,6 +275,9 @@ func (c linuxCollector) Collect(ctx context.Context, opt Options) (*Snapshot, er
 			continue
 		}
 		if b, ok := cpu0[pid]; ok && opt.SampleWindow > 0 {
+			if b.startTicks == e.startTicks && e.startTicks > 0 && b.countersOK && e.countersOK {
+				p.Window = &CounterWindow{Counter{first, ticksToDuration(b.cpuTicks), b.rssPages * pageKiB}, Counter{last, ticksToDuration(e.cpuTicks), e.rssPages * pageKiB}}
+			}
 			var delta time.Duration
 			if e.cpuTicks > b.cpuTicks {
 				delta = ticksToDuration(e.cpuTicks - b.cpuTicks)

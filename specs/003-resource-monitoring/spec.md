@@ -792,3 +792,11 @@ rate. Text and JSON carry the unverified-hypothesis label. No output recommends 
 - **Reuse of F01/F02.** The state directory, state lock, policy file, process classification,
   runaway thresholds and candidate rules, and redaction are reused unchanged. Monitoring settings
   are a new policy section.
+
+## Awake monitoring (#49)
+
+- FR-045: Compare cumulative CPU and resident memory over awake time only. Require
+  matching PID, start, UID and executable. Missing evidence or a changed identity breaks
+  continuity. A quiet interval never establishes abandonment.
+- FR-046: Explain how many additional CPU-heavy jobs might fit using logical CPUs,
+  host demand and all recognized heavy processes. Never change limits or cleanup policy.

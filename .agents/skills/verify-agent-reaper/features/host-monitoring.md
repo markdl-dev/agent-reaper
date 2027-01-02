@@ -162,3 +162,9 @@ Preconditions:
   other host.
 - Persistent high CPU needs recorded history spanning `monitor.persistence` (15 min by
   default), so a short run shows `high CPU` only.
+
+### Awake activity and CPU advice
+
+Check `sample.agents.entries[].activity` and `sample.agents.concurrency` on live samples.
+Quiet means no measured change, not abandoned. For sleep, clock jumps and PID reuse,
+use the F03 quickstart tests rather than changing the host clock or suspending the host.

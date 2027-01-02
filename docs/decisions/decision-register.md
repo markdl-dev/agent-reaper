@@ -883,3 +883,12 @@ Host swap use cannot establish disk allocation on a particular volume.
 Revisit the estimate if independent extent or writer evidence becomes
 available. See the [contract](../../specs/005-disk-requests/contracts/cli.md#increment-g)
 and [fixture results](../../specs/005-disk-requests/verification.md).
+
+### Awake comparisons and CPU advice (#49, 2027-01-02)
+
+Delegated project choice, proposed for F03. Compare monotonic readings in one process
+rather than subtracting wall times or persisting host counters. This costs one previous
+window per recognized process and resets on restart. Use the largest demand signal
+instead of adding overlapping measurements. Reserve one CPU for other work.
+The estimate cannot authorize actions. Revisit the reserve if workload measurements
+show systematic overestimates. See the F03 quickstart for regression tests.

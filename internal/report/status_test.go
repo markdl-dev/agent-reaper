@@ -3,6 +3,7 @@ package report
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -430,5 +431,16 @@ func TestLossDeviceSummary(t *testing.T) {
 	}
 	if !strings.Contains(b.String(), "disk ~/data (device 9)") || !strings.Contains(b.String(), "RAPID LOSS device 9") || strings.Contains(b.String(), "/fixture/home") {
 		t.Fatal(b.String())
+	}
+}
+
+func TestActivityOutput(t *testing.T) {
+	v := view(true)
+	v.Sample.Agents = &monitor.AgentView{Avail: monitor.Avail, Concurrency: &monitor.Concurrency{Additional: monitor.Num(2), Explanation: "4 CPUs"}, Entries: []monitor.AgentEntry{{Activity: &monitor.Activity{State: "quiet", AwakeSeconds: 3}}}}
+	for _, write := range []func(io.Writer, monitor.View, string) error{WriteStatusText, WriteWatchLine, WriteStatusJSON, WriteWatchJSON} {
+		var b bytes.Buffer
+		if err := write(&b, v, ""); err != nil || !strings.Contains(b.String(), "4 CPUs") || !strings.Contains(b.String(), "quiet") {
+			t.Fatal(err, b.String())
+		}
 	}
 }

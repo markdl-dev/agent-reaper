@@ -74,6 +74,7 @@ type Process struct {
 	State           State
 	RSSKiB          *int64
 	CPUPercent      *float64
+	Window          *CounterWindow `json:"-"`
 	Argv            []string
 	IdentityArgv    Sensitive
 	EnvKeys         []string
