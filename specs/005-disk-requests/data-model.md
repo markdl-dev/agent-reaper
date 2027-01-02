@@ -131,7 +131,11 @@ All host swap and process evidence stays outside that calculation.
   and scope references. A host frame has at most one volume and one
   crossing per device. Each crossing needs a matching volume, a loss
   above 2 GiB and an incident ID unique across the store. Check incoming
-  IDs against all rows, including those about to expire.
+  IDs against all rows, including those about to expire. Validate stored
+  and incoming losses before applying any retention limit. If the start
+  frame has the same boot, device and volume ID, its available bytes
+  must equal the crossing's available bytes plus the loss. Reject
+  overflow even when the start frame is missing.
   Reject a gap that contradicts the evidence. A `sample_gap` frame
   has no file changes. A `changes_capped` frame has 64.
   File-only frames carry neither volumes nor crossings. Keep at most
@@ -145,10 +149,15 @@ All host swap and process evidence stays outside that calculation.
   before creating `timeline`. Check again after the journal sync and
   byte comparison, immediately before the overwrite. Repeat before
   truncation, before removing the journal and before reporting success.
-  Leave an existing journal in place if custody fails.
+  Read back the journal through its descriptor before overwriting the
+  database. Its length and bytes must match the old image. After syncing
+  the database, compare it with the new image, including on first creation.
+  Verify both images before journal removal. Leave the journal in place
+  if a check fails.
   Allow 2 seconds per query including state lookup, reads, the final byte
   comparison and output. Require at least 64 MiB available on the state
-  and timeline filesystems. Refuse any other file, schema or link.
+  and timeline filesystems. Recheck both after serialization, before
+  creating either file. Refuse any other file, schema or link.
 - Task.identity binds five 128-bit lowercase hex identifiers to a PID
   and microsecond start time. Lineage contains the worker alone unless
   a root is declared. In that case it ends at a distinct live ancestor
@@ -157,6 +166,9 @@ All host swap and process evidence stays outside that calculation.
   the boot ID before and after inspecting descriptors. Both boot readings
   must match the frame. A link requires process start at or
   before `observed_at` and `descriptor_at` at or after that observation.
+  Count declarations by PID and start time before descriptor inspection.
+  Only a unique declaration can receive a link. Reject a stored link
+  if multiple task entries share that process identity.
 - Observation.scope uses up to eight slots, 2,048 entries, depth 16 and
   250 ms per host pass. Only one walk may run per slot. Count allocated
   bytes once per device and inode. A missed observation resets the file
@@ -164,7 +176,10 @@ All host swap and process evidence stays outside that calculation.
   Each slot appears at most once per frame. Each file ID can have one
   nonzero allocation change per frame across all slots. A file seen
   during recovery or an incomplete walk cannot count as missing on
-  that pass. Only measured slots supply allocation baselines.
+  that pass. For a regular file with a protected name, multiple links
+  or an invalid size, retain just the device and inode in memory.
+  This sighting supplies no bytes or task links.
+  Only measured slots supply allocation baselines.
   Compare the latest prior measurement with the latest comparable
   reading. Prefer a slot that saw the inode on both passes when it
   agrees with that reading. A file change requires a measured slot on

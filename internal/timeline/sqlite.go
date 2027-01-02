@@ -81,7 +81,7 @@ func (s snapshot) Open(name string) (fs.File, error) {
 	return snapshotFile{bytes.NewReader(s.data), s.info}, nil
 }
 
-func readFrames(ctx context.Context, c *sql.Conn, name string, incoming []Crossing) ([]Frame, []int, error) {
+func readFrames(ctx context.Context, c *sql.Conn, name string, ids map[string]bool) ([]Frame, []int, error) {
 	if _, err := c.ExecContext(ctx, "ATTACH ? AS prior", "file:events.db?immutable=1&mode=ro&vfs="+name); err != nil {
 		return nil, nil, errStore
 	}
@@ -102,16 +102,12 @@ func readFrames(ctx context.Context, c *sql.Conn, name string, incoming []Crossi
 	defer rows.Close()
 	var frames []Frame
 	var sizes []int
-	ids := make(map[string]bool)
-	for _, a := range incoming {
-		ids[a.ID] = true
-	}
 	total := 0
 	for rows.Next() {
 		var at int64
 		var raw []byte
 		var f Frame
-		if len(frames) >= maxRows || rows.Scan(&at, &raw) != nil || len(raw) > maxPayload-total || json.Unmarshal(raw, &f) != nil || !f.validWith(ids) || f.At.UnixMicro() != at {
+		if len(frames) >= maxRows || rows.Scan(&at, &raw) != nil || len(raw) > maxPayload-total || json.Unmarshal(raw, &f) != nil || !f.validWith(frames, ids) || f.At.UnixMicro() != at {
 			return nil, nil, errStore
 		}
 		canonical, err := json.Marshal(f)
@@ -147,9 +143,10 @@ func (s snapshot) process(ctx context.Context, next Frame, data []byte, limit in
 	var image []byte
 	err := withSQLite(ctx, func(c *sql.Conn) error {
 		var sizes []int
+		ids := make(map[string]bool)
 		if name != "" {
 			var err error
-			frames, sizes, err = readFrames(ctx, c, name, next.Alerts)
+			frames, sizes, err = readFrames(ctx, c, name, ids)
 			if err != nil {
 				return err
 			}
@@ -158,7 +155,7 @@ func (s snapshot) process(ctx context.Context, next Frame, data []byte, limit in
 			return nil
 		}
 		at := next.At
-		if len(frames) > 0 && at.UnixMicro() <= frames[len(frames)-1].At.UnixMicro() {
+		if len(frames) > 0 && (at.UnixMicro() <= frames[len(frames)-1].At.UnixMicro() || !next.validWith(frames, ids)) {
 			return errStore
 		}
 		if _, err := c.ExecContext(ctx, schema+"; PRAGMA user_version=1; PRAGMA application_id=1095914565;"); err != nil {

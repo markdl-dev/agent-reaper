@@ -155,6 +155,15 @@ func (t *Tracker) links(ctx context.Context, f *Frame) map[hygiene.FileID]int {
 		f.gap("task_unavailable")
 		return nil
 	}
+	// A descriptor can close between reads. Count all declarations
+	// before checking which processes still have writable handles.
+	claims := make(map[Process]int)
+	for _, task := range tasks {
+		claims[task.Process]++
+		if claims[task.Process] > 1 {
+			f.gap("ambiguous")
+		}
+	}
 	links := map[hygiene.FileID]int{}
 	for _, task := range tasks {
 		if ctx.Err() != nil {
@@ -181,7 +190,7 @@ func (t *Tracker) links(ctx context.Context, f *Frame) map[hygiene.FileID]int {
 		}
 		f.Tasks = append(f.Tasks, Evidence{Task: task, Lineage: before, DescriptorAt: descriptorAt})
 		for _, id := range ids {
-			if old, seen := links[id]; seen && old != len(f.Tasks) {
+			if old, seen := links[id]; claims[task.Process] > 1 || seen && old != len(f.Tasks) {
 				links[id] = 0
 				f.gap("ambiguous")
 			} else {
@@ -254,6 +263,10 @@ func (p Pass) sightings(comparable []bool, previous *Pass) map[hygiene.FileID]si
 	for i, files := range p.Files {
 		for id, obs := range files {
 			s := out[id]
+			if obs.At.IsZero() {
+				out[id] = s
+				continue
+			}
 			if p.Scopes[i].Bytes != nil && obs.At.After(s.latest.At) {
 				s.latest = obs
 			}
@@ -265,7 +278,7 @@ func (p Pass) sightings(comparable []bool, previous *Pass) map[hygiene.FileID]si
 					s.slot = i + 1
 				}
 				if previous != nil {
-					if _, paired := previous.Files[i][id]; paired && newer(s.paired) {
+					if !previous.Files[i][id].At.IsZero() && newer(s.paired) {
 						s.paired = i + 1
 					}
 				}

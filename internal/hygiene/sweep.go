@@ -191,8 +191,8 @@ const directoryFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix
 // FileID never leaves the sampler. No path or file content is captured.
 type FileID struct{ Device, Inode uint64 }
 
-// At is the lower bound of the metadata observation. A later process
-// cannot receive a link even if the stat call itself stalled.
+// A zero At records presence only. Otherwise At is the lower bound
+// of the metadata observation, even if the stat call stalled.
 type FileObservation struct {
 	Bytes int64
 	At    time.Time
@@ -470,6 +470,14 @@ func (w *walk) dir(f *os.File, base unix.Stat_t, depth int, kind string, atRoot 
 		if slices.Contains(w.exclude, fileID(st)) {
 			r.excluded = fileID(st)
 			continue
+		}
+		// Even a protected name, hard link or invalid size can rule
+		// out disappearance. Record bytes only after the checks in w.file.
+		if w.files != nil && st.Mode&unix.S_IFMT == unix.S_IFREG {
+			id := fileID(st)
+			if _, seen := w.files[id]; !seen {
+				w.files[id] = FileObservation{}
+			}
 		}
 		k := group(kind, name, atRoot)
 		if atRoot && strings.EqualFold(name, "Volumes") {

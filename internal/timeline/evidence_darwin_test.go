@@ -260,7 +260,7 @@ func TestTimelineWrite(t *testing.T) {
 	if err := os.WriteFile(dir+"/build/private-name", bytes.Repeat([]byte("x"), 4096), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if c := sample(); len(c.Changes) != 1 || c.Changes[0].Link != 0 || !slices.Contains(c.Gaps, "ambiguous") {
+	if c := sample(); !c.valid() || len(c.Changes) != 1 || c.Changes[0].Link != 0 || !slices.Contains(c.Gaps, "ambiguous") {
 		t.Fatal("conflicting declarations", c)
 	}
 	task.Root = &id
@@ -281,8 +281,30 @@ func TestTimelineWrite(t *testing.T) {
 		t.Fatal("PID reuse")
 	}
 	task.Start--
-	declare()
+	// The descriptor is visible for only the first declaration. The
+	// second declaration still competes for the same process.
+	second := task
+	second.Task = digest("competing")
+	conflict, _ = json.Marshal([]Task{task, second})
+	if err := os.WriteFile(taskFile, conflict, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir+"/build/private-name", bytes.Repeat([]byte("x"), 128<<10), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reads := 0
+	tr.BootID = func() string {
+		reads++
+		if reads == 2 {
+			exit()
+		}
+		return "fixture"
+	}
+	if c := sample(); !c.valid() || len(c.Changes) != 1 || c.Changes[0].Link != 0 || !slices.Contains(c.Gaps, "ambiguous") {
+		t.Error("linked competing declarations across descriptor close", c)
+	}
 	exit()
+	declare()
 	if len(sample().Tasks) != 0 {
 		t.Fatal("exited writer")
 	}

@@ -387,8 +387,9 @@ between two watched directories and grows from 4 KiB to 12 KiB, watch
 reports 8 KiB of growth when both walks are comparable. A move alone
 adds no file change. If the destination just recovered after a timeout,
 watch can see that the file is still present. It waits for another
-measurement there before reporting growth. When overlapping walks see
-different sizes, the latest measured allocation becomes the next baseline.
+measurement there before reporting growth. Finding a hard link also
+rules out disappearance, even when the walk is incomplete. If overlapping
+walks see different sizes, the latest measurement becomes the next baseline.
 
 The signed change in available space uses the crossing as its baseline.
 A missing comparable reading shows as unknown. If host readings are
@@ -443,7 +444,9 @@ observed roots. Pass its absolute path to
 Replace it when task ownership changes. A supervisor can combine up to
 eight entries in 4 KiB and supply a `root` object with `pid` and
 `start_us` to require an ancestor match. The worker cannot be its own
-root. Register the actual writer.
+root. Register the actual writer once. If two entries claim the same
+PID and start time, watch reports `ambiguous` and leaves that process
+unlinked, even if it closes the file between checks.
 
 Watch checks the boot ID, process and any declared lineage before and
 after reading the descriptors. A process that started after the file
@@ -464,14 +467,20 @@ whichever fits. Allow 8 MiB for the database and another 8 MiB for
 a temporary copy of the previous image. SQLite has a 32 MiB heap limit.
 Go also holds the file images and decoded frames in memory.
 
-Recording stops below 64 MiB available on either the state or timeline
-filesystem. Watch retries on later samples. Check the `timeline` field
-for failures and coverage gaps. Watch rechecks the state lock before
-overwriting the database and before removing the journal. A lost lock
+Watch requires at least 64 MiB available on both the state and timeline
+filesystems. It checks both again after building the new image. If
+either falls short, watch skips the write and retries on later samples.
+Check the `timeline` field for failures and coverage gaps.
+
+Watch reads back the synced journal before overwriting the database.
+It checks both files byte for byte before removing the journal and
+rechecks the state lock before each change. A failed check
 can leave the journal in place for inspection. Unsafe permissions,
 damaged records or a leftover journal stop reads and writes. Watch
 rejects page count mismatches, repeated file changes within one frame,
 duplicate incident IDs and file changes in a frame marked `sample_gap`.
+When both readings survive for the same boot and volume, the reported
+loss must equal the drop in available bytes.
 Watch never repairs or migrates the database. Legacy history and audit
 retain their own formats and limits.
 

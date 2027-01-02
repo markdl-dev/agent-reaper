@@ -225,7 +225,7 @@ func Query(rows []Frame, id string) (Report, error) {
 	}, Incidents: []Incident{}}
 	ids := make(map[string]bool)
 	for i, f := range rows {
-		if !f.validWith(ids) || i > 0 && !f.At.After(rows[i-1].At) {
+		if !f.validWith(rows[:i], ids) || i > 0 && !f.At.After(rows[i-1].At) {
 			return Report{}, errStore
 		}
 	}
@@ -240,7 +240,7 @@ incidents:
 			if id != "" && a.ID != id {
 				continue
 			}
-			start, _ := slices.BinarySearchFunc(rows[:i], a.Start, func(x Frame, t time.Time) int { return x.At.Compare(t) })
+			start, _ := a.startIndex(rows[:i])
 			inc := Incident{Crossing: a, At: f.At}
 			inc.link(rows[start:i+1], f)
 			inc.Initial = measure(rows, start, i, a, 0)

@@ -318,14 +318,18 @@ optionally `root` with its own PID and start. Read only the five
 allowlisted IDs from the command's own environment. Declarations confer
 no authority. Require exact lowercase ASCII field names, including in
 `root`. Refuse duplicates after decoding escapes. A declared root must
-be a distinct ancestor of the worker.
+be a distinct ancestor of the worker. If several declarations share
+the same `pid` and `start_us`, watch reports `ambiguous` and gives
+that process no file links. This holds even if only one descriptor
+check succeeds.
 
 Frame `at` anchors host comparisons. Each file ID appears at most once
 in the frame's changes. If a file grows while moving between comparable
 scopes, watch reports the difference and checks writable access at the
 destination. Overlapping walks share the latest measured baseline for
 each file. A sighting in a recovering scope prevents a disappearance
-claim even when that scope lacks a baseline.
+claim even when that scope lacks a baseline. A hard link can rule out
+disappearance or creation without contributing an allocation reading.
 Change `observed_at` records the start of the file metadata
 check, or pass completion for disappearance.
 Task `descriptor_at` records when the descriptor read finished. Watch
@@ -345,6 +349,9 @@ An outstanding recorder gives `blocked`. After either skip the next
 recorded frame carries `sample_gap` and starts a new file baseline
 without changes. Reads and appends reject changes on such a frame,
 reused incident IDs and crossings at or below 2 GiB.
+When both endpoints identify the same boot, device and volume, reads
+and appends reject a `lost_bytes` value that differs from the drop in
+`available_bytes`. A missing baseline leaves the incident partial.
 Timeline failures leave the history append result intact. Host samples
 carry the G claim when available.
 A file-only observation can record intermediate changes, task arrivals

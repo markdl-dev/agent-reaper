@@ -531,3 +531,45 @@ checks and filesystem calls are separate operations. They cannot
 cancel an in-flight write. T031 still needs the full race suite.
 Fresh independent review, exact-head CI, amendment approval and
 aggregate D acceptance remain open.
+
+## H review of e379aa2, 2027-01-02
+
+Disposable fixtures reproduced all five findings on the original
+code. The following checks passed on the revised working tree.
+
+- `TestTimelineSyncedImages` truncated, extended or overwrote bytes in
+  the new database, the journal and the updated database during sync.
+  Every append failed. A damaged journal stopped the overwrite. A
+  damaged update left the original bytes in the journal.
+  `TestTimelineJournalDuringDatabaseSync` also caught a journal
+  truncated while the database synced.
+- `TestTimelineCommitSpace` simulated low space on each mount after
+  serialization. Both attempts returned `low_disk` and kept the old row.
+- `TestTimelinePresenceOnly` moved an inode into a second root and back.
+  A hard link and a protected filename each ruled out disappearance
+  and creation. The next measured decrease appeared once.
+- `TestTimelineWrite` let a disposable writer exit between two claims
+  on its PID and start time. The change stayed unlinked.
+  `TestTimelineRefusesInconsistentEvidence` rejected a stored link
+  to a process with two declarations and a loss that would overflow
+  the baseline byte count.
+- `TestTimelineLossEndpoints` rejected a claimed 3 GiB drop when
+  available space rose, stayed flat or fell by one byte more. The
+  check ran before a one-row limit could discard the baseline.
+  Reads and expiry refused the inconsistent stored pair.
+  `TestTimelineLossUnavailableBaseline` kept the incident partial and
+  unlinked when the baseline was missing or incomparable.
+
+The focused H and G race commands above passed on darwin/arm64 with
+Go 1.25.7, including lint, recorder, sweep, review and state lock tests.
+Formatting, `git diff --check`, vet, Staticcheck v0.7.0 and `make cross`
+passed. The timeline and hygiene tests compiled for linux/amd64.
+The runs reused the task directory and build cache with
+`GOTOOLCHAIN=local`, `GOPROXY=off`, `GOMAXPROCS=2` and `GOFLAGS=-p=2`.
+
+The fixtures injected sync faults and capacity readings. They did
+not test power loss, real mounts or Linux runtime behavior. A change
+can still occur between a check and the next filesystem call.
+The live collector suite did not run. T031 still needs full race
+coverage. Fresh independent review, exact-head CI, amendment approval
+and aggregate D acceptance remain open.

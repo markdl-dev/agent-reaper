@@ -4,13 +4,86 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/hygiene"
 	"github.com/markdl-dev/agent-reaper/internal/monitor"
+	"github.com/markdl-dev/agent-reaper/internal/policy"
 )
+
+func TestTimelinePresenceOnly(t *testing.T) {
+	for _, name := range []string{"hardlink", ".git"} {
+		t.Run(name, func(t *testing.T) {
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			a, b := dir+"/a", dir+"/b"
+			for _, root := range []string{a, b} {
+				if err := os.Mkdir(root, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var tr Tracker
+			sample := func() Frame {
+				f := frame(time.Now())
+				var p Pass
+				for _, root := range []string{a, b} {
+					inv, files := hygiene.WatchInventory(t.Context(), root, 32, nil, true)
+					scope, protected := inv.TimelineScope(policy.LossTarget{Kind: "build", Path: root})
+					p.Scopes = append(p.Scopes, scope)
+					p.Protected = append(p.Protected, protected)
+					p.Files = append(p.Files, files)
+				}
+				p.Finished = time.Now().UTC()
+				tr.Observe(t.Context(), &f, p)
+				if !f.valid() {
+					t.Fatal(f)
+				}
+				return f
+			}
+			src, dst := a+"/file", b+"/"+name
+			if err := os.WriteFile(src, bytes.Repeat([]byte("x"), 8192), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if f := sample(); f.Scopes[0].Bytes == nil || *f.Scopes[0].Bytes == 0 {
+				t.Fatal("missing baseline", f)
+			}
+			if err := os.Rename(src, dst); err != nil {
+				t.Fatal(err)
+			}
+			if name == "hardlink" {
+				if err := os.Link(dst, dir+"/alias"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f := sample()
+			if len(f.Changes) != 0 || f.Scopes[1].Gap == "" {
+				t.Error("false disappearance or lost gap", f)
+			}
+			if name == "hardlink" {
+				if err := os.Remove(dir + "/alias"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Rename(dst, src); err != nil {
+				t.Fatal(err)
+			}
+			if f := sample(); len(f.Changes) != 0 {
+				t.Error("false creation", f.Changes)
+			}
+			if err := os.Truncate(src, 0); err != nil {
+				t.Fatal(err)
+			}
+			if f := sample(); len(f.Changes) != 1 || f.Changes[0].Delta >= 0 {
+				t.Error("lost next measured change", f.Changes)
+			}
+		})
+	}
+}
 
 func TestTimelineIncident(t *testing.T) {
 	at := time.Date(2027, 1, 2, 8, 0, 0, 0, time.UTC)

@@ -5,7 +5,9 @@ package timeline
 import (
 	"crypto/sha256"
 	"fmt"
+	"math"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/monitor"
@@ -115,29 +117,45 @@ type Frame struct {
 	Gaps      []string   `json:"gaps,omitempty"`
 }
 
-func (f Frame) valid() bool { return f.validWith(make(map[string]bool)) }
+func (a Crossing) startIndex(prior []Frame) (int, bool) {
+	return slices.BinarySearchFunc(prior, a.Start, func(f Frame, t time.Time) int { return f.At.Compare(t) })
+}
+
+func (f Frame) valid() bool { return f.validWith(nil, make(map[string]bool)) }
 
 // Share the incident index across a read so every ID has a single lookup result.
-func (f Frame) validWith(incidents map[string]bool) bool {
+func (f Frame) validWith(prior []Frame, incidents map[string]bool) bool {
 	if f.At.UnixMicro() <= 0 || !opaque.MatchString(f.Boot) || len(f.Tasks) > 8 || len(f.Scopes) > 8 || len(f.Changes) > maxChanges || len(f.Gaps) > 16 || len(f.Volumes) > 64 || len(f.Alerts) > 64 {
 		return false
 	}
 	if f.FilesOnly && (len(f.Volumes) != 0 || len(f.Alerts) != 0) {
 		return false
 	}
-	volumes := map[uint64]bool{}
+	volumes := map[uint64]Volume{}
 	for _, v := range f.Volumes {
-		if v.Device == 0 || volumes[v.Device] || !opaque.MatchString(v.ID) {
+		if _, duplicate := volumes[v.Device]; duplicate || v.Device == 0 || !opaque.MatchString(v.ID) {
 			return false
 		}
-		volumes[v.Device] = true
+		volumes[v.Device] = v
 	}
 	for _, a := range f.Alerts {
-		if !volumes[a.Device] || incidents[a.ID] || !opaque.MatchString(a.ID) || !monitor.ExceedsLossLimit(a.Lost) {
+		end, ok := volumes[a.Device]
+		if !ok || incidents[a.ID] || !opaque.MatchString(a.ID) {
+			return false
+		}
+		if !monitor.ExceedsLossLimit(a.Lost) || a.Lost > math.MaxUint64-end.Available {
 			return false
 		}
 		if a.Start.UnixMicro() <= 0 || !a.Start.Before(f.At) || f.At.Sub(a.Start) > 15*time.Minute {
 			return false
+		}
+		// G can report a crossing whose baseline was never recorded
+		// here. When both readings survive, their difference is exact.
+		if i, found := a.startIndex(prior); found && prior[i].Boot == f.Boot {
+			base := volume(prior[i], a.Device)
+			if base.ID == end.ID && base.Available != end.Available+a.Lost {
+				return false
+			}
 		}
 		delete(volumes, a.Device)
 		incidents[a.ID] = true
@@ -171,10 +189,12 @@ func (f Frame) validWith(incidents map[string]bool) bool {
 		}
 		roots[s.ID] = s.Root
 	}
+	claims := make(map[Process]int)
 	for _, e := range f.Tasks {
 		if !e.valid() || e.DescriptorAt.UnixMicro() < e.Start || !e.validLineage(e.Lineage) {
 			return false
 		}
+		claims[e.Process]++
 	}
 	// File already includes the device and inode, independent of slot.
 	files := map[string]bool{}
@@ -186,8 +206,11 @@ func (f Frame) validWith(incidents map[string]bool) bool {
 		if c.ObservedAt.IsZero() || c.Before < 0 || c.After < 0 || c.Delta == 0 || c.Delta != c.After-c.Before || c.Link < 0 || c.Link > len(f.Tasks) {
 			return false
 		}
-		if c.Link > 0 && (c.After == 0 || !f.Tasks[c.Link-1].compatible(c.ObservedAt)) {
-			return false
+		if c.Link > 0 {
+			task := f.Tasks[c.Link-1]
+			if c.After == 0 || claims[task.Process] != 1 || !task.compatible(c.ObservedAt) {
+				return false
+			}
 		}
 		if c.Link > 0 && c.Writer != "writable_descriptor" || c.Link == 0 && c.Writer != "unknown" {
 			return false

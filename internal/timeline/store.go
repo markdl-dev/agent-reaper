@@ -161,21 +161,31 @@ func (h *custody) unchanged(ctx context.Context) bool {
 	if !state.PrivateFileAttached(h.dir, h.db) {
 		return false
 	}
-	info, err := h.db.Stat()
-	if err != nil || info.Size() != h.info.Size() || !info.ModTime().Equal(h.info.ModTime()) {
+	return matchesImage(ctx, h.db, h.data, h.info) && sameDir(h.dir) && state.PrivateFileAttached(h.dir, h.db)
+}
+
+// Compare through the open descriptor. A matching inode and length
+// alone cannot detect an in-place overwrite during sync.
+func matchesImage(ctx context.Context, file *os.File, image []byte, prior os.FileInfo) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	info, err := file.Stat()
+	if err != nil || info.Size() != int64(len(image)) || prior != nil && !info.ModTime().Equal(prior.ModTime()) {
 		return false
 	}
 	var buf [32 << 10]byte
-	for off := 0; off < len(h.data); off += len(buf) {
+	for off := 0; off < len(image); off += len(buf) {
 		if ctx.Err() != nil {
 			return false
 		}
-		chunk := buf[:min(len(buf), len(h.data)-off)]
-		if _, err := h.db.ReadAt(chunk, int64(off)); err != nil || !bytes.Equal(chunk, h.data[off:off+len(chunk)]) {
+		chunk := buf[:min(len(buf), len(image)-off)]
+		if _, err := file.ReadAt(chunk, int64(off)); err != nil || !bytes.Equal(chunk, image[off:off+len(chunk)]) {
 			return false
 		}
 	}
-	return sameDir(h.dir) && state.PrivateFileAttached(h.dir, h.db)
+	end, err := file.Stat()
+	return err == nil && end.Size() == info.Size() && end.ModTime().Equal(info.ModTime()) && ctx.Err() == nil
 }
 
 // A synced copy of the previous image survives any interrupted overwrite.
@@ -184,7 +194,7 @@ func (h *custody) commit(ctx context.Context, image []byte, held func() bool, sy
 	if syncFile == nil {
 		syncFile = (*os.File).Sync
 	}
-	const create = unix.O_WRONLY | unix.O_CREAT | unix.O_EXCL
+	const create = unix.O_RDWR | unix.O_CREAT | unix.O_EXCL
 	if !h.unchanged(ctx) {
 		return false
 	}
@@ -206,7 +216,8 @@ func (h *custody) commit(ctx context.Context, image []byte, held func() bool, sy
 			return false
 		}
 		_, err = db.Write(image)
-		return err == nil && syncFile(db) == nil && h.dir.Sync() == nil && entries(h.dir, database) && attached()
+		return err == nil && syncFile(db) == nil && h.dir.Sync() == nil &&
+			matchesImage(ctx, db, image, nil) && entries(h.dir, database) && attached()
 	}
 	if !entries(h.dir, database) || !attached() {
 		return false
@@ -225,13 +236,16 @@ func (h *custody) commit(ctx context.Context, image []byte, held func() bool, sy
 	if _, err = backup.Write(h.data); err != nil || syncFile(backup) != nil || h.dir.Sync() != nil {
 		return false
 	}
-	if !h.unchanged(ctx) || !intact() {
+	if !h.unchanged(ctx) || !matchesImage(ctx, backup, h.data, nil) || !intact() {
 		return false
 	}
 	if _, err = h.db.WriteAt(image, 0); err != nil || !intact() {
 		return false
 	}
-	if h.db.Truncate(int64(len(image))) != nil || syncFile(h.db) != nil || !intact() {
+	if h.db.Truncate(int64(len(image))) != nil || syncFile(h.db) != nil {
+		return false
+	}
+	if !matchesImage(ctx, backup, h.data, nil) || !matchesImage(ctx, h.db, image, nil) || !intact() {
 		return false
 	}
 	return unix.Unlinkat(int(h.dir.Fd()), journal, 0) == nil && h.dir.Sync() == nil && attached()
@@ -323,11 +337,13 @@ func (s Store) Append(parent context.Context, frame Frame) string {
 	if !sameDir(root) {
 		return "unsafe_state"
 	}
-	if !s.hasSpace(h.dir) {
-		return "low_disk"
-	}
-	if ctx.Err() != nil {
-		return "timeout"
+	for _, dir := range []*os.File{root, h.dir} {
+		if !s.hasSpace(dir) {
+			return "low_disk"
+		}
+		if ctx.Err() != nil {
+			return "timeout"
+		}
 	}
 	if !sameDir(root) || !lock.AttachedTo(root) {
 		return "unsafe_state"

@@ -109,3 +109,17 @@ success. `TestTimelineOverlapBaseline` reverses the order of two walks.
 Expect one 4 KiB increase across both passes. `TestTimelineBindRoots`
 and `TestTimelineBindAliases` simulate distinct mount IDs without
 mounting anything. Expect one allocation reading for the two aliases.
+
+`TestTimelineSyncedImages` changes the length or contents of each file
+during sync. Expect the append to fail. On updates, the undamaged file
+must still contain the previous database. `TestTimelineCommitSpace`
+simulates low space after the new image is ready. Expect the old row
+to survive on either failure.
+
+`TestTimelinePresenceOnly` moves a file back and forth while one walk
+can only confirm that the inode exists. Expect no change until the
+file shrinks. `TestTimelineWrite` also checks competing declarations
+when the writer exits between checks. Expect an unlinked change.
+`TestTimelineLossEndpoints` claims a 3 GiB loss with identical readings.
+Expect queries with and without an incident ID to fail. Pruning must
+leave the database unchanged.

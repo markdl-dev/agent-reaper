@@ -929,3 +929,13 @@ limit. Earlier frames remain readable. If both endpoints lack the field,
 distinct bind mounts cannot be identified as aliases. Revisit this
 choice if the walker can distinguish independent views of a directory.
 See the [fixture results](../../specs/005-disk-requests/verification.md#h-review-of-3b429ef-2027-01-02).
+
+A sync can leave the expected inode in place with the wrong bytes.
+Compare the journal with the old image before overwriting the database,
+then check both images before removing the journal. This adds bounded
+reads through the open descriptors within the same append deadline.
+Recheck space on both mounts after SQLite builds the image. Revisit
+the cost if these reads interrupt sampling. The
+[review fixtures](../../specs/005-disk-requests/verification.md#h-review-of-e379aa2-2027-01-02)
+also cover changes in file visibility, competing task declarations
+and the loss calculation before pruning.

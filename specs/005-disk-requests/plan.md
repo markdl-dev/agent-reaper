@@ -130,9 +130,13 @@ check before locking. Test an extra SQLite page, conflicting links to
 one file and a growing file moved between overlapping scopes in both
 policy orders. Move an inode into a recovering slot and reverse the
 order of overlapping measurements. Simulate two bind mounts of one
-root and replace one mount. Replace the held lock during journal and
-database sync. Check stored gaps, duplicate incident IDs and the
-2 GiB boundary before expiry. Check current alert labels and sweep
+root and replace one mount. Replace the held lock and damage each
+image during sync. Simulate a drop in available space on each mount
+after serialization. Move a file into another root, add a hard link
+and move it back. Close a descriptor between two task claims on the
+same process. Check stored gaps, duplicate incident IDs, the 2 GiB
+boundary and the exact drop in available bytes before expiry.
+Check current alert labels and sweep
 help when commands share an invalid argument. Test boot changes on
 both sides of a descriptor read, a missed observation, a failed alias
 and a closed output pipe. Revert H alone and remove the new policy

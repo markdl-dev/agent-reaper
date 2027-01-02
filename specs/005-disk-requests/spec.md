@@ -169,26 +169,31 @@ write access to growing files, what persisted and where observation failed.
   Reject a database whose declared page count disagrees with its size.
   Reject repeated file identities or volume devices within a frame and
   crossings without a matching host reading. Require the FR-018 loss
-  threshold and a unique incident ID across stored frames. Refuse file
+  threshold and a unique incident ID across stored frames. Check the
+  reported loss against comparable endpoints before pruning. Refuse file
   changes in a frame marked `sample_gap`. Open the lock relative to
   the checked state directory descriptor. Recheck the held lock before
   database writes, truncation and journal removal. Bind writes to checked
-  descriptors. Start the append deadline on entry and check cancellation
-  before mutations.
-  Refuse low space on either filesystem. Preserve G history compatibility,
-  audit and defaults.
+  descriptors. Verify the synced journal against the prior image before
+  overwrite. Verify the synced database before removing the journal or
+  reporting success. Start the append deadline on entry and check
+  cancellation before mutations. Refuse low space on either filesystem
+  and recheck both after building the image. Preserve G history
+  compatibility, audit and defaults.
 - FR-022 Capture opaque task context and recheck same-user boot, process
   start and ancestry around writable descriptor evidence. A declared
   root must be a distinct ancestor. State the confidence of each link.
   Record file and descriptor times. A later process
   cannot receive a link for an earlier observation. Keep timing-only and
-  ambiguous writers unknown.
+  ambiguous writers unknown. If multiple declarations share a PID
+  and start time, leave that process unlinked.
 - FR-023 Observe allocated bytes and changes in selected trees, including
   temporary and build worktrees. Exclude the recorder itself and recheck
   its state directory on each walk. Pair observations by device and inode
   before inferring disappearance. A sighting in a recovering or incomplete
-  walk rules out disappearance. Use the latest measured allocation for
-  each inode as its next baseline. Moving a file between comparable roots
+  walk rules out disappearance even if the file has multiple hard links.
+  Use each inode's latest measured allocation as its next baseline.
+  Moving a file between comparable roots
   must give the same allocation change in either policy order. Never sum
   overlapping roots or shared volume readings. Show gaps and start a
   fresh file baseline after missed observations.
