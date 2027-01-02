@@ -14,7 +14,10 @@ import (
 	"github.com/markdl-dev/agent-reaper/internal/policy"
 )
 
-const maxChanges = 64
+const (
+	maxChanges = 64
+	maxVolumes = 64 // at most one crossing per device
+)
 
 var opaque = regexp.MustCompile("^[0-9a-f]{32}$")
 
@@ -121,11 +124,22 @@ func (a Crossing) startIndex(prior []Frame) (int, bool) {
 	return slices.BinarySearchFunc(prior, a.Start, func(f Frame, t time.Time) int { return f.At.Compare(t) })
 }
 
-func (f Frame) valid() bool { return f.validWith(nil, make(map[string]bool)) }
+func (f Frame) writerGap() bool {
+	return slices.Contains(f.Gaps, "descriptor_gap") || slices.Contains(f.Gaps, "identity_unverified")
+}
+
+func (f Frame) unverifiedLinks() bool {
+	return f.writerGap() && slices.ContainsFunc(f.Changes, func(c Change) bool { return c.Link != 0 })
+}
+
+// New frames must omit links that queries suppress in older recordings.
+func (f Frame) valid() bool {
+	return f.validWith(nil, make(map[string]bool)) && !f.unverifiedLinks()
+}
 
 // Share the incident index across a read so every ID has a single lookup result.
 func (f Frame) validWith(prior []Frame, incidents map[string]bool) bool {
-	if f.At.UnixMicro() <= 0 || !opaque.MatchString(f.Boot) || len(f.Tasks) > 8 || len(f.Scopes) > 8 || len(f.Changes) > maxChanges || len(f.Gaps) > 16 || len(f.Volumes) > 64 || len(f.Alerts) > 64 {
+	if f.At.UnixMicro() <= 0 || !opaque.MatchString(f.Boot) || len(f.Tasks) > 8 || len(f.Scopes) > 8 || len(f.Changes) > maxChanges || len(f.Gaps) > 16 || len(f.Volumes) > maxVolumes || len(f.Alerts) > maxVolumes {
 		return false
 	}
 	if f.FilesOnly && (len(f.Volumes) != 0 || len(f.Alerts) != 0) {
@@ -249,6 +263,14 @@ func (f Frame) validWith(prior []Frame, incidents map[string]bool) bool {
 			}
 		case "volume_gap":
 			if len(f.Volumes) != 0 || f.FilesOnly {
+				return false
+			}
+		case "volumes_capped":
+			if len(f.Volumes) != maxVolumes {
+				return false
+			}
+		case "alerts_capped":
+			if len(f.Alerts) != maxVolumes || !slices.Contains(f.Gaps, "volumes_capped") {
 				return false
 			}
 		case "identity_unverified", "descriptor_gap", "timing_unverified", "ambiguous", "baseline", "partial", "recovered":

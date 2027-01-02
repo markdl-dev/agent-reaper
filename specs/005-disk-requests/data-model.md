@@ -115,8 +115,9 @@ acknowledges delivery. If readback fails and the line later becomes
 visible, the crossing may go unreported.
 
 Pair only complete scopes at the same position with matching kind,
-digest and affected device. Measurements within a sample are sequential.
-They cannot prove atomic snapshots, detect every reuse of an identifier
+digest and affected device. Scope walks can run concurrently. Results
+stay in policy order regardless of when each walk finishes.
+The measurements cannot prove atomic snapshots, detect every reuse of an identifier
 or establish physical allocation on shared storage. Signed changes
 include decreases. Credit at most one increase, capped at net loss.
 All host swap and process evidence stays outside that calculation.
@@ -128,8 +129,14 @@ All host swap and process evidence stays outside that calculation.
   database image. The page count in the SQLite header must match the
   number of 4 KiB pages in the open file. Before returning rows or
   pruning, check every frame's canonical encoding, timestamp, lineage
-  and scope references. A host frame has at most one volume and one
-  crossing per device. Each crossing needs a matching volume, a loss
+  and scope references. A host frame holds up to 64 devices with one
+  volume and at most one crossing per device. Use G's first readable
+  target per device. Reserve a slot for each of the first 64 alerts,
+  then fill spare slots in target order. Preserve the order of both
+  lists. Report `volumes_capped` for omitted devices and also
+  `alerts_capped` for omitted crossings. The first marker requires
+  64 volumes. The second requires the first marker and 64 crossings.
+  Each crossing needs a matching volume, a loss
   above 2 GiB and an incident ID unique across the store. Check incoming
   IDs against all rows, including those about to expire. Validate stored
   and incoming losses before applying any retention limit. If the start
@@ -149,6 +156,11 @@ All host swap and process evidence stays outside that calculation.
   before state validation, capacity checks and locking. Check for
   cancellation before creating the lock file or changing timeline data.
   Open `lock` relative to the state directory used for the capacity check.
+  On Linux, compare the `statx` mount IDs of each open file, its
+  directory entry and the parent descriptor. Reject missing IDs and
+  crossings for the lock, database and journal. Apply the same check
+  to `timeline` unless it sits on another device. Even there, the
+  directory descriptor and its name must agree on mount ID.
   Verify that the directory still names the same single-link lock file
   before creating `timeline`. Check again after the journal sync and
   byte comparison, immediately before the overwrite. Repeat before
@@ -174,7 +186,15 @@ All host swap and process evidence stays outside that calculation.
   Only a unique declaration can receive a link. Reject a stored link
   if multiple task entries share that process identity. Two verified
   processes with writable handles to the same file leave its writer
-  unknown. Check the task file's type, owner, mode and single link on
+  unknown. A writable handle with a link count other than one rules
+  out a link for that inode, even if another handle showed one link.
+  If any identity check or descriptor scan fails, keep the verified
+  tasks and withhold all file links in that frame. Reject new frames
+  with links alongside `descriptor_gap` or `identity_unverified`.
+  Queries suppress such links in earlier frames.
+  Decode Darwin's `vst_dev` as signed 32-bit
+  before widening to match the walker's device and the volume reading.
+  Check the task file's type, owner, mode and single link on
   the open descriptor and again at the path after decoding. The path
   must still name the same inode with the same size and modification time.
 - Observation.scope uses up to eight slots, 2,048 entries, depth 16 and

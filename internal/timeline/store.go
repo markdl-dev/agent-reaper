@@ -86,8 +86,12 @@ func entries(dir *os.File, want ...string) bool {
 }
 
 type custody struct {
-	dir, db *os.File
+	root, dir, db *os.File
 	snapshot
+}
+
+func (h *custody) attachedDir() bool {
+	return sameDir(h.root) && state.PrivateSubdirAttached(h.root, h.dir)
 }
 
 func inspect(root *os.File, write bool) (*custody, error) {
@@ -95,14 +99,14 @@ func inspect(root *os.File, write bool) (*custody, error) {
 	if err != nil {
 		return nil, errStore
 	}
-	h := &custody{dir: dir}
+	h := &custody{root: root, dir: dir}
 	ok := false
 	defer func() {
 		if !ok {
 			h.close()
 		}
 	}()
-	if !sameDir(root) || !sameDir(dir) {
+	if !h.attachedDir() {
 		return nil, errStore
 	}
 	if write && entries(dir) {
@@ -153,7 +157,7 @@ func (h *custody) close() {
 }
 
 func (h *custody) unchanged(ctx context.Context) bool {
-	if ctx.Err() != nil || !sameDir(h.dir) {
+	if ctx.Err() != nil || !h.attachedDir() {
 		return false
 	}
 	if h.db == nil {
@@ -162,7 +166,7 @@ func (h *custody) unchanged(ctx context.Context) bool {
 	if !state.PrivateFileAttached(h.dir, h.db) {
 		return false
 	}
-	return matchesImage(ctx, h.db, h.data, h.info) && sameDir(h.dir) && state.PrivateFileAttached(h.dir, h.db)
+	return matchesImage(ctx, h.db, h.data, h.info) && h.attachedDir() && state.PrivateFileAttached(h.dir, h.db)
 }
 
 // Compare through the open descriptor. A matching inode and length
@@ -202,7 +206,7 @@ func (h *custody) commit(ctx context.Context, image []byte, held func() bool, sy
 	// Check the lock last. Both the byte comparison and the syncs can
 	// block long enough for another recorder to acquire a replacement.
 	attached := func() bool {
-		return sameDir(h.dir) && state.PrivateFileAttached(h.dir, h.db) && held()
+		return h.attachedDir() && state.PrivateFileAttached(h.dir, h.db) && held()
 	}
 	if h.db == nil {
 		if !held() {

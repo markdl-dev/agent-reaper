@@ -408,3 +408,65 @@ func TestCreateFlushesEveryNewLevel(t *testing.T) {
 		t.Fatalf("state mode %o, want 0700", got)
 	}
 }
+
+// Simulate a file bind without creating a mount. The real descriptor
+// and name agree on owner, mode, link count, device and inode throughout.
+func TestTimelineMountIsolation(t *testing.T) {
+	defer func() { lookupMount = mountID }()
+	for _, name := range []string{"events.db", "events.db-journal", "lock", "timeline"} {
+		t.Run(name, func(t *testing.T) {
+			parent := privateDir(t)
+			dir, err := os.Open(parent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer dir.Close()
+			path := filepath.Join(parent, name)
+			check := PrivateFileAttached
+			if name == "timeline" {
+				err = os.Mkdir(path, 0700)
+				check = PrivateSubdirAttached
+			} else {
+				err = os.WriteFile(path, []byte("other state"), 0600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			file, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			lookupMount = mountID
+			if !check(dir, file) {
+				t.Fatal("ordinary child refused")
+			}
+			for _, tc := range []struct {
+				opened, named uint64
+			}{{2, 2}, {2, 1}, {1, 2}} {
+				lookupMount = func(fd int, entry string, _ uint64) (uint64, error) {
+					if fd == int(dir.Fd()) && entry == "" {
+						return 1, nil
+					}
+					if entry == name {
+						return tc.named, nil
+					}
+					return tc.opened, nil
+				}
+				if check(dir, file) {
+					t.Fatalf("accepted crossing: %+v", tc)
+				}
+				if name == "lock" {
+					if lock, err := LockAt(t.Context(), dir); err == nil {
+						lock.Release()
+						t.Fatal("locked through a bind mount")
+					}
+				}
+			}
+			lookupMount = func(int, string, uint64) (uint64, error) { return 0, os.ErrPermission }
+			if check(dir, file) {
+				t.Fatal("accepted missing mount identity")
+			}
+		})
+	}
+}

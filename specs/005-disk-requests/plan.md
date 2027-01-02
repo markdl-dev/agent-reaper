@@ -143,7 +143,11 @@ frame summary. Add and drop slots between readings, including aliases.
 Reverse two conflicting readings at the same timestamp. Check a
 task file that loses privacy during the read and a valid database
 with mode 0644. Have two declared processes hold the same file open
-for writing and check the incident after readback.
+for writing and check the incident after readback. Fail a later
+descriptor lookup for each process in turn. Check device IDs on
+both sides of bit 31. Simulate file bind mounts with unchanged inode
+and link count. Query an alert on the 65th device and test a sample
+with 65 simultaneous crossings.
 Check current alert labels and sweep help when commands share an
 invalid argument. Test boot changes on both sides of a descriptor read,
 a missed observation, a failed alias and a closed output pipe.

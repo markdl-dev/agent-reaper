@@ -81,7 +81,7 @@ different sample at the same time after the first write leaves no line.
 ## Exercise H
 
 On macOS with the pinned modules cached, run
-`GOPROXY=off go test -race ./internal/{timeline,cli,hygiene} -run '^Test(Timeline|Loss)'`.
+`GOPROXY=off go test -race ./internal/{timeline,cli,hygiene,state} -run '^Test(Timeline|Loss)'`.
 Expect one controlled writable descriptor link and an unrelated file
 without that link. The volume drop and recovery clock are synthetic.
 `TestTimelineWatchQuery` checks the ID on the text alert and looks it
@@ -130,3 +130,11 @@ a moved file. Expect no disappearance or creation when the file returns.
 `samples` through bind mounts. Neither directory should yield a reading.
 `TestTimelineScopeGaps` omits the frame's summary marker. Expect partial
 coverage starting with the first reading that includes the gap.
+
+`TestTimelineMountIsolation` simulates a bind mount with the same
+device and inode. Expect the state checks to refuse the lock, database,
+journal and timeline directory. `TestTimelineCompetingWriters` drops
+a descriptor after the shared handle and varies the shared inode's
+link count. Neither writer should get the file. `TestTimelineVolumeCoverage`
+looks up an alert on device 65. Expect `volumes_capped` and a partial
+reading because the baseline omitted that device.

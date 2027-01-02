@@ -168,12 +168,16 @@ write access to growing files, what persisted and where observation failed.
   Validate all rows and their references before query or mutation.
   Reject a database whose declared page count disagrees with its size.
   Reject repeated file identities or volume devices within a frame and
-  crossings without a matching host reading. Require the FR-018 loss
+  crossings without a matching host reading. Keep up to 64 devices
+  per host frame. Give alerting devices priority and report any omitted
+  volumes or alerts. Preserve the full FR-018 output. Require the FR-018 loss
   threshold and a unique incident ID across stored frames. Check the
   reported loss against comparable endpoints before pruning. Refuse file
   changes in a frame marked `sample_gap`. Reject a frame if the sum of
   changed files' `after_bytes` in any slot exceeds that slot's allocation.
   Open the lock relative to the checked state directory descriptor.
+  Refuse file mount crossings at the lock, database and journal.
+  Reject same-device bind mounts of the timeline directory.
   Recheck the held lock before database writes, truncation and journal
   removal. Bind writes to checked descriptors. Verify the synced
   journal against the prior image before overwrite. Verify the synced
@@ -190,7 +194,9 @@ write access to growing files, what persisted and where observation failed.
   ambiguous writers unknown. If multiple declarations share a PID
   and start time, leave that process unlinked. If distinct declared
   processes hold writable descriptors for one inode, leave that file
-  unlinked. Require a regular task file owned by the current user with
+  unlinked. Withhold all writer links for a frame if any declaration
+  lacks verified identity or complete descriptor coverage.
+  Require a regular task file owned by the current user with
   mode 0600 and one link before and after reading it.
 - FR-023 Observe allocated bytes and changes in selected trees, including
   temporary and build worktrees. Exclude state and its `timeline` and

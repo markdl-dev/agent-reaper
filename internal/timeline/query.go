@@ -230,9 +230,23 @@ func Query(rows []Frame, id string) (Report, error) {
 		"recovery":          "observed available space change, no cause or closure",
 	}, Incidents: []Incident{}}
 	ids := make(map[string]bool)
+	copied := false
 	for i, f := range rows {
 		if !f.validWith(rows[:i], ids) || i > 0 && !f.At.After(rows[i-1].At) {
 			return Report{}, errStore
+		}
+		// Older frames can name a task despite an incomplete scan of a
+		// competing declaration. Suppress the link in both query views.
+		if f.unverifiedLinks() {
+			if !copied {
+				rows = slices.Clone(rows)
+				copied = true
+			}
+			rows[i].Changes = slices.Clone(f.Changes)
+			for j := range rows[i].Changes {
+				c := &rows[i].Changes[j]
+				c.Link, c.Writer = 0, "unknown"
+			}
 		}
 	}
 incidents:

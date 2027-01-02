@@ -735,3 +735,55 @@ func TestTimelineScopePairing(t *testing.T) {
 		})
 	}
 }
+
+func TestTimelineVolumeLimit(t *testing.T) {
+	at := time.Now().UTC()
+	s := monitor.Sample{Time: at, Boot: "fixture"}
+	var alerts []monitor.LossReport
+	for dev := uint64(1); dev <= 65; dev++ {
+		v := monitor.Filesystem{Key: digest(dev), Device: dev, Total: monitor.Num(8 << 30), Free: monitor.Num(1 << 30), Available: monitor.Num(1 << 30)}
+		s.Filesystems = append(s.Filesystems, v)
+		alerts = append(alerts, monitor.LossReport{ID: digest(dev), Device: dev, Start: at.Add(-time.Minute), Lost: 3 << 30})
+	}
+	exact := s
+	exact.Filesystems = exact.Filesystems[:64]
+	if f := NewFrame(exact, alerts[:64]); !f.valid() || len(f.Volumes) != 64 || len(f.Alerts) != 64 || len(f.Gaps) != 0 {
+		t.Fatal("lost exact fit", f.Gaps)
+	}
+	for _, tc := range []struct {
+		name   string
+		alerts []monitor.LossReport
+		last   uint64
+	}{
+		{"quiet", nil, 64},
+		{"late crossing", alerts[64:], 65},
+		{"all crossing", alerts, 64},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := NewFrame(s, tc.alerts)
+			if !f.valid() || len(f.Volumes) != 64 || len(f.Alerts) != min(64, len(tc.alerts)) ||
+				!slices.Contains(f.Gaps, "volumes_capped") || slices.Contains(f.Gaps, "alerts_capped") != (len(tc.alerts) > 64) {
+				t.Fatalf("volumes=%d alerts=%d gaps=%v", len(f.Volumes), len(f.Alerts), f.Gaps)
+			}
+			for i, v := range f.Volumes {
+				if i < 63 && v.Device != uint64(i+1) || i == 63 && v.Device != tc.last {
+					t.Fatalf("slot %d: device %d", i, v.Device)
+				}
+			}
+			store := Store{Dir: fixture(t)}
+			if got := store.Append(t.Context(), f); got != "recorded" {
+				t.Fatal(got)
+			}
+			rows, err := store.Read(t.Context())
+			if err != nil || len(rows) != 1 || !slices.Equal(rows[0].Gaps, f.Gaps) {
+				t.Fatal("readback", err)
+			}
+			if len(tc.alerts) > 0 {
+				report, err := Query(rows, digest(tc.last))
+				if err != nil || len(report.Incidents) != 1 || report.Incidents[0].Device != tc.last || !report.Incidents[0].Initial.Partial {
+					t.Fatal("missing incident or invented baseline", err)
+				}
+			}
+		})
+	}
+}

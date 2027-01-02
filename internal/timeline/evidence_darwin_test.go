@@ -3,6 +3,7 @@ package timeline
 import (
 	"bufio"
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -317,6 +318,42 @@ func TestTimelineWrite(t *testing.T) {
 	}
 }
 
+// A nil vnode disappears between the list and descriptor calls.
+func fixtureDescriptors(files map[int][]*unix.Stat_t) func(int, int, int, []byte) int {
+	order := binary.NativeEndian
+	return func(call, pid, fd int, buf []byte) int {
+		if call == 2 {
+			for i := range files[pid] {
+				order.PutUint32(buf[8*i:], uint32(5+i))
+				order.PutUint32(buf[8*i+4:], 1)
+			}
+			return 8 * len(files[pid])
+		}
+		st := files[pid][fd-5]
+		if st == nil {
+			return -1
+		}
+		order.PutUint32(buf, 2)
+		order.PutUint32(buf[24:], uint32(st.Dev))
+		order.PutUint16(buf[28:], unix.S_IFREG)
+		order.PutUint16(buf[30:], st.Nlink)
+		order.PutUint64(buf[32:], st.Ino)
+		return len(buf)
+	}
+}
+
+func TestTimelineDarwinDevice(t *testing.T) {
+	defer func() { procInfo = kernelProcInfo }()
+	for _, dev := range []int32{1<<31 - 1, -1 << 31, -1} {
+		st := unix.Stat_t{Dev: dev, Ino: 17, Nlink: 1}
+		procInfo = fixtureDescriptors(map[int][]*unix.Stat_t{42: {&st}})
+		ids, ok := writable(t.Context(), 42)
+		if !ok || len(ids) != 1 || !ids[hygiene.FileID{Device: uint64(st.Dev), Inode: st.Ino}] {
+			t.Errorf("device %d: %v", dev, ids)
+		}
+	}
+}
+
 func TestTimelineCompetingWriters(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -350,6 +387,40 @@ func TestTimelineCompetingWriters(t *testing.T) {
 	}
 	base := sample(4 << 30)
 	write()
+	baseline := tr
+	var st unix.Stat_t
+	if err := unix.Stat(dir+"/private-name", &st); err != nil {
+		t.Fatal(err)
+	}
+	for name, pid := range map[string]int{"first": first.PID, "second": second.PID} {
+		t.Run("descriptor_gap_"+name, func(t *testing.T) {
+			defer func() { procInfo = kernelProcInfo }()
+			tr = baseline
+			files := map[int][]*unix.Stat_t{first.PID: {&st}, second.PID: {&st}}
+			files[pid] = append(files[pid], nil)
+			procInfo = fixtureDescriptors(files)
+			f := sample(1 << 30)
+			if !f.valid() || !slices.Contains(f.Gaps, "descriptor_gap") || len(f.Changes) != 1 || f.Changes[0].Link != 0 || f.Changes[0].Writer != "unknown" {
+				t.Fatal("linked despite a disappearing descriptor", f)
+			}
+		})
+		t.Run("link_count_"+name, func(t *testing.T) {
+			defer func() { procInfo = kernelProcInfo }()
+			multi, other := st, st
+			multi.Nlink, other.Ino = 2, st.Ino+1
+			files := map[int][]*unix.Stat_t{first.PID: {&st, &other}, second.PID: {&st}}
+			files[pid][0] = &multi
+			procInfo = fixtureDescriptors(files)
+			f := frame(time.Now())
+			f.Boot = digest("fixture")
+			links := tr.links(t.Context(), &f)
+			if !slices.Contains(f.Gaps, "ambiguous") || links[hygiene.FileID{Device: uint64(st.Dev), Inode: st.Ino}] != 0 ||
+				links[hygiene.FileID{Device: uint64(other.Dev), Inode: other.Ino}] != 1 {
+				t.Fatal("link count changed between scans", links, f.Gaps)
+			}
+		})
+	}
+	tr = baseline
 	cross := sample(1 << 30)
 	cross.Alerts = []Crossing{{key, cross.Volumes[0].Device, base.At, 3 << 30}}
 	check := func(f Frame) {
@@ -382,6 +453,21 @@ func TestTimelineCompetingWriters(t *testing.T) {
 	refs := r.Incidents[0].Evidence
 	if len(refs) != 1 || refs[0].File != cross.Changes[0].File || refs[0].Task != "" || refs[0].ProcessToFile != "unknown" {
 		t.Fatal("incident attributed shared file", refs)
+	}
+	// Earlier builds could retain a link to the first task when the
+	// second task's descriptor or identity check failed.
+	rows[1].Tasks = rows[1].Tasks[:1]
+	rows[1].Changes[0].Link, rows[1].Changes[0].Writer = 1, "writable_descriptor"
+	for _, gap := range []string{"descriptor_gap", "identity_unverified"} {
+		rows[1].Gaps = []string{gap}
+		if got := s.Append(t.Context(), rows[1]); got != "invalid" {
+			t.Fatal("accepted new link across coverage gap", gap, got)
+		}
+		r, err := Query(rows, key)
+		if err != nil || r.Frames[1].Changes[0].Link != 0 || r.Frames[1].Changes[0].Writer != "unknown" ||
+			r.Incidents[0].Evidence[0].Task != "" || rows[1].Changes[0].Link != 1 {
+			t.Fatal("unsafe link or modified input", gap, err)
+		}
 	}
 }
 

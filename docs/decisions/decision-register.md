@@ -959,3 +959,27 @@ new alias cannot hide a coverage gap. Both checks use the existing
 bounded observations. Revisit the tie rule if the walker gains a
 reliable order for simultaneous readings. See the
 [review fixtures](../../specs/005-disk-requests/verification.md#h-review-of-9c2a23a-2027-01-02).
+
+A Linux file bind can expose another database with its original
+device, inode and single link. Compare the mount IDs of the open
+file, directory entry and parent for the state lock, database and
+journal. This adds three Linux metadata calls per attachment check.
+Commands that open the state lock now need `statx` mount IDs. Keep
+support for a dedicated timeline filesystem. Reject a same-device
+bind of the directory. Revisit that distinction if state gains a
+persistent identifier that can tie a separate volume to its lock.
+
+A failed vnode lookup can hide a second writer. Withhold links
+for the whole frame when any declaration lacks coverage. This can
+hide a valid match on an unrelated file. If the lookup succeeds
+and only the link count differs, the device and inode still tell us
+which file to exclude. Queries apply the coverage rule to older
+frames without changing stored bytes.
+
+Keep the existing limit of 64 devices per frame. Taking the first
+64 targets could drop the only alert. Reserve slots for alerts first
+and report both device and alert omissions. The rapid loss output
+keeps every ID. Revisit this limit if operators need more simultaneous
+incidents within the 32 KiB frame budget. These choices are part of
+the H proposal under review. See the
+[review fixtures](../../specs/005-disk-requests/verification.md#h-review-of-7e07d06-2027-01-02).

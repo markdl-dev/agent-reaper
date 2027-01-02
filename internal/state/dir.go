@@ -209,17 +209,43 @@ func PrivateSingleLink(info os.FileInfo) bool {
 }
 
 // PrivateFileAttached checks the open file and its directory entry.
-// Require a single link on the same device as the directory.
+// A bind mount can preserve device, inode and link count.
 func PrivateFileAttached(dir, f *os.File) bool {
 	info, err := f.Stat()
 	if err != nil || !PrivateSingleLink(info) {
 		return false
 	}
+	return attached(dir, f, info)
+}
+
+// PrivateSubdirAttached permits a separate filesystem for the timeline,
+// but rejects a same-device bind of another state's timeline directory.
+func PrivateSubdirAttached(dir, child *os.File) bool {
+	info, err := child.Stat()
+	return err == nil && checkPrivate(info, child.Name(), true) == nil && attached(dir, child, info)
+}
+
+var lookupMount = mountID
+
+func attached(dir, f *os.File, info os.FileInfo) bool {
 	st := info.Sys().(*syscall.Stat_t)
+	fd, name := int(dir.Fd()), filepath.Base(f.Name())
 	var entry, parent unix.Stat_t
-	if unix.Fstat(int(dir.Fd()), &parent) != nil || parent.Dev != st.Dev {
+	if unix.Fstat(fd, &parent) != nil || unix.Fstatat(fd, name, &entry, unix.AT_SYMLINK_NOFOLLOW) != nil ||
+		entry.Dev != st.Dev || entry.Ino != st.Ino || !info.IsDir() && (parent.Dev != st.Dev || entry.Nlink != 1) {
 		return false
 	}
-	return unix.Fstatat(int(dir.Fd()), filepath.Base(f.Name()), &entry, unix.AT_SYMLINK_NOFOLLOW) == nil &&
-		entry.Dev == st.Dev && entry.Ino == st.Ino && entry.Nlink == 1
+	opened, err := lookupMount(int(f.Fd()), "", uint64(st.Dev))
+	if err != nil {
+		return false
+	}
+	named, err := lookupMount(fd, name, uint64(entry.Dev))
+	if err != nil || opened != named {
+		return false
+	}
+	if parent.Dev != st.Dev {
+		return true // Only a directory can be on a separate filesystem.
+	}
+	base, err := lookupMount(fd, "", uint64(parent.Dev))
+	return err == nil && opened == base
 }

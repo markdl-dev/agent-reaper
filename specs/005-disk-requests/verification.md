@@ -654,3 +654,51 @@ The task file can still change after the final lookup. No Linux
 runtime, real mount or live host collector tests ran. T031 still
 needs the full race suite. Fresh independent review, exact-head CI,
 amendment approval and aggregate D acceptance remain open.
+
+## H review of 7e07d06, 2027-01-02
+
+Before the fixes, a failed vnode lookup after a shared writable
+handle gave the other writer a link. A change in link count between
+the two scans had the same effect. Both failures reproduced in
+either scan order. Device IDs with bit 31 set differed between
+the descriptor and the walker. With 65 readable devices, even a
+quiet sample produced an invalid host frame.
+
+The following cases passed three consecutive race runs on the
+working tree.
+
+```sh
+go test -race -count=3 ./internal/{state,timeline,cli} -run '^TestTimeline(MountIsolation|CompetingWriters|DarwinDevice|VolumeCoverage|VolumeLimit)$'
+```
+
+- `TestTimelineMountIsolation` used private files and directories.
+  It varied only the mount ID on the open descriptor, the name or
+  both. The checks refused each crossing and missing mount evidence.
+  The lock attempt failed too.
+- `TestTimelineCompetingWriters` checked two macOS fixture processes.
+  A missing descriptor left the frame unlinked. A changed link count
+  blocked the shared inode and kept the other file's link. Queries
+  hid older links across descriptor and identity gaps and left the
+  input unchanged. New appends refused those links.
+- `TestTimelineDarwinDevice` matched the walker's device conversion
+  for 0x7fffffff, 0x80000000 and 0xffffffff.
+- `TestTimelineVolumeCoverage` recorded two watch samples with 65
+  synthetic devices. The text query found the alert on device 65
+  and reported `volumes_capped`. `TestTimelineVolumeLimit` checked
+  an exact fit, no alerts, one late alert and 65 simultaneous alerts.
+  In the last case the first 64 IDs survived with `alerts_capped`.
+  The missing baseline left allocation coverage partial.
+
+The focused H and G race commands above passed, including lint,
+recorder, sweep, review and state lock checks. Formatting,
+`git diff --check`, vet, Staticcheck v0.7.0 and `make cross` passed.
+The state, timeline, hygiene and CLI tests compiled for linux/amd64.
+The runs used Go 1.25.7 on darwin/arm64, the task directory and its
+build cache, `GOTOOLCHAIN=local`, `GOPROXY=off`, `GOMAXPROCS=2` and
+`GOFLAGS="-p=2 -mod=readonly"`.
+
+Mount IDs were simulated. No Linux runtime, real mount or live host
+collector tests ran. A separate filesystem for `timeline` still needs
+to be dedicated to one state directory. T031 needs the full race suite.
+Fresh independent review, exact-head CI, amendment approval and
+aggregate D acceptance remain open.

@@ -269,8 +269,9 @@ Matching complete endpoints still supply the signed change and estimate.
 
 Each optional `[[monitor.loss]]` requires a `path` (absolute or starting
 with `~/`, no parent traversal) and a `kind` of `directory`, `cache`, `build`,
-`emulator`, `project`, `agent`, `temp` or `worktree`. Supply at most eight. Watch returns results
-in policy order after host collection, before waiting for the health probe.
+`emulator`, `project`, `agent`, `temp` or `worktree`. Supply at most eight.
+Watch starts eligible walks concurrently after host collection and returns
+the results in policy order before waiting for the health probe.
 The probe has its own timeout. All scopes share 2,048 entries and at most
 250 ms of remaining sample time. The walker stops at depth 16 and reads
 no file contents. Scope gaps identify why a measurement is missing.
@@ -344,10 +345,22 @@ check, or pass completion for disappearance.
 Task `descriptor_at` records when the descriptor read finished. Watch
 checks the boot ID and lineage on both sides of the read. A missing
 or changed boot ID leaves the task unverified (`identity_unverified`).
+If any declaration fails identity checks or any descriptor scan is
+incomplete (`descriptor_gap`), the entire frame has unknown writers.
+This includes a vnode lookup that fails after watch finds a match.
+Queries omit the links in both frames and incident references, even
+for earlier recordings with either gap.
 A task that started after the file observation gets no link. Watch reports
 `timing_unverified` for a match that fails this check.
 
 Watch includes `timeline.status`, a change count and optional gaps.
+Each host frame keeps at most 64 readable devices after combining
+aliases. `volumes_capped` means watch omitted devices. It keeps the
+devices for the first 64 alerts, then fills remaining slots in target
+order. `alerts_capped` means additional IDs appear only in the rapid
+loss output and history. Watch includes each applicable marker in
+`timeline.gaps` and the recorded frame. A frame over 32 KiB gives `frame_limit` and
+stores no IDs for that sample.
 `timeline.recovered_scopes` lists each resumed slot once at the next
 host sample. A worktree with only protected entries excluded can
 recover here while its ordinary rapid loss scope stays incomplete.
@@ -365,7 +378,13 @@ When both endpoints identify the same boot, device and volume, reads
 and appends reject a `lost_bytes` value that differs from the drop in
 `available_bytes`. A missing baseline leaves the incident partial.
 Timeline failures leave the history append result intact. Host samples
-carry the G claim when available.
+carry the retained G claims.
+
+Linux checks mount IDs for the lock,
+database and journal against their parent directories. A file mount
+crossing or missing mount ID stops the operation. The timeline directory
+can use another filesystem. A same-device bind there fails the check.
+
 A file-only observation can record intermediate changes, task arrivals
 and exits, and changes in coverage. Query returns
 `confidence`, `frames`, `incidents` and `truncated`. Frame task references

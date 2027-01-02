@@ -243,6 +243,8 @@ func TestTimelineRefusesInconsistentEvidence(t *testing.T) {
 		"below loss limit":     func(f *Frame) { f.Alerts[0].Lost = 1 },
 		"overflowing loss":     func(f *Frame) { f.Alerts[0].Lost = math.MaxUint64 },
 		"volume alongside gap": func(f *Frame) { f.Gaps = []string{"volume_gap"} },
+		"false volume cap":     func(f *Frame) { f.Gaps = []string{"volumes_capped"} },
+		"false alert cap":      func(f *Frame) { f.Gaps = []string{"alerts_capped"} },
 		"tasks without source": func(f *Frame) { f.Gaps = []string{"no_task_source"} },
 		"unavailable tasks":    func(f *Frame) { f.Gaps = []string{"task_unavailable"} },
 		"unexpected scopes":    func(f *Frame) { f.Gaps = []string{"no_scopes"} },

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -157,6 +158,48 @@ func TestTimelineWatchQuery(t *testing.T) {
 			}
 			out, _ := json.Marshal(x)
 			t.Log(string(out))
+		}
+	}
+}
+
+func TestTimelineVolumeCoverage(t *testing.T) {
+	sd, err := state.Open(sweepFixture(t)+"/state", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Add(-2 * time.Minute)
+	previewSources(t, now)
+	c := monitor.HostCollector{Src: newSources(), Budget: time.Second}
+	for i := 1; i <= 65; i++ {
+		key := strconv.Itoa(i)
+		c.Filesystems = append(c.Filesystems, monitor.FSTarget{Key: key, Path: key})
+	}
+	p := policy.Default()
+	rec := monitor.Recorder{Dir: sd, Params: monitor.Params(p), Interval: time.Minute, Retention: 24 * time.Hour, Cap: 64 << 20, Window: monitor.HistoryWindow(p)}
+	var sampler lossSampler
+	sampler.configure(sd, "", fixtureBootID)
+	for i := range 2 {
+		c.Src.Now = func() time.Time { return now.Add(time.Duration(i) * time.Minute) }
+		c.Src.Statfs = func(path string) (monitor.FSInfo, error) {
+			dev, err := strconv.ParseUint(path, 10, 64)
+			avail := uint64(8 << 30)
+			if dev == 65 && i == 1 {
+				avail -= 3 << 30
+			}
+			return monitor.FSInfo{Dev: dev, Avail: avail, Free: avail, Total: 10 << 30}, err
+		}
+		v := watchOnce(t.Context(), p, &c, &rec, sd, time.Minute, nil, &sampler)
+		if !v.Recorded || len(v.Sample.Filesystems) != 65 || v.Timeline.Status != "recorded" ||
+			!slices.Contains(v.Timeline.Gaps, "volumes_capped") || len(v.LossAlerts) != i {
+			t.Fatal(v.RecordReason, v.Timeline, len(v.LossAlerts))
+		}
+		if i == 1 {
+			var b bytes.Buffer
+			id := v.LossAlerts[0].ID
+			if Main([]string{"timeline", "--incident", id, "--state-dir", sd.Path}, &b, &b) != 0 ||
+				!strings.Contains(b.String(), "incident "+id+" device 65") || !strings.Contains(b.String(), "volumes_capped") {
+				t.Fatal(b.String())
+			}
 		}
 	}
 }

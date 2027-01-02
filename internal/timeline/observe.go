@@ -171,6 +171,7 @@ func (t *Tracker) links(ctx context.Context, f *Frame) map[hygiene.FileID]int {
 	links := map[hygiene.FileID]int{}
 	for _, task := range tasks {
 		if ctx.Err() != nil {
+			f.gap("descriptor_gap")
 			break
 		}
 		if !t.SameBoot(f) {
@@ -193,14 +194,23 @@ func (t *Tracker) links(ctx context.Context, f *Frame) map[hygiene.FileID]int {
 			continue
 		}
 		f.Tasks = append(f.Tasks, Evidence{Task: task, Lineage: before, DescriptorAt: descriptorAt})
-		for _, id := range ids {
-			if old, seen := links[id]; claims[task.Process] > 1 || seen && old != len(f.Tasks) {
-				links[id] = 0
+		for id, single := range ids {
+			_, seen := links[id]
+			if seen {
 				f.gap("ambiguous")
-			} else {
+			}
+			if !seen && single && claims[task.Process] == 1 {
 				links[id] = len(f.Tasks)
+			} else {
+				links[id] = 0
 			}
 		}
+	}
+	// Even a single failed vnode lookup could hide another writer.
+	// Keep verified task identities, but require coverage of every
+	// declaration before assigning a file to any one of them.
+	if f.writerGap() {
+		return nil
 	}
 	return links
 }
@@ -376,7 +386,29 @@ func NewFrame(s monitor.Sample, alerts []monitor.LossReport) Frame {
 	if s.Boot != "" {
 		f.Boot = digest(s.Boot)
 	}
-	for _, v := range monitor.LossReadings(s) {
+	readings := monitor.LossReadings(s)
+	var reserved map[uint64]bool
+	if len(readings) > maxVolumes {
+		f.gap("volumes_capped")
+		if len(alerts) > maxVolumes {
+			alerts = alerts[:maxVolumes]
+			f.gap("alerts_capped")
+		}
+		// Reserve a reading for each retained crossing. Fill the other
+		// slots in target order, without changing G's alert list.
+		reserved = make(map[uint64]bool, len(alerts))
+		for _, a := range alerts {
+			reserved[a.Device] = true
+		}
+	}
+	spare := maxVolumes - len(reserved)
+	for _, v := range readings {
+		if !reserved[v.Device] {
+			if spare == 0 {
+				continue
+			}
+			spare--
+		}
 		available := uint64(v.Available.Num)
 		if v.ExactAvailable != 0 {
 			available = uint64(v.ExactAvailable)

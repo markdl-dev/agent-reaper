@@ -378,6 +378,14 @@ Use the same `--state-dir` as watch. Queries never create it
 and have two seconds to read and print the report. A closed output
 pipe gives exit 1. Ordinary watch never opens the timeline.
 
+Each host frame keeps up to 64 devices. If more are readable, watch
+reports `volumes_capped` in `timeline.gaps`. It reserves space for
+devices with rapid loss alerts and fills the rest in target order.
+If more than 64 devices alert at once, watch still shows every alert.
+Only the first 64 IDs are queryable for that sample. Watch reports
+`alerts_capped` when it omits IDs. A device missing at the start of
+the window has no allocation baseline for that incident.
+
 At the crossing and again after 5 and 15 minutes, compare allocated
 bytes with the start of the loss window. Retained growth is the positive
 difference still present. Temporary growth is the rest of the observed
@@ -462,10 +470,15 @@ root. Register the actual writer once. If two entries claim the same
 PID and start time, watch reports `ambiguous` and leaves that process
 unlinked, even if it closes the file between checks. If two declared
 processes both hold the same file open for writing, watch reports
-`ambiguous` and leaves that file unlinked.
+`ambiguous` and leaves that file unlinked. This holds even if the
+file gains a hard link between scans.
 
 Watch checks the boot ID, process and any declared lineage before and
-after reading the descriptors. A process that started after the file
+after reading the descriptors. If any declaration fails those checks
+(`identity_unverified`) or a descriptor scan falls short (`descriptor_gap`),
+watch leaves every file in that frame unlinked. A missing handle could
+belong to a second writer. Queries also hide links in older frames with
+either gap. A process that started after the file
 observation gets no link, even if it has the file open when watch checks.
 A writable handle on the same device and inode shows access. It cannot prove who
 issued the write. Missing or conflicting evidence leaves the writer
@@ -479,7 +492,8 @@ The extra store is `<state>/timeline/events.db`. The binary includes
 SQLite. The 1.5-second append budget includes state checks and locking.
 Watch checks every stored frame before pruning observations older
 than 24 hours. It keeps up to 4,096 frames or 3 MiB of payload,
-whichever fits. Allow 8 MiB for the database and another 8 MiB for
+whichever fits. A frame over 32 KiB is skipped (`frame_limit`).
+Allow 8 MiB for the database and another 8 MiB for
 a temporary copy of the previous image. SQLite has a 32 MiB heap limit.
 Go also holds the file images and decoded frames in memory.
 
@@ -487,6 +501,13 @@ Watch requires at least 64 MiB available on both the state and timeline
 filesystems. It checks both again after building the new image. If
 either falls short, watch skips the write and retries on later samples.
 Check the `timeline` field for failures and coverage gaps.
+
+On Linux, the state lock, database and journal must each share their
+parent directory's mount. Watch and queries refuse a same-device bind
+mount at the `timeline` directory. If you mount a separate filesystem
+there, dedicate it to one state directory. Two state locks cannot
+coordinate writes to a shared database. Linux needs `statx` mount IDs
+for these checks, including when other commands open the state lock.
 
 Watch reads back the synced journal before overwriting the database.
 It checks both files byte for byte before removing the journal and

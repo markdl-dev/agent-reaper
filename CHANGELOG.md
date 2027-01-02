@@ -9,11 +9,14 @@ uses Git metadata for its version. The alpha entry covers source only.
   `alert_id` printed by watch to `timeline --incident` for allocation
   changes and readings after 5 and 15 minutes. On macOS, `timeline-task`
   lets a cooperating launcher supply task context for writable descriptor
-  checks.
+  checks. A gap in any declared writer's scan leaves the frame unlinked.
+  Each host frame keeps up to 64 devices, prioritizes rapid loss alerts
+  and reports omitted devices and alerts.
 - A timed-out directory can recover independently. Watch accepts
   `temp` and `worktree` scope labels and preserves v1 history compatibility.
 - The binary includes SQLite for the optional timeline. Watch validates
-  existing frames before pruning and refuses damaged state.
+  existing frames before pruning and refuses damaged state. Linux uses
+  `statx` mount IDs to check the state lock and timeline files.
 
 ## 0.1.0-alpha.7 - 2027-01-02
 
