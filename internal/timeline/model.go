@@ -157,8 +157,14 @@ func (f Frame) valid() bool {
 			return false
 		}
 	}
+	// File already includes the device and inode, independent of slot.
+	files := map[string]bool{}
 	for _, c := range f.Changes {
-		if c.ObservedAt.IsZero() || !opaque.MatchString(c.File) || c.Device == 0 || devices[c.Slot] != c.Device || c.Before < 0 || c.After < 0 || c.Delta != c.After-c.Before || c.Link < 0 || c.Link > len(f.Tasks) {
+		if files[c.File] || !opaque.MatchString(c.File) || c.Device == 0 || devices[c.Slot] != c.Device {
+			return false
+		}
+		files[c.File] = true
+		if c.ObservedAt.IsZero() || c.Before < 0 || c.After < 0 || c.Delta == 0 || c.Delta != c.After-c.Before || c.Link < 0 || c.Link > len(f.Tasks) {
 			return false
 		}
 		if c.Link > 0 && (c.After == 0 || !f.Tasks[c.Link-1].compatible(c.ObservedAt)) {

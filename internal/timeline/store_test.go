@@ -244,6 +244,25 @@ func TestTimelineRefusesInconsistentEvidence(t *testing.T) {
 		"unmeasured slot": func(f *Frame) { f.Scopes[0] = Scope{Slot: 1, Kind: "temp", Gap: "timeout"} },
 		"duplicate slot":  func(f *Frame) { f.Scopes = append(f.Scopes, f.Scopes[0]) },
 		"wrong device":    func(f *Frame) { f.Changes[0].Device++ },
+		"duplicate file": func(f *Frame) {
+			f.Changes = append(f.Changes, f.Changes[0])
+		},
+		"conflicting links across slots": func(f *Frame) {
+			other := f.Tasks[0]
+			other.Task.Task = digest(2)
+			other.PID++
+			other.Lineage = []Process{other.Process, *other.Root}
+			f.Tasks = append(f.Tasks, other)
+			scope, change := f.Scopes[0], f.Changes[0]
+			scope.Slot, scope.ID = 2, digest(2)
+			change.Slot, change.Link = 2, 2
+			f.Scopes = append(f.Scopes, scope)
+			f.Changes = append(f.Changes, change)
+		},
+		"unchanged allocation": func(f *Frame) {
+			f.Changes[0].Before = f.Changes[0].After
+			f.Changes[0].Delta = 0
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := Store{Dir: fixture(t)}
@@ -266,7 +285,7 @@ func TestTimelineRefusesInconsistentEvidence(t *testing.T) {
 				t.Fatal(err)
 			}
 			alterFixture(t, s.Dir.Path+"/timeline/events.db", "UPDATE events SET payload=?", raw)
-			checkDamagedRow(t, s, f.At)
+			checkDamagedDatabase(t, s, f.At)
 			if _, err := Query([]Frame{f}, ""); err == nil {
 				t.Fatal("query accepted invalid frame")
 			}
@@ -276,6 +295,24 @@ func TestTimelineRefusesInconsistentEvidence(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTimelineRefusesExtraPage(t *testing.T) {
+	s := Store{Dir: fixture(t)}
+	now := time.Now()
+	if got := s.Append(t.Context(), frame(now)); got != "recorded" {
+		t.Fatal(got)
+	}
+	p := s.Dir.Path + "/timeline/events.db"
+	db, err := os.OpenFile(p, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Write(bytes.Repeat([]byte{0xab}, 4096))
+	if closeErr := db.Close(); err != nil || closeErr != nil {
+		t.Fatal(err, closeErr)
+	}
+	checkDamagedDatabase(t, s, now)
 }
 
 func TestTimelineRefusesDamagedRows(t *testing.T) {
@@ -295,23 +332,26 @@ func TestTimelineRefusesDamagedRows(t *testing.T) {
 			}
 			p := s.Dir.Path + "/timeline/events.db"
 			alterFixture(t, p, query)
-			checkDamagedRow(t, s, now)
+			checkDamagedDatabase(t, s, now)
 		})
 	}
 }
 
-func checkDamagedRow(t *testing.T, s Store, now time.Time) {
+func checkDamagedDatabase(t *testing.T, s Store, now time.Time) {
 	t.Helper()
 	p := s.Dir.Path + "/timeline/events.db"
 	before, err := os.ReadFile(p)
 	if err != nil || len(before) > maxDB {
 		t.Fatal("bad fixture", err)
 	}
-	if got := s.Append(t.Context(), frame(now.Add(25*time.Hour))); got == "recorded" {
-		t.Fatal("pruned damaged record")
-	}
 	if _, err := s.Read(t.Context()); err == nil {
-		t.Fatal("read damaged record")
+		t.Error("read damaged database")
+	}
+	if got := s.Append(t.Context(), frame(now.Add(25*time.Hour))); got == "recorded" {
+		t.Error("pruned damaged database")
+	}
+	if names, err := os.ReadDir(filepath.Dir(p)); err != nil || len(names) != 1 {
+		t.Fatal("unexpected sidecar", names, err)
 	}
 	if after, err := os.ReadFile(p); err != nil || !bytes.Equal(before, after) {
 		t.Fatal("changed damaged database")
@@ -326,6 +366,82 @@ func TestTimelineHeapLimit(t *testing.T) {
 	var se *sqlite.Error
 	if !errors.As(err, &se) || se.Code() != lib.SQLITE_NOMEM {
 		t.Fatalf("expected SQLITE_NOMEM, got %v", err)
+	}
+}
+
+func TestTimelineLockIsolation(t *testing.T) {
+	for _, name := range []string{"symlink", "replacement"} {
+		t.Run(name, func(t *testing.T) {
+			s := Store{Dir: fixture(t)}
+			root, other := s.Dir.Path, fixture(t).Path
+			s.space = func(*os.File) bool {
+				if err := os.Rename(root, root+"-original"); err != nil {
+					t.Fatal(err)
+				}
+				replace := os.Rename
+				if name == "symlink" {
+					replace = os.Symlink
+				}
+				if err := replace(other, root); err != nil {
+					t.Fatal(err)
+				}
+				return true
+			}
+			if got := s.Append(t.Context(), frame(time.Now())); got != "unsafe_state" {
+				t.Errorf("append returned %q", got)
+			}
+			for _, p := range []string{root, root + "-original"} {
+				if entries, err := os.ReadDir(p); err != nil || len(entries) != 0 {
+					t.Fatalf("unexpected state in %s: %v %v", p, entries, err)
+				}
+			}
+		})
+	}
+}
+
+func TestTimelineHardlinkedLock(t *testing.T) {
+	s := Store{Dir: fixture(t)}
+	victim := fixture(t).Path + "/victim"
+	if err := os.WriteFile(victim, []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(victim, s.Dir.Path+"/lock"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Append(t.Context(), frame(time.Now())); got != "unsafe_state" {
+		t.Fatal(got)
+	}
+	if data, err := os.ReadFile(victim); err != nil || string(data) != "private" {
+		t.Fatal("changed neighbor", err)
+	}
+	if _, err := os.Lstat(s.Dir.Path + "/timeline"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("created directory with unsafe lock", err)
+	}
+}
+
+func TestTimelineDetachedLock(t *testing.T) {
+	s := Store{Dir: fixture(t)}
+	now := time.Now()
+	if got := s.Append(t.Context(), frame(now)); got != "recorded" {
+		t.Fatal(got)
+	}
+	// Detach the lock during the final capacity check.
+	ready := false
+	s.beforeCommit = func() { ready = true }
+	s.space = func(*os.File) bool {
+		if ready {
+			if err := os.Rename(s.Dir.Path+"/lock", s.Dir.Path+"/moved"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return true
+	}
+	if got := s.Append(t.Context(), frame(now.Add(25*time.Hour))); got != "unsafe_state" {
+		t.Fatal(got)
+	}
+	rows, err := s.Read(t.Context())
+	if err != nil || len(rows) != 1 || !rows[0].At.Equal(now) {
+		t.Fatal("lost expired row", rows, err)
 	}
 }
 

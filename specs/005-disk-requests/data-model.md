@@ -125,9 +125,11 @@ All host swap and process evidence stays outside that calculation.
 
 - Timeline.bounds allows an 8 MiB SQLite database with 4 KiB pages and
   one temporary journal of up to 8 MiB. The journal contains the previous
-  database image. Before returning rows or pruning, check every frame's
-  canonical encoding, timestamp, lineage and scope references. A host
-  frame has at most one volume and one crossing per device. Each crossing
+  database image. The page count in the SQLite header must match the
+  number of 4 KiB pages in the open file. Before returning rows or
+  pruning, check every frame's canonical encoding, timestamp, lineage
+  and scope references. A host frame has at most one volume and one
+  crossing per device. Each crossing
   needs a matching volume and a unique incident ID within the frame.
   File-only frames carry neither volumes nor crossings. Keep at most
   24 hours, 4,096 frames and 3 MiB of payload.
@@ -135,6 +137,9 @@ All host swap and process evidence stays outside that calculation.
   before reading the snapshot. The 1.5-second append budget starts
   before state validation, capacity checks and locking. Check for
   cancellation before creating the lock file or changing timeline data.
+  Open `lock` relative to the state directory used for the capacity check.
+  Verify that the directory still names the same single-link lock file
+  before creating `timeline` and before committing.
   Allow 2 seconds per query including state lookup, reads, the final byte
   comparison and output. Require at least 64 MiB available on the state
   and timeline filesystems. Refuse any other file, schema or link.
@@ -150,15 +155,20 @@ All host swap and process evidence stays outside that calculation.
   250 ms per host pass. Only one walk may run per slot. Count allocated
   bytes once per device and inode. A missed observation resets the file
   baseline. A gap cannot prove disappearance.
-  Each slot appears at most once per frame. A file change requires a
-  measured slot on the same device in that frame. Persist changes to
+  Each slot appears at most once per frame. Each file ID can have one
+  nonzero allocation change per frame across all slots. Prefer a slot
+  that saw the inode on both passes. Otherwise pair the previous sighting
+  with the destination in another comparable slot. Use the latest
+  observation to break ties. A file change requires a measured slot on
+  the same device in that frame. Persist changes to
   each slot's identity, availability and gap reason. Track recovery of
   protected subsets separately from recovery of full measurements.
   Check the private state directory's device and inode before and after
   each walk. Discard a walk across a replacement. Include the excluded
   directory's identity in the stamp of each root that skipped it. History v1
   uses `directory` for `temp` and `worktree` and includes the kind in
-  their stamps. The timeline retains the original kind.
+  their stamps. The timeline and current alert details retain the
+  configured kind. Earlier gaps use the kind saved in history.
 - Incident.window uses G start and crossing frames. Pair readings on the
   same boot and volume. Check for gaps over two minutes between host
   samples throughout the window, even after 64 references. File-only

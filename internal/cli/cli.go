@@ -524,14 +524,14 @@ type cliDiagnostics struct {
 // only on failure so a flag value never redirects a valid command.
 func (u cliDiagnostics) usageError(diagnostic func()) int {
 	for _, arg := range u.args {
-		if arg == "timeline" || arg == "timeline-task" || arg == "--timeline" || strings.HasPrefix(arg, "--task-file") || strings.HasPrefix(arg, "--incident") {
-			fmt.Fprintln(u.stderr, "agent-reaper: invalid timeline arguments. See --help.")
-			return ExitUsage
+		if arg == "disk-sweep" || (strings.HasPrefix(arg, "-") && strings.HasSuffix(arg, "=disk-sweep")) {
+			return runSweep(nil, os.Stdin, u.stdout, u.stderr)
 		}
 	}
 	for _, arg := range u.args {
-		if arg == "disk-sweep" || (strings.HasPrefix(arg, "-") && strings.HasSuffix(arg, "=disk-sweep")) {
-			return runSweep(nil, os.Stdin, u.stdout, u.stderr)
+		if arg == "timeline" || arg == "timeline-task" || arg == "--timeline" || strings.HasPrefix(arg, "--task-file") || strings.HasPrefix(arg, "--incident") {
+			fmt.Fprintln(u.stderr, "agent-reaper: invalid timeline arguments. See --help.")
+			return ExitUsage
 		}
 	}
 	diagnostic()

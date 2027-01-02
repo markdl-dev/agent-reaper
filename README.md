@@ -382,9 +382,13 @@ At the crossing and again after 5 and 15 minutes, compare allocated
 bytes with the start of the loss window. Retained growth is the positive
 difference still present. Temporary growth is the rest of the observed
 rise to peak. A temporary file can come and go between polls. A negative
-file delta may also mean the file moved out of scope. The signed available
-space change uses the crossing as its baseline. A missing comparable
-reading shows as unknown. If host readings are more than two minutes
+file delta may also mean the file moved out of scope. If a file moves
+between two watched directories and grows from 4 KiB to 12 KiB, watch
+reports 8 KiB of growth when both walks are comparable. A move alone
+adds no file change.
+
+The signed change in available space uses the crossing as its baseline.
+A missing comparable reading shows as unknown. If host readings are more than two minutes
 apart before the crossing, the allocation figures are partial and the
 incident has no file links. File samples alone cannot fill that gap.
 If several slots point to the same root, the report uses the first
@@ -408,8 +412,9 @@ alone. If watch loses the boot ID or the recorder is still busy,
 the next recorded frame reports `sample_gap`. Watch starts a new
 file baseline and reports no disappearances across the gap.
 
-The timeline keeps the `temp` and `worktree` labels. Monitoring history
-records both as `directory` with distinct identity stamps. To revert to
+The timeline and current alert details keep the `temp` and `worktree`
+labels, even for a timeout. Monitoring history records both as
+`directory` with distinct identity stamps. To revert to
 a build that predates the timeline, remove the new policy entries or
 change their kinds to `directory`. Leave the history files in place.
 
@@ -455,9 +460,10 @@ Go also holds the file images and decoded frames in memory.
 Recording stops below 64 MiB available on either the state or timeline
 filesystem. Watch retries on later samples. Check the `timeline` field
 for failures and coverage gaps. Unsafe permissions, damaged records or
-a leftover journal require operator review. Watch never repairs or
-migrates the database.
-Legacy history and audit retain their own formats and limits.
+a leftover journal require operator review. Reads and writes stop if
+the database length disagrees with its page count or a frame reports
+two changes for the same file. Watch never repairs or migrates the
+database. Legacy history and audit retain their own formats and limits.
 
 ### Growth targets
 

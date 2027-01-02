@@ -141,6 +141,60 @@ func TestLockRefusesSymlink(t *testing.T) {
 	}
 }
 
+func TestLockAtUsesOpenDirectory(t *testing.T) {
+	path := privateDir(t)
+	dir, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	if err := os.Rename(path, path+"-original"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := LockAt(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	original, err := Open(path+"-original", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held, err := original.LockHeld(); err != nil || !held {
+		t.Fatal("original directory unlocked", err)
+	}
+	if entries, err := os.ReadDir(path); err != nil || len(entries) != 0 {
+		t.Fatal("locked replacement directory", entries, err)
+	}
+}
+
+func TestLockRefusesReplacedDirectory(t *testing.T) {
+	sd, err := Open(privateDir(t), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := privateDir(t)
+	if err := os.Rename(sd.Path, sd.Path+"-original"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, sd.Path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sd.LockHeld(); err == nil {
+		t.Error("probed through replacement symlink")
+	}
+	if lock, err := sd.Lock(); err == nil {
+		_ = lock.Release()
+		t.Error("acquired lock through replacement symlink")
+	}
+	if entries, err := os.ReadDir(other); err != nil || len(entries) != 0 {
+		t.Fatal("modified neighboring directory", entries, err)
+	}
+}
+
 func TestWriteFileAtomic(t *testing.T) {
 	sd, err := Open(privateDir(t), false)
 	if err != nil {

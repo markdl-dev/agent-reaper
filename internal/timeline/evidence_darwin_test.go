@@ -320,6 +320,56 @@ func TestTimelineDeclaration(t *testing.T) {
 	}
 }
 
+func TestTimelineMovedWriter(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{dir + "/child", dir + "/sibling"} {
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := dir + "/child/private-name"
+	if err := os.WriteFile(source, bytes.Repeat([]byte("a"), 4096), 0600); err != nil {
+		t.Fatal(err)
+	}
+	id, root, write, _ := writer(t, dir+"/child")
+	key := digest("moving")
+	task := Task{Trigger: key, Task: key, Session: key, Actor: key, Project: key, Process: id, Root: &root}
+	data, _ := json.Marshal([]Task{task})
+	tr := Tracker{Source: t.TempDir() + "/tasks", BootID: func() string { return "fixture" }}
+	if err := os.WriteFile(tr.Source, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	sample := func() Frame {
+		f := frame(time.Now())
+		f.Boot = digest("fixture")
+		var p Pass
+		for _, path := range []string{dir + "/child", dir} {
+			inv, files := hygiene.WatchInventory(t.Context(), path, 256, nil, true)
+			p.Scopes = append(p.Scopes, inv.LossScope(policy.LossTarget{Kind: "build", Path: path}))
+			p.Files = append(p.Files, files)
+		}
+		p.Finished = time.Now().UTC()
+		tr.Observe(t.Context(), &f, p)
+		return f
+	}
+	sample()
+	if err := os.Rename(source, dir+"/sibling/moved"); err != nil {
+		t.Fatal(err)
+	}
+	write()
+	f := sample()
+	if !f.valid() || len(f.Changes) != 1 {
+		t.Fatal(f)
+	}
+	c := f.Changes[0]
+	if c.Slot != 2 || c.Before == 0 || c.Delta <= 0 || c.Link != 1 || c.Writer != "writable_descriptor" {
+		t.Fatal(c)
+	}
+}
+
 func TestTimelineLateOpener(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

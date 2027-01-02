@@ -3,6 +3,7 @@ package timeline
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
@@ -21,6 +22,7 @@ const (
 	database       = "events.db"
 	journal        = database + "-journal"
 	maxDB          = 8 << 20
+	pageSize       = 4096
 	maxPayload     = 3 << 20
 	maxFrame       = 32 << 10
 	directoryFlags = unix.O_RDONLY | unix.O_CLOEXEC | unix.O_NOFOLLOW | unix.O_DIRECTORY
@@ -70,19 +72,6 @@ func sameDir(dir *os.File) bool {
 	return err == nil && e == nil && os.SameFile(info, current) && state.CheckPrivateOpenDir(dir) == nil
 }
 
-// Recheck both names and open descriptors. All mutations use openat
-// relative to the pinned directory or writes on the original file.
-func attached(dir, f *os.File) bool {
-	info, err := f.Stat()
-	if err != nil || state.CheckPrivateOpen(f) != nil {
-		return false
-	}
-	st := info.Sys().(*syscall.Stat_t)
-	var entry, parent unix.Stat_t
-	return st.Nlink == 1 && unix.Fstat(int(dir.Fd()), &parent) == nil && parent.Dev == st.Dev &&
-		unix.Fstatat(int(dir.Fd()), filepath.Base(f.Name()), &entry, unix.AT_SYMLINK_NOFOLLOW) == nil && entry.Dev == st.Dev && entry.Ino == st.Ino && entry.Nlink == 1
-}
-
 func entries(dir *os.File, want ...string) bool {
 	d, err := openAt(dir, ".", directoryFlags)
 	if err != nil {
@@ -130,11 +119,11 @@ func inspect(root *os.File, write bool) (*custody, error) {
 		flags = unix.O_RDWR
 	}
 	h.db, err = openAt(dir, database, flags)
-	if err != nil || !attached(dir, h.db) {
+	if err != nil || !state.PrivateFileAttached(dir, h.db) {
 		return nil, errStore
 	}
 	info, err := h.db.Stat()
-	if err != nil || info.Size() < 8192 || info.Size() > maxDB || info.Size()%4096 != 0 {
+	if err != nil || info.Size() < 2*pageSize || info.Size() > maxDB || info.Size()%pageSize != 0 {
 		return nil, errStore
 	}
 	st := info.Sys().(*syscall.Stat_t)
@@ -144,6 +133,10 @@ func inspect(root *os.File, write bool) (*custody, error) {
 	h.info = info
 	h.data = make([]byte, info.Size())
 	if _, err = io.ReadFull(h.db, h.data); err != nil || string(h.data[:20]) != "SQLite format 3\x00\x10\x00\x01\x01" {
+		return nil, errStore
+	}
+	// SQLite can ignore whole pages beyond the size in the file header.
+	if int64(binary.BigEndian.Uint32(h.data[28:32]))*pageSize != info.Size() {
 		return nil, errStore
 	}
 	ok = true
@@ -164,7 +157,7 @@ func (h *custody) unchanged(ctx context.Context) bool {
 	if h.db == nil {
 		return entries(h.dir)
 	}
-	if !attached(h.dir, h.db) {
+	if !state.PrivateFileAttached(h.dir, h.db) {
 		return false
 	}
 	info, err := h.db.Stat()
@@ -181,7 +174,7 @@ func (h *custody) unchanged(ctx context.Context) bool {
 			return false
 		}
 	}
-	return sameDir(h.dir) && attached(h.dir, h.db)
+	return sameDir(h.dir) && state.PrivateFileAttached(h.dir, h.db)
 }
 
 // A synced copy of the previous image survives any interrupted overwrite.
@@ -197,11 +190,11 @@ func (h *custody) commit(ctx context.Context, image []byte) bool {
 			return false
 		}
 		h.db = db
-		if !attached(h.dir, db) || !sameDir(h.dir) || !entries(h.dir, database) || ctx.Err() != nil {
+		if !state.PrivateFileAttached(h.dir, db) || !sameDir(h.dir) || !entries(h.dir, database) || ctx.Err() != nil {
 			return false
 		}
 		_, err = db.Write(image)
-		return err == nil && db.Sync() == nil && h.dir.Sync() == nil && attached(h.dir, db) && sameDir(h.dir)
+		return err == nil && db.Sync() == nil && h.dir.Sync() == nil && state.PrivateFileAttached(h.dir, db) && sameDir(h.dir)
 	}
 	if !entries(h.dir, database) || ctx.Err() != nil {
 		return false
@@ -211,19 +204,19 @@ func (h *custody) commit(ctx context.Context, image []byte) bool {
 		return false
 	}
 	defer backup.Close()
-	if !attached(h.dir, backup) || ctx.Err() != nil {
+	if !state.PrivateFileAttached(h.dir, backup) || ctx.Err() != nil {
 		return false
 	}
 	if _, err = backup.Write(h.data); err != nil || backup.Sync() != nil || h.dir.Sync() != nil {
 		return false
 	}
-	if !entries(h.dir, database, journal) || !attached(h.dir, backup) || !h.unchanged(ctx) || ctx.Err() != nil {
+	if !entries(h.dir, database, journal) || !state.PrivateFileAttached(h.dir, backup) || !h.unchanged(ctx) || ctx.Err() != nil {
 		return false
 	}
 	if _, err = h.db.WriteAt(image, 0); err != nil || ctx.Err() != nil || h.db.Truncate(int64(len(image))) != nil || h.db.Sync() != nil {
 		return false
 	}
-	if !sameDir(h.dir) || !attached(h.dir, h.db) || !attached(h.dir, backup) || ctx.Err() != nil {
+	if !sameDir(h.dir) || !state.PrivateFileAttached(h.dir, h.db) || !state.PrivateFileAttached(h.dir, backup) || ctx.Err() != nil {
 		return false
 	}
 	return unix.Unlinkat(int(h.dir.Fd()), journal, 0) == nil && h.dir.Sync() == nil
@@ -261,12 +254,21 @@ func (s Store) Append(parent context.Context, frame Frame) string {
 	if ctx.Err() != nil {
 		return "timeout"
 	}
-	lock, err := s.Dir.Lock()
-	if err != nil {
+	if !sameDir(root) || !s.safe() {
+		return "unsafe_state"
+	}
+	lock, err := state.LockAt(ctx, root)
+	if err != nil && ctx.Err() != nil {
+		return "timeout"
+	}
+	if errors.Is(err, state.ErrBusy) {
 		return "busy"
 	}
+	if err != nil {
+		return "unsafe_state"
+	}
 	defer lock.Release()
-	if !sameDir(root) {
+	if !sameDir(root) || !lock.AttachedTo(root) {
 		return "unsafe_state"
 	}
 	if ctx.Err() != nil {
@@ -311,6 +313,9 @@ func (s Store) Append(parent context.Context, frame Frame) string {
 	}
 	if ctx.Err() != nil {
 		return "timeout"
+	}
+	if !sameDir(root) || !lock.AttachedTo(root) {
+		return "unsafe_state"
 	}
 	if !h.commit(ctx, image) {
 		return "write_failed"

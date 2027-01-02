@@ -440,3 +440,47 @@ An in-flight filesystem call can outlast cancellation. The tests did
 not run live collectors or execute the Linux binaries. T031 still needs
 full gates. Fresh independent review, exact-head CI, amendment approval
 and aggregate D acceptance remain open.
+
+## H review of 0da5fac, 2027-01-02
+
+The new fixtures reproduced all six findings before the fixes. The
+following checks passed on the revised working tree.
+
+- `TestTimelineLockIsolation` replaced state with a symlink or a new
+  directory during the capacity check. Both directories stayed empty.
+  `TestLockAtUsesOpenDirectory` verified which directory held the lock.
+  The ordinary lock and read-only probe refused a replacement symlink.
+  A hard-linked lock stopped recording. Detaching the lock during the
+  final capacity check left the expired row in place.
+- `TestTimelineMovedWriter` moved an open file from a nested root into
+  a sibling, then grew it. The parent recorded one increase with the
+  fixture's writable descriptor link. `TestTimelineMovedFile` checked
+  both policy orders, moves into the nested root and moves between
+  separate roots. A move without an allocation change gave no delta.
+- `TestTimelineRefusesInconsistentEvidence` covered repeated file IDs,
+  conflicting task links in different slots and a zero delta.
+  `TestTimelineRefusesExtraPage` appended 4 KiB beyond the declared
+  database size. Reads and expiry refused the damaged databases.
+  Their bytes stayed unchanged and no journal appeared.
+- `TestLossLiveKinds` checked both `temp` and `worktree` on the crossing
+  sample, including a timeout and a new slot. The stable slot still
+  contributed 8,192 bytes. The G history compatibility test passed.
+- `TestDiskSweepParserPrivacy` checked mixed timeline and sweep
+  arguments. All four forms returned exit 2 with only fixed sweep help.
+
+The focused H race tests, lint, G recorder checks and the commands below
+passed on darwin/arm64 with Go 1.25.7. The runs reused the task's
+temporary directory and build cache with `GOTOOLCHAIN=local`,
+`GOPROXY=off`, `GOMAXPROCS=2` and `GOFLAGS=-p=2`. Staticcheck v0.7.0
+used the cached modules and a task-local home directory.
+
+```sh
+go test -race -count=1 ./internal/cli -run '^TestDisk(Sweep(Blocked|OutputCancellation|ParserPrivacy|UsagePrivacy|Globals|GlobalBlockedOutput)|Review(Blocked|Deadline))'
+go test -race -count=1 ./internal/state -run '^TestLock(At|Refuses|Exclusive|Held)'
+```
+
+Formatting, `git diff --check`, vet, Staticcheck, `make cross` and the
+Linux timeline test build passed. Linux runtime tests and the live
+collector suite did not run. Full gates under T031, fresh independent
+review, exact-head CI, amendment approval and aggregate D acceptance
+remain open.

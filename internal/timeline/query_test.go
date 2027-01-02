@@ -112,6 +112,57 @@ func TestTimelineCoverageChange(t *testing.T) {
 	}
 }
 
+func TestTimelineMovedFile(t *testing.T) {
+	at := time.Now().UTC()
+	id := hygiene.FileID{Device: 1, Inode: 42}
+	for _, tc := range []struct {
+		roots          [2]string
+		from, to, want string
+	}{
+		{[2]string{"child", "parent"}, "child", "sibling", "parent"},
+		{[2]string{"child", "parent"}, "sibling", "child", "parent"},
+		{[2]string{"child", "sibling"}, "child", "sibling", "sibling"},
+	} {
+		observe := func(tr *Tracker, when time.Time, location string, n int64) Frame {
+			f := frame(when)
+			p := Pass{Finished: when.Add(time.Millisecond)}
+			for _, root := range tc.roots {
+				var size int64
+				files := map[hygiene.FileID]hygiene.FileObservation{}
+				if root == "parent" || root == location {
+					files[id] = hygiene.FileObservation{Bytes: n, At: when}
+					size = n
+				}
+				p.Files = append(p.Files, files)
+				p.Scopes = append(p.Scopes, monitor.LossScope{Kind: "build", Device: 1, Stamp: root, Bytes: &size})
+			}
+			tr.Observe(t.Context(), &f, p)
+			return f
+		}
+		for range 2 {
+			for _, after := range []int64{4096, 8192, 2048, 0} {
+				var tr Tracker
+				observe(&tr, at, tc.from, 4096)
+				f := observe(&tr, at.Add(time.Second), tc.to, after)
+				if after == 4096 {
+					if len(f.Changes) != 0 {
+						t.Fatalf("%+v move alone: %+v", tc, f.Changes)
+					}
+					continue
+				}
+				if !f.valid() || len(f.Changes) != 1 {
+					t.Fatalf("%+v after=%d: %+v", tc, after, f.Changes)
+				}
+				c := f.Changes[0]
+				if c.Before != 4096 || c.After != after || c.ObservedAt != f.At || tc.roots[c.Slot-1] != tc.want {
+					t.Fatalf("%+v after=%d: %+v", tc, after, c)
+				}
+			}
+			tc.roots[0], tc.roots[1] = tc.roots[1], tc.roots[0]
+		}
+	}
+}
+
 func TestTimelineIncidentCaps(t *testing.T) {
 	var tr Tracker
 	now := time.Now()

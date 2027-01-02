@@ -40,10 +40,11 @@ unless `--json` is set. The sweep accepts `--no-color`, checks that
 and accesses neither through those flags. Usage errors print only the
 fixed sweep help to stderr (exit 2). The CLI also uses this help for
 any exit-2 error when `disk-sweep` appears as a separate argument or an
-inline flag value. This includes a missing command, malformed `serve`
+inline flag value. This covers a missing command, malformed `serve`
 flags (`--listen` and `--allow-host`) and a `--sample` interval too short
-for the policy. This keeps private paths out of diagnostics even
-when malformed flags obscure the command. Valid commands can still use
+for the policy. Sweep help also takes precedence for
+`timeline --incident=disk-sweep`. This keeps private paths out of
+diagnostics when malformed flags obscure the command. Valid commands can still use
 `disk-sweep` as a flag value.
 
 Use physical absolute paths. System scope starts at / on Linux and at
@@ -295,8 +296,9 @@ manual sweep checkpoints stay separate.
 
 ## Increment H
 
-History v1 records `temp` and `worktree` as `directory`. The timeline and
-live change list retain the configured kind. A different classification
+History v1 records `temp` and `worktree` as `directory`. The timeline,
+live changes and current alert gaps retain the configured kind. Earlier
+failures use the label stored in history. A different classification
 or a change in state subtree exclusion breaks the allocation comparison.
 
 `watch --timeline [--task-file ABSOLUTE]` adds timeline health to
@@ -318,8 +320,11 @@ no authority. Require exact lowercase ASCII field names, including in
 `root`. Refuse duplicates after decoding escapes. A declared root must
 be a distinct ancestor of the worker.
 
-Frame `at` anchors host comparisons. Change `observed_at` records the
-start of the file metadata check, or pass completion for disappearance.
+Frame `at` anchors host comparisons. Each file ID appears at most once
+in the frame's changes. If a file grows while moving between comparable
+scopes, watch reports the difference and checks writable access at the
+destination. Change `observed_at` records the start of the file metadata
+check, or pass completion for disappearance.
 Task `descriptor_at` records when the descriptor read finished. Watch
 checks the boot ID and lineage on both sides of the read. A missing
 or changed boot ID leaves the task unverified (`identity_unverified`).

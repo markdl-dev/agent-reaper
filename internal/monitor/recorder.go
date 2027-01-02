@@ -135,17 +135,9 @@ func (r *Recorder) recordWithGrowth(s Sample, growth []GrowthRecord, eval Evalua
 	next, events := alert.Evaluate(r.Params, view.LatestState(), v.Observations, alert.Clock{Now: s.Time, Boot: s.Boot, Interval: r.Interval})
 	// History keeps only the recorded agent projection (FR-024).
 	rs := s
-	// G rejects additional kinds in v1. Keep the policy classification
-	// in the live sample and timeline. Distinct stamps prevent estimates
-	// across a change of classification, including rollback to directory.
 	rs.LossScopes = slices.Clone(s.LossScopes)
 	for i, x := range rs.LossScopes {
-		if x.Kind == "temp" || x.Kind == "worktree" {
-			rs.LossScopes[i].Kind = "directory"
-			if x.Bytes != nil && defRe.MatchString(x.Stamp) {
-				rs.LossScopes[i].Stamp = GrowthDef(x.Stamp, x.Kind)
-			}
-		}
+		rs.LossScopes[i] = x.forHistory()
 	}
 	if s.Agents != nil {
 		p := s.Agents.Recorded()
@@ -156,7 +148,7 @@ func (r *Recorder) recordWithGrowth(s Sample, growth []GrowthRecord, eval Evalua
 		rs.Probe = &p
 	}
 	v.LossGaps = lossGaps(s, lossHistory, r.Params)
-	v.LossAlerts = rapidLoss(rs, lossHistory, r.Params)
+	v.LossAlerts = rapidLoss(s, lossHistory, r.Params)
 	rec := Record{
 		LossMaxGap: &r.Params.MaxGap,
 		LossScopes: rs.LossScopes,
@@ -165,9 +157,6 @@ func (r *Recorder) recordWithGrowth(s Sample, growth []GrowthRecord, eval Evalua
 	}
 	for i := range v.LossAlerts {
 		a := &v.LossAlerts[i]
-		for j, x := range a.Changes {
-			a.Changes[j].Kind = s.LossScopes[x.Scope-1].Kind
-		}
 		var id [16]byte
 		rand.Read(id[:])
 		a.ID = hex.EncodeToString(id[:])

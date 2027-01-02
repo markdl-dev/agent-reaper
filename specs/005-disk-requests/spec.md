@@ -166,9 +166,12 @@ write access to growing files, what persisted and where observation failed.
 - FR-021 Only explicit foreground watch may record the private local
   timeline. Bound work, records, age and disk use including sidecars.
   Validate all rows and their references before query or mutation.
-  Reject duplicate volume devices and crossings without a matching
-  host reading. Bind writes to checked descriptors. Start the
-  append deadline on entry and check cancellation before mutations.
+  Reject a database whose declared page count disagrees with its size.
+  Reject repeated file identities or volume devices within a frame and
+  crossings without a matching host reading. Open the lock relative to
+  the checked state directory descriptor. Bind writes to checked
+  descriptors. Start the append deadline on entry and check cancellation
+  before mutations.
   Refuse low space on either filesystem. Preserve G history compatibility,
   audit and defaults.
 - FR-022 Capture opaque task context and recheck same-user boot, process
@@ -179,8 +182,10 @@ write access to growing files, what persisted and where observation failed.
   ambiguous writers unknown.
 - FR-023 Observe allocated bytes and changes in selected trees, including
   temporary and build worktrees. Exclude the recorder itself and recheck
-  its state directory on each walk. Deduplicate file identities and never
-  sum overlapping roots or shared volume readings. Show gaps and start a
+  its state directory on each walk. Pair observations by device and inode
+  before inferring disappearance. Moving a file between comparable roots
+  must give the same allocation change in either policy order. Never sum
+  overlapping roots or shared volume readings. Show gaps and start a
   fresh file baseline after missed observations.
   Retry timed-out roots independently with a fixed worker ceiling.
   Report full and partial scope recoveries separately in host output.

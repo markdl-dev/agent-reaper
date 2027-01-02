@@ -981,6 +981,54 @@ func TestLossInvalidGrowthUnicode(t *testing.T) {
 	}
 }
 
+func TestLossLiveKinds(t *testing.T) {
+	for _, kind := range []string{"worktree", "temp"} {
+		t.Run(kind, func(t *testing.T) {
+			d := privateState(t)
+			for i, drop := range []int64{0, 1 << 30, 3 << 30} {
+				s := lossSample(i, drop)
+				n := int64(i * 4096)
+				s.LossScopes = []LossScope{
+					{Kind: kind, Device: 7, Stamp: "0123456789abcdef", Bytes: &n},
+					{Kind: "cache", Gap: "timeout"},
+				}
+				if i == 2 {
+					s.LossScopes[1].Kind = kind
+					s.LossScopes = append(s.LossScopes, LossScope{Kind: kind, Gap: "incomplete"})
+				}
+				res := recorder(d).Record(s, fixed(nil))
+				if !res.Recorded {
+					t.Fatal(res.Reason)
+				}
+				if i < 2 {
+					continue
+				}
+				if len(res.View.LossAlerts) != 1 {
+					t.Fatal(res.View.LossAlerts)
+				}
+				a := res.View.LossAlerts[0]
+				if len(a.Changes) != 1 || a.Changes[0] != (LossChange{1, kind, 8192}) || a.CreditScope != 1 {
+					t.Fatal(a)
+				}
+				gaps := strings.Join(a.Gaps, " ")
+				if strings.Contains(gaps, "scope 1 ") {
+					t.Fatal("spurious gap for stable scope", a.Gaps)
+				}
+				for _, want := range []string{
+					"scope 2 (" + kind + ") current timeout",
+					"scope 2 changed from cache to " + kind,
+					"scope 2 intermediate kind changed from cache to " + kind,
+					"scope 3 (" + kind + ") missing at baseline",
+				} {
+					if !strings.Contains(gaps, want) {
+						t.Fatalf("want %q, got %v", want, a.Gaps)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestLossHistoryRollbackToG(t *testing.T) {
 	d := privateState(t)
 	for i, kind := range []string{"temp", "worktree", "directory"} {

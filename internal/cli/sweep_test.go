@@ -724,6 +724,10 @@ func TestDiskSweepParserPrivacy(t *testing.T) {
 	check([]string{"--root=" + root, "--", "disk-sweep"})
 	check([]string{root, "--policy", "disk-sweep"})
 	check([]string{"version", "--policy", "disk-sweep", "--unknown"})
+	check([]string{"timeline", "--incident=disk-sweep"})
+	check([]string{"timeline-task", "--incident", "disk-sweep"})
+	check([]string{"--policy=disk-sweep", "watch", "--timeline", "--task-file=relative"})
+	check([]string{"watch", "--task-file", "disk-sweep", "--timeline"})
 }
 
 func TestDiskSweepUsagePrivacy(t *testing.T) {

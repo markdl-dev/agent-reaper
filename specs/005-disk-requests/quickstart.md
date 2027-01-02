@@ -95,3 +95,9 @@ out of the tree during a gap. Expect no disappearance on resumption
 and one change when the file returns. `TestTimelineStateSwap` checks
 that replacing the state directory never adds recorder bytes to the
 measured root.
+
+`TestTimelineMovedWriter` moves an open file into a sibling directory
+and grows it through the original descriptor. Expect one change in
+the parent scope with one writable access link. `TestTimelineLockIsolation`
+swaps the state directory during the capacity check. Expect both
+directories to stay empty.

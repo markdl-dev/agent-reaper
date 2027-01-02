@@ -179,7 +179,7 @@ func (s snapshot) process(ctx context.Context, at time.Time, data []byte, limit 
 		return c.Raw(func(driver any) error {
 			var err error
 			image, err = driver.(interface{ Serialize() ([]byte, error) }).Serialize()
-			if err != nil || len(image) < 8192 || len(image) > maxDB {
+			if err != nil || len(image) < 2*pageSize || len(image) > maxDB {
 				return errStore
 			}
 			return nil

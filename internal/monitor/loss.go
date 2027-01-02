@@ -23,6 +23,18 @@ type LossScope struct {
 	Gap    string `json:"gap,omitempty"`
 }
 
+// G reads only the original kinds. Include the policy kind in the
+// stamp so comparisons break on reclassification, even after rollback.
+func (x LossScope) forHistory() LossScope {
+	if x.Kind == "temp" || x.Kind == "worktree" {
+		if x.Bytes != nil && defRe.MatchString(x.Stamp) {
+			x.Stamp = GrowthDef(x.Stamp, x.Kind)
+		}
+		x.Kind = "directory"
+	}
+	return x
+}
+
 func validLoss(r Record) bool {
 	if gap := r.LossMaxGap; gap != nil && (*gap < 10*time.Second || *gap > time.Hour) {
 		return false
@@ -310,6 +322,10 @@ func intermediateGaps(a, b Sample, middle []Sample) []string {
 	kindChanged := make(map[int]bool)
 	lastComplete := make(map[int]LossScope)
 	compare := func(i int, x LossScope, final bool) {
+		label := x.Kind
+		if final {
+			x = x.forHistory()
+		}
 		kind, complete := lastKind[i], lastComplete[i]
 		// Endpoint pairs alone are handled by explainLoss.
 		if !final && i < len(a.LossScopes) {
@@ -322,7 +338,7 @@ func intermediateGaps(a, b Sample, middle []Sample) []string {
 		}
 		if !kindChanged[i] && kind != "" && kind != x.Kind {
 			kindChanged[i] = true
-			gaps = append(gaps, fmt.Sprintf("scope %d intermediate kind changed from %s to %s", i+1, kind, x.Kind))
+			gaps = append(gaps, fmt.Sprintf("scope %d intermediate kind changed from %s to %s", i+1, kind, label))
 		}
 		lastKind[i] = x.Kind
 		if x.Bytes == nil {
@@ -404,14 +420,16 @@ func explainLoss(history []Sample, b Sample, dev, lost uint64) LossReport {
 			continue
 		}
 		y := a.LossScopes[i]
-		if x.Kind != y.Kind {
+		// Compare v1 stamps and keep the current policy label for output.
+		recorded := x.forHistory()
+		if recorded.Kind != y.Kind {
 			r.Gaps = append(r.Gaps, fmt.Sprintf("scope %d changed from %s to %s", i+1, y.Kind, x.Kind))
 			continue
 		}
 		if x.Bytes == nil || y.Bytes == nil {
 			continue
 		}
-		if x.Stamp != y.Stamp || x.Device != dev || y.Device != dev {
+		if recorded.Stamp != y.Stamp || x.Device != dev || y.Device != dev {
 			r.Gaps = append(r.Gaps, fmt.Sprintf("scope %d changed or on another device", i+1))
 			continue
 		}
@@ -422,7 +440,7 @@ func explainLoss(history []Sample, b Sample, dev, lost uint64) LossReport {
 				return 0, false
 			}
 			z := s.LossScopes[i]
-			if z.Bytes == nil || z.Kind != x.Kind || z.Stamp != x.Stamp || z.Device != dev {
+			if z.Bytes == nil || z.Kind != recorded.Kind || z.Stamp != recorded.Stamp || z.Device != dev {
 				return 0, false
 			}
 			return *z.Bytes, true

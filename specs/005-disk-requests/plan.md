@@ -125,7 +125,11 @@ before accepting the join. Test directory and file swaps, damaged rows,
 mode changes and rollback against the G reader's kind list. Exercise
 both deadlines with stalled I/O, validate references before pruning
 and check gaps between the loss baseline and crossing. Replace the
-state directory between walks and during a walk. Test boot changes on
+state directory between walks, during a walk and during the capacity
+check before locking. Test an extra SQLite page, conflicting links to
+one file and a growing file moved between overlapping scopes in both
+policy orders. Check current alert labels and sweep help when commands
+share an invalid argument. Test boot changes on
 both sides of a descriptor read, a missed observation, a failed alias
 and a closed output pipe. Revert H
 alone and remove the new policy entries. Leave private data in place.

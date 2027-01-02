@@ -909,3 +909,13 @@ coverage partial and omit incident links across that gap. Available
 space changes since the crossing still use comparable host readings.
 The [CLI contract](../../specs/005-disk-requests/contracts/cli.md#increment-h)
 defines both windows. Revisit the limit if the host cadence changes.
+
+For H review, pair file observations before counting disappearances.
+Taking the first scope in policy order lost growth when an open file
+moved out of a nested directory. Prefer a scope that saw the inode on
+both passes. For a move between sibling roots, use the destination
+and compare against the previous allocation. Both slots must have
+comparable walks. The two indexes use only the existing bounded file
+samples. A matching descriptor still proves access alone. Revisit
+pairing if the sampler gains evidence of inode reuse between passes.
+See the [fixture results](../../specs/005-disk-requests/verification.md#h-review-of-0da5fac-2027-01-02).

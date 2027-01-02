@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // Error is a state-directory problem that makes plan/apply refuse.
@@ -199,4 +201,20 @@ func CheckPrivateOpen(f *os.File) error {
 		return err
 	}
 	return checkPrivate(fi, f.Name(), false)
+}
+
+// PrivateFileAttached checks the open file and its directory entry.
+// Require a single link on the same device as the directory.
+func PrivateFileAttached(dir, f *os.File) bool {
+	info, err := f.Stat()
+	if err != nil || checkPrivate(info, f.Name(), false) != nil {
+		return false
+	}
+	st := info.Sys().(*syscall.Stat_t)
+	var entry, parent unix.Stat_t
+	if st.Nlink != 1 || unix.Fstat(int(dir.Fd()), &parent) != nil || parent.Dev != st.Dev {
+		return false
+	}
+	return unix.Fstatat(int(dir.Fd()), filepath.Base(f.Name()), &entry, unix.AT_SYMLINK_NOFOLLOW) == nil &&
+		entry.Dev == st.Dev && entry.Ino == st.Ino && entry.Nlink == 1
 }
