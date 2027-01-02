@@ -70,3 +70,9 @@ Expected:
 - no process is signalled.
 
 `watch` is run on the host only with a temporary `--state-dir` and `--count 2`.
+
+### Awake monitoring (#49)
+
+Run `go test ./internal/monitor ./internal/report -run 'AwakeWatch|HeavyBeyondTop|UnknownEvidence|ActivityOutput'`.
+Fixtures advance wall time independently of awake counters, replace process identities,
+hold load above capacity and check both live formats and the history projection.

@@ -11,7 +11,7 @@
 >
 > The software is provided "AS IS" under Apache-2.0, without warranty.
 
-Source version [0.1.0-alpha.6](VERSION) · [Changelog](CHANGELOG.md).
+Source version [0.1.0-alpha.7](VERSION) · [Changelog](CHANGELOG.md).
 This version identifies the development source. No binary release has been tagged.
 
 Agent Reaper helps you inspect and clean up processes on hosts that run AI
@@ -252,6 +252,19 @@ Both commands show:
 - agent processes by harness: process and session counts and total memory, the top processes by
   memory, CPU and open files (`monitor.top`, default 5; open files are counted for at most
   `monitor.fd_cap` processes, default 100, largest memory first).
+
+For each listed agent, `status` compares CPU time and resident memory across its
+sampling window. Within one `watch` run, later samples compare consecutive endpoints.
+Sleep and wall-clock changes don't count. A change in either counter means `active`.
+`quiet` means neither changed at the available resolution. It doesn't prove abandonment.
+A changed identity or missing counters make the comparison `unknown`.
+
+The CPU estimate reserves one logical CPU, then subtracts the largest of one-minute
+load, busy cores and the number of recognized agents averaging at least 0.9 cores.
+It rounds demand up and never suggests fewer than zero additional one-core jobs.
+For example, eight CPUs with three heavy agents and lower host readings leave four
+jobs. Missing inputs mean no estimate. This advice ignores memory and I/O limits.
+It never changes scheduling, cleanup decisions or alert thresholds.
 
 A process at or over a `[cleanup.runaway]` memory or open-file threshold, or over the CPU
 threshold throughout `monitor.persistence`, is flagged. Each flagged process shows one of: the

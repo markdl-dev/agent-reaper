@@ -131,3 +131,11 @@ For counts of 2^53 bytes or more, each entry in `sample.filesystems`
 includes `exact_total_bytes` for capacity or `exact_available_bytes` for
 available space, or both. Use an integer decoder.
 The rolling comparison runs independently of threshold transitions.
+
+### Awake activity (#49)
+
+Live status and watch samples add `sample.agents.entries[].activity` with `state`
+(active, quiet or unknown), `awake_seconds`, `cpu_seconds` and signed `rss_delta_bytes`.
+Omitted deltas mean zero only for known states. Unknown includes a reason.
+`sample.agents.concurrency` includes `additional_jobs` (Value), `heavy_jobs` and an
+explanation when the agent view is available. Neither addition goes into history.

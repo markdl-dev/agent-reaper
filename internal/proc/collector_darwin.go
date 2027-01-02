@@ -125,9 +125,10 @@ func (darwinCollector) Collect(ctx context.Context, opt Options) (*Snapshot, err
 	if opt.SampleWindow > 0 {
 		s1, err1 := psSample(ctx)
 		begin := time.Now()
+		first := awakeNow()
 		var s2 map[int]sample
 		var err2 error
-		var elapsed time.Duration
+		var elapsed, last time.Duration
 		if err1 == nil {
 			select {
 			case <-ctx.Done():
@@ -135,6 +136,7 @@ func (darwinCollector) Collect(ctx context.Context, opt Options) (*Snapshot, err
 			case <-time.After(opt.SampleWindow):
 			}
 			s2, err2 = psSample(ctx)
+			last = awakeNow()
 			elapsed = time.Since(begin)
 		}
 		switch {
@@ -148,6 +150,7 @@ func (darwinCollector) Collect(ctx context.Context, opt Options) (*Snapshot, err
 				a, okA := s1[pid]
 				b, okB := s2[pid]
 				if okA && okB {
+					p.Window = &CounterWindow{Counter{first, a.CPU, a.RSSKiB}, Counter{last, b.CPU, b.RSSKiB}}
 					rss := b.RSSKiB
 					cpu := CPUPercentOver(b.CPU-a.CPU, elapsed)
 					p.RSSKiB, p.CPUPercent = &rss, &cpu

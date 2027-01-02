@@ -62,6 +62,7 @@ type HarnessTotal struct {
 // Flags, Exceeded, Candidate, CandidateReason, Suggestion and ModePermits are
 // display-only and never recorded.
 type AgentEntry struct {
+	Activity  *Activity     `json:"activity,omitempty"`
 	Identity  AgentIdentity `json:"identity"`
 	Name      string        `json:"name,omitempty"`
 	Harness   string        `json:"harness"`
@@ -93,13 +94,15 @@ func (e AgentEntry) Flagged() bool {
 
 // AgentView is the agent-process part of a sample (data-model.md AgentView).
 type AgentView struct {
-	Avail     Availability   `json:"availability"`
-	Reason    string         `json:"reason,omitempty"`
-	Harnesses []HarnessTotal `json:"harnesses"`
-	TopRSS    []string       `json:"top_rss"`
-	TopCPU    []string       `json:"top_cpu"`
-	TopFiles  []string       `json:"top_files"`
-	Entries   []AgentEntry   `json:"entries"`
+	windows     map[int]reading
+	Concurrency *Concurrency   `json:"concurrency,omitempty"`
+	Avail       Availability   `json:"availability"`
+	Reason      string         `json:"reason,omitempty"`
+	Harnesses   []HarnessTotal `json:"harnesses"`
+	TopRSS      []string       `json:"top_rss"`
+	TopCPU      []string       `json:"top_cpu"`
+	TopFiles    []string       `json:"top_files"`
+	Entries     []AgentEntry   `json:"entries"`
 	// FilesMeasured counts processes whose open files were counted (≤ fd_cap).
 	FilesMeasured int `json:"files_measured"`
 	// RunawaysMode is the current runaways category mode (display-only).
@@ -234,9 +237,11 @@ func BuildAgentViewChecked(ctx context.Context, snap *proc.Snapshot, pol *policy
 			v.FilesMeasured++
 		}
 	}
+	v.windows = make(map[int]reading, len(ps))
 	entries := map[int]AgentEntry{}
 	for _, a := range ps {
 		entries[a.p.PID] = agentEntry(a, pol)
+		v.windows[a.p.PID] = readWindow(a.p)
 	}
 	pick := func(val func(AgentEntry) Value) []int {
 		var pids []int

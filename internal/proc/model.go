@@ -66,7 +66,8 @@ func (Sensitive) MarshalText() ([]byte, error) { return []byte("[sensitive]"), n
 // Process is one observation (data-model.md Observation). Argv is the
 // structural, redacted display form; IdentityArgv is raw and never rendered.
 type Process struct {
-	Identity        // Executable is the raw path; renderers must pass it through redact.Path
+	StartTicks      uint64 `json:"-"` // Linux boot-relative start, independent of wall time
+	Identity               // Executable is the raw path; renderers must pass it through redact.Path
 	PPID            int
 	PGID            int
 	Comm            string
@@ -74,6 +75,7 @@ type Process struct {
 	State           State
 	RSSKiB          *int64
 	CPUPercent      *float64
+	Window          *CounterWindow `json:"-"`
 	Argv            []string
 	IdentityArgv    Sensitive
 	EnvKeys         []string

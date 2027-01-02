@@ -664,3 +664,9 @@ independent full review loop before merge.
 3. Increment B → PR 2 → CI and review → merge.
 4. Increment C → PR 3 → CI and review → merge.
 5. T056 aggregate acceptance → close #3.
+
+## Follow-up #49
+
+- [x] T057 Compare awake counters and test clock and identity boundaries (FR-045).
+- [x] T058 Derive advisory capacity and test sustained demand and missing inputs (FR-046).
+- [x] T059 Verify text, JSON, history isolation and source documentation (FR-045–046).

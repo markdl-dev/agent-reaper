@@ -3,6 +3,11 @@
 [VERSION](VERSION) tracks the development source. The default Makefile build
 uses Git metadata for its version. The alpha entry covers source only.
 
+## 0.1.0-alpha.7 - 2027-01-02
+
+- `status` and `watch` show CPU and memory changes during awake time and
+  explain how many more one-core jobs might fit. They don't change limits.
+
 ## 0.1.0-alpha.6 - 2026-12-31
 
 - `watch` reports losses above 2 GiB within 15 minutes at any free capacity.

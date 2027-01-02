@@ -318,3 +318,12 @@ Issue #3 closes only after this passes.
 
 No constitution violations. History pruning relies on the explicit Principle I exception in
 v1.2.0.
+
+## Follow-up #49 (FR-045–046, T057–059)
+
+One PR from main after A–C. Use the existing process counter reads and a suspend-excluding
+clock. Keep one previous endpoint per recognized process in memory. Compare before
+rendering, count jobs before top-list filtering, and drop derived fields from history.
+Constitution I–X: no new actions, permissions, persisted data, dependencies or network;
+require positive evidence and test with fixtures. Check clock jumps, wake, identity churn,
+missing readings, load and output. Revert this PR to roll back without migrating history.

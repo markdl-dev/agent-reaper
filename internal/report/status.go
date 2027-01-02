@@ -463,6 +463,7 @@ func WriteWatchLine(w io.Writer, v monitor.View, home string) error {
 				}
 			}
 			parts = append(parts, fmt.Sprintf("agents %d flagged", n))
+			parts = append(parts, activityLines(a)...)
 		}
 	}
 	if len(v.Growth) > 0 || v.GrowthRecorded > 0 {
@@ -539,6 +540,9 @@ func writeAgents(b *strings.Builder, r *redact.Redactor, v monitor.View) {
 		fmt.Fprintf(b, "%-9s %s\n", "AGENTS", r.String("unavailable ("+a.Reason+")"))
 		writeRetainedAgents(b, r, v)
 		return
+	}
+	for _, line := range activityLines(a) {
+		fmt.Fprintf(b, "          %s\n", line)
 	}
 	var totals []string
 	for _, h := range a.Harnesses {
@@ -746,4 +750,25 @@ func writeGateway(b *strings.Builder, r *redact.Redactor, v monitor.View) {
 	}
 	st := stateOf(v, monitor.SubjProbe)
 	fmt.Fprintf(b, "%-9s %s  %s\n", "GATEWAY", r.String(txt), st)
+}
+
+func activityLines(a *monitor.AgentView) []string {
+	var lines []string
+	if c := a.Concurrency; c != nil {
+		n := "unknown"
+		if c.Additional.OK() {
+			n = fmt.Sprintf("%.0f", c.Additional.Num)
+		}
+		lines = append(lines, fmt.Sprintf("additional CPU jobs (advisory): %s; %s", n, c.Explanation))
+	}
+	for _, e := range a.Entries {
+		if d := e.Activity; d != nil {
+			detail := d.Reason
+			if d.State != "unknown" {
+				detail = fmt.Sprintf("%.3fs awake, %.3fs CPU, RSS %+d bytes", d.AwakeSeconds, d.CPUSeconds, d.RSSBytes)
+			}
+			lines = append(lines, fmt.Sprintf("pid %d %s (%s)", e.Identity.PID, d.State, detail))
+		}
+	}
+	return lines
 }

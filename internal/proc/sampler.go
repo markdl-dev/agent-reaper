@@ -116,3 +116,17 @@ func parseLaunchctlList(out []byte) (map[int]string, error) {
 	}
 	return res, sc.Err()
 }
+
+// CounterWindow shares the existing two reads with monitoring. Only
+// processes retained by the final identity check reach the caller.
+type CounterWindow struct{ First, Last Counter }
+type Counter struct {
+	At, CPU time.Duration
+	RSSKiB  int64
+}
+
+// Go uses mach_absolute_time on Darwin and CLOCK_MONOTONIC on Linux.
+// Both pause during suspend. Never serialize or reconstruct this origin.
+var awakeOrigin = time.Now()
+
+func awakeNow() time.Duration { return time.Since(awakeOrigin) }

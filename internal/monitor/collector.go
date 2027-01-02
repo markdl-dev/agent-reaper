@@ -48,6 +48,7 @@ type HostCollector struct {
 	// budget, within its own timeout.
 	Probe *ProbeConfig
 
+	previous map[int]reading
 	mu       sync.Mutex
 	inFlight map[string]bool // groups whose previous call has not returned yet
 }
@@ -184,6 +185,7 @@ drain:
 		g.miss(&s, reasonBudget)
 	}
 	finishShares(&s)
+	c.activity(&s)
 	if collect != nil {
 		s.LossScopes = collect(c.Budget - time.Since(began))
 		// A walk can hit its own limit while the host still has time.
