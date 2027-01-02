@@ -77,3 +77,70 @@ unattributed. No large file or live workload is needed.
 one fixture. Expect one alert when the first write reports an error but
 lands, and one in a separate run where the other recorder writes a
 different sample at the same time after the first write leaves no line.
+
+## Exercise H
+
+On macOS with the pinned modules cached, run
+`GOPROXY=off go test -race ./internal/{timeline,cli,hygiene,state} -run '^Test(Timeline|Loss)'`.
+Expect one controlled writable descriptor link and an unrelated file
+without that link. The volume drop and recovery clock are synthetic.
+`TestTimelineWatchQuery` checks the ID on the text alert and looks it
+up in both query formats. `TestTimelineQueryDeadline` stalls a reader
+and each output format under a virtual clock. Expect exit 1 at two
+seconds in each case.
+
+`TestTimelineBrokenPipe` runs a query with the read end of stdout
+closed. Expect exit 1. `TestTimelineMissedObservation` moves a file
+out of the tree during a gap. Expect no disappearance on resumption
+and one change when the file returns. `TestTimelineStateSwap` checks
+that replacing the state directory never adds recorder bytes to the
+measured root.
+
+`TestTimelineMovedWriter` moves an open file into a sibling directory
+and grows it through the original descriptor. Expect one change in
+the parent scope with one writable access link. `TestTimelineLockIsolation`
+swaps the state directory during the capacity check. Expect both
+directories to stay empty.
+
+`TestTimelineCommitLock` replaces the held lock during sync. After
+journal sync, expect the original database bytes. After database sync,
+expect the previous image in the journal. Neither append can report
+success. `TestTimelineOverlapBaseline` reverses the order of two walks.
+Expect one 4 KiB increase across both passes. `TestTimelineBindRoots`
+and `TestTimelineBindAliases` simulate distinct mount IDs without
+mounting anything. Expect one allocation reading for the two aliases.
+
+`TestTimelineSyncedImages` changes the length or contents of each file
+during sync. Expect the append to fail. On updates, the undamaged file
+must still contain the previous database. `TestTimelineCommitSpace`
+simulates low space after the new image is ready. Expect the old row
+to survive on either failure.
+
+`TestTimelinePresenceOnly` moves a file back and forth while one walk
+can only confirm that the inode exists. Expect no change until the
+file shrinks. `TestTimelineWrite` also checks competing declarations
+when the writer exits between checks. Expect an unlinked change.
+`TestTimelineLossEndpoints` claims a 3 GiB loss with identical readings.
+Expect queries with and without an incident ID to fail. Pruning must
+leave the database unchanged.
+
+`TestTimelineTimeoutPresence` stalls the destination walk after it sees
+a moved file. Expect no disappearance or creation when the file returns.
+`TestTimelineRecorderAliases` simulates direct access to `timeline` and
+`samples` through bind mounts. Neither directory should yield a reading.
+`TestTimelineScopeGaps` omits the frame's summary marker. Expect partial
+coverage starting with the first reading that includes the gap.
+
+`TestTimelineMountIsolation` simulates a bind mount with the same
+device and inode. Expect the state checks to refuse the lock, database,
+journal and timeline directory. `TestTimelineCompetingWriters` simulates
+a missing vnode and a full descriptor buffer. Expect both verified
+tasks and no file links. A changed boot ID excludes the affected task.
+A change in link count rules out only the shared file. `TestTimelineVolumeCoverage`
+looks up an alert on device 65. Expect `volumes_capped` and a partial
+reading because the baseline omitted that device.
+
+`TestLossHistoryRollbackToG` relabels a measured `directory` as `temp`
+or `worktree`. Check that the alert names both labels and leaves the
+loss unattributed. `TestTimelineParserPrivacy` passes a single-dash
+task file flag as a verdict. Expect exit 2 and no path in the diagnostic.

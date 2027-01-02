@@ -702,7 +702,7 @@ func (a *pageAccount) addPage(b batch, unstable, atRoot bool) {
 			r.gap("size")
 		default:
 			a.newIDs[st.Ino] = true
-			a.file(st, k)
+			a.file(st, k, time.Time{})
 		}
 	}
 }

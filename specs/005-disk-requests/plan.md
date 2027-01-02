@@ -113,3 +113,53 @@ X reuses E and F03. No deviation. Accept on SC-006, project gates, independent
 review and exact-head CI. Revert G alone and remove its optional policy
 entries. Keep old history readable with additive sample fields. D/T011
 must include SC-004–006 alongside SC-001–003 before closing #43.
+
+## H after G on 66f1ed1
+
+One change covers T027–031, FR-021–024 and SC-007. Keep #55 intact.
+Use a private timeline package, pass metadata out of the existing walker
+and add the CLI only with custody and negative fixtures in place.
+Query by recorded ID across restarts. Keep process claims separate from
+observed facts. Test independent stalled roots and a controlled child
+before accepting the join. Test directory and file swaps, damaged rows,
+mode changes and rollback against the G reader's kind list. Exercise
+both deadlines with stalled I/O, validate references before pruning
+and check gaps between the loss baseline and crossing. Replace the
+state directory between walks, during a walk and during the capacity
+check before locking. Test an extra SQLite page, conflicting links to
+one file and a growing file moved between overlapping scopes in both
+policy orders. Move an inode into a recovering slot and reverse the
+order of overlapping measurements. Simulate two bind mounts of one
+root and replace one mount. Replace the held lock and damage each
+image during sync. Simulate a drop in available space on each mount
+after serialization. Move a file into another root, add a hard link
+and move it back. Close a descriptor between two task claims on the
+same process. Check stored gaps, duplicate incident IDs, the 2 GiB
+boundary and the exact drop in available bytes before expiry.
+Stall a walk after it sees a moved file. Simulate a bind mount of each
+recorder directory and replace each during a walk. Test per-slot
+allocation sums near the integer limit and scope gaps without a
+frame summary. Add and drop slots between readings, including aliases.
+Reverse two conflicting readings at the same timestamp. Check a
+task file that loses privacy during the read and a valid database
+with mode 0644. Have two declared processes hold the same file open
+for writing and check the incident after readback. Fail a later
+descriptor lookup for each process in turn. Check device IDs on
+both sides of bit 31. Simulate file bind mounts with unchanged inode
+and link count. Query an alert on the 65th device and test a sample
+with 65 simultaneous crossings.
+Check current alert labels and sweep help when commands share an
+invalid argument. Test boot changes on both sides of a descriptor read,
+a missed observation, a failed alias and a closed output pipe.
+Revert H alone and remove the new policy
+entries. Leave private data in place.
+Requires independent review and CI on the exact head. D/T011 includes
+SC-007 and FR-021–024. No dependency on C and no provider activation.
+
+Constitution check before and after design: I–II need amendment 1.6.0
+with H. III–IV allow no actions. V–VI require bounded local helpers
+and a closed metadata format. VII retains the state lock and leaves
+audit alone. VIII has no dashboard changes. IX requires hostile fixtures.
+X and the database restriction limit SQLite use to the optional timeline.
+ADR 0003 explains the pinned Go driver and memory accounting. No other
+exception.

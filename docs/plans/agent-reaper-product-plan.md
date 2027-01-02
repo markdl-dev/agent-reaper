@@ -98,7 +98,7 @@ targets are revalidated immediately before each action. The following operations
 | D-13 | Scheduler: `agent-reaper schedule render|install|uninstall|status` for launchd user agents, report-only jobs by default; install requires `--yes`, writes a backup manifest, and is reversible; development never installs | auto-install five agents | Explicit opt-in, same policy as CLI |
 | D-14 | Harness hooks: `agent-reaper hooks render|install|uninstall --settings <file>` for Claude Code `SessionEnd`/`Stop`; the hook only *records* a session-end event (improving orphan evidence); backup, idempotency, readback, coexistence with existing hooks | host-wide sweep in Stop hook | Upstream hook swept host-wide ignoring rules |
 | D-15 | Remote/cloud: provider interface + named targets in config + explicit `--remote` opt-in; shipped GCE disk provider shells `gcloud` with configured project only; marked **unverified** until exercised with real credentials | hardcoded author projects | No implicit outbound action |
-| D-16 | State: plain files under `~/Library/Application Support/agent-reaper` (XDG on linux): `plans/`, `audit.jsonl` (append-only), `samples/` (resource history JSONL with retention), `sessions/`; all 0600/0700 | SQLite | No DB dependency; inspectable |
+| D-16 | State: plain files under `~/Library/Application Support/agent-reaper` (XDG on linux): `plans/`, `audit.jsonl` (append-only), `samples/` (resource history JSONL with retention), `sessions/`; all 0600/0700 | SQLite | Optional SQLite only for ADR 0003 |
 | D-17 | Redaction: argv values matching secret patterns (`--token=`, `sk-`, `ghp_`, `Bearer`, URL credentials, env-style `KEY=`) and home-relative paths are redacted in all outputs by default; env values are never stored | none | Process args routinely carry secrets |
 | D-18 | Notifications: dashboard + CLI status + optional local `notify` command hook / webhook seam requiring explicit config; no desktop-only notifications | macOS notification center | Headless hosts |
 | D-19 | OpenClaw: consume only stable read-only interfaces (documented CLI JSON / health endpoint on loopback) to mark gateway-owned processes protected and to display gateway health; never call mutating OpenClaw commands or edit its config | reimplement OpenClaw internals | Standalone boundary; avoid racing its own lifecycle |
@@ -135,7 +135,7 @@ slice, redesign or limitation is part of `docs/spec-kit-feature-roadmap.md`.
 
 - SC-1 Read-only by default: `scan`, `explain`, `report`, `status`, `serve` without
   `--allow-actions`, scheduler `report` jobs never signal, delete, fetch or push.
-  There are three exceptions (constitution v1.5.0, Principle I). The first is `watch` (ADR
+  There are three foreground workflows (constitution v1.6.0, Principle I). The first is `watch` (ADR
   0002). It is an explicit, foreground monitoring command. It may:
   - open, and when absent create, the private state directory and its lock under the same
     state-directory rules as the plan workflow;
@@ -143,7 +143,7 @@ slice, redesign or limitation is part of `docs/spec-kit-feature-roadmap.md`.
   - prune only its own expired or over-cap history segments, inside the dedicated history
     directory of the private state directory.
 
-  It never touches anything else.
+  With `--timeline` it may also maintain the private store in ADR 0003.
 
   The second is `serve` (DR-019), also explicit and foreground. It may open, and when absent
   create, the private state directory and its lock under the same rules, and create or

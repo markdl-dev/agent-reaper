@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/audit"
@@ -25,6 +27,7 @@ import (
 	"github.com/markdl-dev/agent-reaper/internal/redact"
 	"github.com/markdl-dev/agent-reaper/internal/report"
 	"github.com/markdl-dev/agent-reaper/internal/taxonomy"
+	"github.com/markdl-dev/agent-reaper/internal/timeline"
 )
 
 // Build metadata, set at build time with -ldflags; Commit and BuildDate fall
@@ -82,7 +85,9 @@ Usage:
   agent-reaper status [--json]
   agent-reaper disk-preview [--json]
   agent-reaper ` + sweepUsage + `
-  agent-reaper watch [--interval <dur>] [--count <n>] [--json]
+  agent-reaper watch [--interval <dur>] [--count <n>] [--timeline [--task-file <absolute>]] [--json]
+  agent-reaper timeline [--incident <alert-id>] [--json]
+  agent-reaper timeline-task
   agent-reaper plan [--only <pid>[,<pid>...]] [--runaway <pid>[,<pid>...]] [--json]
   agent-reaper plan --escalate <plan-id> [--json]
   agent-reaper plan list [--json]
@@ -104,8 +109,8 @@ authorized by its id and full digest: a cleanup plan gets graceful stop requests
 forced termination (SIGKILL) happens only when applying a separately created and authorized
 escalation plan (plan --escalate) for survivors. scan,
 explain, doctor, status, disk-preview, disk-sweep, plan list, plan show and audit change nothing; plan writes only its own
-plan file and audit records; watch (foreground) only appends its own monitoring history and
-prunes its own expired history segments in the state directory. Cleanup categories default to report mode (see the [cleanup] policy).
+plan file and audit records; watch maintains its own monitoring history and, with --timeline,
+a bounded local SQLite timeline. timeline and timeline-task are read-only. Cleanup categories default to report mode (see the [cleanup] policy).
 serve (foreground) starts a read-only dashboard on loopback (default 127.0.0.1:7341) or this
 host's own Tailscale address; it writes only its one-time login token file in the state
 directory, prints that file's path (never the token) and offers no actions.
@@ -117,6 +122,9 @@ var newCollector = proc.NewCollector
 type options struct {
 	diagnostics cliDiagnostics
 
+	timeline   bool
+	taskFile   string
+	incident   string
 	cmd        string
 	positional []string
 	policy     string
@@ -147,24 +155,30 @@ type options struct {
 
 // commandFlags lists the flags each command accepts besides --help.
 var commandFlags = map[string]map[string]bool{
-	"scan":         {"policy": true, "json": true, "no-color": true, "all": true, "sample": true, "verdict": true},
-	"explain":      {"policy": true, "json": true, "no-color": true, "sample": true},
-	"doctor":       {"policy": true, "json": true, "no-color": true, "state-dir": true},
-	"plan":         {"policy": true, "json": true, "no-color": true, "only": true, "runaway": true, "state-dir": true, "escalate": true},
-	"audit":        {"json": true, "no-color": true, "plan": true, "since": true, "until": true, "outcome": true, "state-dir": true},
-	"apply":        {"policy": true, "json": true, "no-color": true, "digest": true, "state-dir": true},
-	"disk-preview": {"policy": true, "json": true, "no-color": true, "state-dir": true},
-	"status":       {"policy": true, "json": true, "no-color": true, "state-dir": true},
-	"watch":        {"policy": true, "json": true, "no-color": true, "state-dir": true, "interval": true, "count": true},
-	"serve":        {"policy": true, "no-color": true, "state-dir": true, "listen": true, "allow-host": true},
-	"version":      {},
-	"help":         {},
+	"scan":          {"policy": true, "json": true, "no-color": true, "all": true, "sample": true, "verdict": true},
+	"explain":       {"policy": true, "json": true, "no-color": true, "sample": true},
+	"doctor":        {"policy": true, "json": true, "no-color": true, "state-dir": true},
+	"plan":          {"policy": true, "json": true, "no-color": true, "only": true, "runaway": true, "state-dir": true, "escalate": true},
+	"audit":         {"json": true, "no-color": true, "plan": true, "since": true, "until": true, "outcome": true, "state-dir": true},
+	"apply":         {"policy": true, "json": true, "no-color": true, "digest": true, "state-dir": true},
+	"disk-preview":  {"policy": true, "json": true, "no-color": true, "state-dir": true},
+	"status":        {"policy": true, "json": true, "no-color": true, "state-dir": true},
+	"watch":         {"policy": true, "json": true, "no-color": true, "state-dir": true, "interval": true, "count": true, "timeline": true, "task-file": true},
+	"timeline":      {"json": true, "state-dir": true, "incident": true, "no-color": true},
+	"timeline-task": {},
+	"serve":         {"policy": true, "no-color": true, "state-dir": true, "listen": true, "allow-host": true},
+	"version":       {},
+	"help":          {},
 }
 
-var valueFlags = map[string]bool{"policy": true, "sample": true, "verdict": true, "only": true, "runaway": true,
+var valueFlags = map[string]bool{"task-file": true, "incident": true, "policy": true, "sample": true, "verdict": true, "only": true, "runaway": true,
 	"state-dir": true, "plan": true, "since": true, "until": true, "outcome": true, "digest": true, "escalate": true,
 	"interval": true, "count": true, "listen": true, "allow-host": true}
-var boolFlags = map[string]bool{"json": true, "no-color": true, "all": true, "help": true, "h": true, "version": true}
+var boolFlags = map[string]bool{"timeline": true, "json": true, "no-color": true, "all": true, "help": true, "h": true, "version": true}
+
+func splitFlag(arg string) (name, value string, inline bool) {
+	return strings.Cut(strings.TrimLeft(arg, "-"), "=")
+}
 
 func parse(args []string) (*options, error) {
 	o := &options{set: map[string]bool{}}
@@ -182,7 +196,7 @@ func parse(args []string) (*options, error) {
 			}
 			continue
 		}
-		name, val, hasVal := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		name, val, hasVal := splitFlag(a)
 		o.set[name] = true
 		switch {
 		case valueFlags[name]:
@@ -241,6 +255,16 @@ func parse(args []string) (*options, error) {
 				o.escalate = val
 			case "digest":
 				o.digest = val // empty or missing digests are refused (and recorded) by apply
+			case "incident":
+				if !timeline.ValidID(val) {
+					return nil, errors.New("--incident needs a rapid loss ID")
+				}
+				o.incident = val
+			case "task-file":
+				if !strings.HasPrefix(val, "/") || len(val) > 4096 {
+					return nil, errors.New("--task-file needs an absolute path")
+				}
+				o.taskFile = val
 			case "interval":
 				d, err := time.ParseDuration(val)
 				if err != nil || d < 10*time.Second || d > time.Hour {
@@ -277,6 +301,8 @@ func parse(args []string) (*options, error) {
 				return nil, fmt.Errorf("flag --%s does not take a value", name)
 			}
 			switch name {
+			case "timeline":
+				o.timeline = true
 			case "json":
 				o.json = true
 			case "all":
@@ -350,7 +376,15 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	// when the default policy path cannot be resolved.
 	pid := 0
 	switch o.cmd {
+	case "timeline", "timeline-task":
+		if len(o.positional) > 0 {
+			return syntaxError("timeline commands take no arguments")
+		}
+		return runTimeline(o, stdout, stderr)
 	case "scan", "doctor", "status", "disk-preview", "watch", "serve":
+		if o.taskFile != "" && !o.timeline {
+			return syntaxError("--task-file requires --timeline")
+		}
 		if len(o.positional) > 0 {
 			return syntaxError(o.cmd + " takes no arguments")
 		}
@@ -490,12 +524,26 @@ type cliDiagnostics struct {
 	stdout, stderr io.Writer
 }
 
+func timelineArgument(arg string) bool {
+	if !strings.HasPrefix(arg, "-") {
+		return arg == "timeline" || arg == "timeline-task"
+	}
+	name, _, _ := splitFlag(arg)
+	return name == "timeline" || strings.HasPrefix(name, "task-file") || strings.HasPrefix(name, "incident")
+}
+
 // Malformed flags can obscure the command. Check the original arguments
 // only on failure so a flag value never redirects a valid command.
 func (u cliDiagnostics) usageError(diagnostic func()) int {
 	for _, arg := range u.args {
 		if arg == "disk-sweep" || (strings.HasPrefix(arg, "-") && strings.HasSuffix(arg, "=disk-sweep")) {
 			return runSweep(nil, os.Stdin, u.stdout, u.stderr)
+		}
+	}
+	for _, arg := range u.args {
+		if timelineArgument(arg) {
+			fmt.Fprintln(u.stderr, "agent-reaper: invalid timeline arguments. See --help.")
+			return ExitUsage
 		}
 	}
 	diagnostic()
@@ -507,6 +555,29 @@ func (u cliDiagnostics) syntaxError(msg string) int {
 		home, _ := os.UserHomeDir()
 		fmt.Fprintf(u.stderr, "agent-reaper: %s\n\n%s", redact.New(home).String(msg), usage)
 	})
+}
+
+// A blocked syscall may ignore cancellation. Let the command exit and
+// leave room for the result if the call eventually returns.
+func runBeforeDeadline(ctx context.Context, run func() bool) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	done := make(chan bool, 1)
+	go func() { done <- ctx.Err() == nil && run() }()
+	select {
+	case ok := <-done:
+		return ok && ctx.Err() == nil
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// Let writes to closed stdout return EPIPE so the command can exit 1.
+func catchBrokenPipe() func() {
+	brokenPipe := make(chan os.Signal, 1)
+	signal.Notify(brokenPipe, syscall.SIGPIPE)
+	return func() { signal.Stop(brokenPipe) }
 }
 
 func writeJSON(stdout, stderr io.Writer, v any) int {

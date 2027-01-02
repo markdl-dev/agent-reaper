@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/markdl-dev/agent-reaper/internal/alert"
@@ -134,6 +135,10 @@ func (r *Recorder) recordWithGrowth(s Sample, growth []GrowthRecord, eval Evalua
 	next, events := alert.Evaluate(r.Params, view.LatestState(), v.Observations, alert.Clock{Now: s.Time, Boot: s.Boot, Interval: r.Interval})
 	// History keeps only the recorded agent projection (FR-024).
 	rs := s
+	rs.LossScopes = slices.Clone(s.LossScopes)
+	for i, x := range rs.LossScopes {
+		rs.LossScopes[i] = x.forHistory()
+	}
 	if s.Agents != nil {
 		p := s.Agents.Recorded()
 		rs.Agents = &p
@@ -142,8 +147,8 @@ func (r *Recorder) recordWithGrowth(s Sample, growth []GrowthRecord, eval Evalua
 		p := s.Probe.Recorded()
 		rs.Probe = &p
 	}
-	v.LossGaps = lossGaps(rs, lossHistory, r.Params)
-	v.LossAlerts = rapidLoss(rs, lossHistory, r.Params)
+	v.LossGaps = lossGaps(s, lossHistory, r.Params)
+	v.LossAlerts = rapidLoss(s, lossHistory, r.Params)
 	rec := Record{
 		LossMaxGap: &r.Params.MaxGap,
 		LossScopes: rs.LossScopes,

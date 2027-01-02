@@ -980,3 +980,111 @@ func TestLossInvalidGrowthUnicode(t *testing.T) {
 		t.Fatal("accepted malformed growth history")
 	}
 }
+
+func TestLossLiveKinds(t *testing.T) {
+	for _, kind := range []string{"worktree", "temp"} {
+		t.Run(kind, func(t *testing.T) {
+			d := privateState(t)
+			for i, drop := range []int64{0, 1 << 30, 3 << 30} {
+				s := lossSample(i, drop)
+				n := int64(i * 4096)
+				s.LossScopes = []LossScope{
+					{Kind: kind, Device: 7, Stamp: "0123456789abcdef", Bytes: &n},
+					{Kind: "cache", Gap: "timeout"},
+				}
+				if i == 2 {
+					s.LossScopes[1].Kind = kind
+					s.LossScopes = append(s.LossScopes, LossScope{Kind: kind, Gap: "incomplete"})
+				}
+				res := recorder(d).Record(s, fixed(nil))
+				if !res.Recorded {
+					t.Fatal(res.Reason)
+				}
+				if i < 2 {
+					continue
+				}
+				if len(res.View.LossAlerts) != 1 {
+					t.Fatal(res.View.LossAlerts)
+				}
+				a := res.View.LossAlerts[0]
+				if len(a.Changes) != 1 || a.Changes[0] != (LossChange{1, kind, 8192}) || a.CreditScope != 1 {
+					t.Fatal(a)
+				}
+				gaps := strings.Join(a.Gaps, " ")
+				if strings.Contains(gaps, "scope 1 ") {
+					t.Fatal("spurious gap for stable scope", a.Gaps)
+				}
+				for _, want := range []string{
+					"scope 2 (" + kind + ") current timeout",
+					"scope 2 changed from cache to " + kind,
+					"scope 2 intermediate kind changed from cache to " + kind,
+					"scope 3 (" + kind + ") missing at baseline",
+				} {
+					if !strings.Contains(gaps, want) {
+						t.Fatalf("want %q, got %v", want, a.Gaps)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestLossHistoryRollbackToG(t *testing.T) {
+	for _, kind := range []string{"temp", "worktree"} {
+		t.Run("directory_to_"+kind, func(t *testing.T) {
+			d := privateState(t)
+			a, b := lossSample(0, 0), lossSample(1, 3<<30)
+			growth := int64(4096)
+			a.LossScopes = []LossScope{{Kind: "directory", Device: 7, Stamp: "0123456789abcdef", Bytes: new(int64)}}
+			b.LossScopes = []LossScope{{Kind: kind, Device: 7, Stamp: "0123456789abcdef", Bytes: &growth}}
+			if res := recorder(d).Record(a, fixed(nil)); !res.Recorded {
+				t.Fatal(res.Reason)
+			}
+			res := recorder(d).Record(b, fixed(nil))
+			if !res.Recorded || len(res.View.LossAlerts) != 1 {
+				t.Fatal("missing crossing", res.Reason)
+			}
+			got := res.View.LossAlerts[0]
+			if len(got.Changes) != 0 || got.CreditScope != 0 || got.Unattributed != got.Lost ||
+				!strings.Contains(strings.Join(got.Gaps, " "), "scope 1 changed or on another device (baseline directory, current "+kind+")") {
+				t.Fatal(got)
+			}
+		})
+	}
+	d := privateState(t)
+	for i, kind := range []string{"temp", "worktree", "directory"} {
+		s := lossSample(i, int64(i)*3<<30)
+		s.LossScopes = []LossScope{{Kind: kind, Device: 7, Stamp: "0123456789abcdef", Bytes: new(int64)}, {Kind: kind, Gap: "timeout"}}
+		res := recorder(d).Record(s, fixed(nil))
+		if !res.Recorded || s.LossScopes[0].Kind != kind {
+			t.Fatal(res.Reason, s.LossScopes)
+		}
+		if i == 1 && (len(res.View.LossAlerts) != 1 || len(res.View.LossAlerts[0].Changes) != 0) {
+			t.Fatal("compared across classifications")
+		}
+	}
+	st, err := history.Open(d.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	lines, err := st.Read(history.SeriesSample, at(0).Time)
+	if err != nil || len(lines.Lines) != 3 {
+		t.Fatal(err)
+	}
+	for _, line := range lines.Lines {
+		var r Record
+		if json.Unmarshal(line, &r) != nil || !validRecord(r) || len(r.LossScopes) != 2 {
+			t.Fatal("invalid v1 record")
+		}
+		for _, scope := range r.LossScopes {
+			// Frozen kind allowlist at 66f1ed1. LossScope.UnmarshalJSON
+			// also rejects extra fields, including nested classifications.
+			switch scope.Kind {
+			case "directory", "cache", "build", "emulator", "project", "agent":
+			default:
+				t.Fatalf("G rejects %q", scope.Kind)
+			}
+		}
+	}
+}

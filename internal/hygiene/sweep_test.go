@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/markdl-dev/agent-reaper/internal/policy"
 	"golang.org/x/sys/unix"
 )
 
@@ -481,5 +482,80 @@ func TestSweepCancelDuringCapacity(t *testing.T) {
 	}
 	if probes != 0 || r.Complete || r.Gaps["timeout_or_cancel"] != 1 || left != 10 || pin.file != nil {
 		t.Fatalf("probes=%d left=%d pin=%v inventory=%+v", probes, left, pin.file != nil, r)
+	}
+}
+
+// Model two statx mount IDs for one device and inode without mounting anything.
+func TestTimelineBindRoots(t *testing.T) {
+	r := Inventory{Identity: "7-2a", device: 7, mount: 10, Complete: true, CapacityKnown: true}
+	target := policy.LossTarget{Path: "/first", Kind: "build"}
+	a, _ := r.TimelineScope(target)
+	r.mount++
+	target.Path = "/second"
+	b, _ := r.TimelineScope(target)
+	if a.Root == "" || a.Root != b.Root || a.Stamp == b.Stamp {
+		t.Fatal("lost physical identity or mount continuity", a, b)
+	}
+	r.excluded = []FileID{{Device: 7, Inode: 99}}
+	c, _ := r.TimelineScope(target)
+	if c.Root != b.Root || c.Stamp == b.Stamp {
+		t.Fatal("state exclusion did not break continuity", b, c)
+	}
+	r.Identity = "7-2b"
+	d, _ := r.TimelineScope(target)
+	if d.Root == c.Root || d.Stamp == c.Stamp {
+		t.Fatal("different roots collided", c, d)
+	}
+	r.gap("mount")
+	if failed, _ := r.TimelineScope(target); failed.Root != "" || failed.Bytes != nil {
+		t.Fatal("failed mount advertised a measured root", failed)
+	}
+}
+
+func TestTimelineSightingsDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		var seen Sightings
+		first := FileID{Device: 1, Inode: 1}
+		seen.add(ctx, first)
+		time.Sleep(time.Second)
+		seen.add(ctx, FileID{Device: 1, Inode: 2})
+		files := seen.Presence()
+		if obs, ok := files[first]; !ok || obs != (FileObservation{}) || len(files) != 1 {
+			t.Fatal("late or missing sighting", files)
+		}
+	})
+}
+
+func TestTimelineMultipleExclusions(t *testing.T) {
+	root := tree(t)
+	var ids []FileID
+	for _, name := range []string{"a", "b"} {
+		dir := root + "/" + name
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dir+"/private", []byte("private"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var st unix.Stat_t
+		if err := unix.Lstat(dir, &st); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, fileID(st))
+	}
+	stamp := func(exclude []FileID, count int) string {
+		t.Helper()
+		inv, files := WatchInventory(t.Context(), root, 32, exclude, &Sightings{})
+		s := inv.LossScope(policy.LossTarget{Path: root, Kind: "build"})
+		if s.Bytes == nil || inv.Files != count || len(files) != count {
+			t.Fatal("lost exclusions", inv, files)
+		}
+		return s.Stamp
+	}
+	both := stamp(ids, 2)
+	if both == stamp(ids[:1], 3) || both == stamp(ids[1:], 3) || both != stamp([]FileID{ids[1], ids[0]}, 2) {
+		t.Fatal("stamp must identify the set of skipped directories")
 	}
 }

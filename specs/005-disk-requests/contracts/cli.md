@@ -40,10 +40,11 @@ unless `--json` is set. The sweep accepts `--no-color`, checks that
 and accesses neither through those flags. Usage errors print only the
 fixed sweep help to stderr (exit 2). The CLI also uses this help for
 any exit-2 error when `disk-sweep` appears as a separate argument or an
-inline flag value. This includes a missing command, malformed `serve`
+inline flag value. This covers a missing command, malformed `serve`
 flags (`--listen` and `--allow-host`) and a `--sample` interval too short
-for the policy. This keeps private paths out of diagnostics even
-when malformed flags obscure the command. Valid commands can still use
+for the policy. Sweep help also takes precedence for
+`timeline --incident=disk-sweep`. This keeps private paths out of
+diagnostics when malformed flags obscure the command. Valid commands can still use
 `disk-sweep` as a flag value.
 
 Use physical absolute paths. System scope starts at / on Linux and at
@@ -256,7 +257,7 @@ persistence is unknown. Neither conclusion predicts future use.
 
 The alert lists each intermediate walk failure once per scope number,
 kind and reason in `gaps`, even if the scope disappeared before the alert.
-Eight positions, six kinds and four reasons allow at most 192 walk failures.
+Eight positions, eight kinds and four reasons allow at most 256 walk failures.
 The alert reports missing intermediate swap readings once. It flags scopes
 that disappear or appear only between endpoints. Watch compares successive
 kinds and checks identity and device across successive complete readings,
@@ -268,21 +269,23 @@ Matching complete endpoints still supply the signed change and estimate.
 
 Each optional `[[monitor.loss]]` requires a `path` (absolute or starting
 with `~/`, no parent traversal) and a `kind` of `directory`, `cache`, `build`,
-`emulator`, `project` or `agent`. Supply at most eight. Watch visits these
-in policy order after host collection, before waiting for the health probe.
+`emulator`, `project`, `agent`, `temp` or `worktree`. Supply at most eight.
+Watch starts eligible walks concurrently after host collection and returns
+the results in policy order before waiting for the health probe.
 The probe has its own timeout. All scopes share 2,048 entries and at most
 250 ms of remaining sample time. The walker stops at depth 16 and reads
 no file contents. Scope gaps identify why a measurement is missing.
 
 - `budget_exhausted` skips this sample. Watch retries on the next sample.
-- `timeout` means the walk timed out. Watch stops walking for the session.
-- `disabled_after_timeout` marks later skips until watch restarts.
+- `timeout` means the walk timed out. Retry this scope after the worker returns.
+- `disabled_after_timeout` is readable in legacy records.
 - `incomplete` means the walk could not establish a complete total.
 
 If directory sampling uses up the host budget, watch reports a sample
 overrun. A walk can time out at 250 ms while the host still has time.
-In that case watch reports only the scope timeout. Once sampling is
-disabled, a host overrun leaves `loss directories` out of `budget_reasons`.
+In that case watch reports only the scope timeout. Each recovered slot
+appears once in `rapid_loss_recovered_scopes` at the next host output,
+including recovery during an intermediate pass.
 
 Alert gaps distinguish baseline and current scope failures. When a scope
 changes kind, the alert names both kinds and reports any baseline failure
@@ -291,3 +294,130 @@ its baseline failure even when the new list is empty. Neither case
 contributes an allocation estimate.
 Scope settings show only position and kind. The hourly growth series and
 manual sweep checkpoints stay separate.
+
+## Increment H
+
+History v1 records `temp` and `worktree` as `directory`. The timeline,
+live changes and current alert gaps retain the configured kind. Earlier
+failures use the label stored in history. A different classification
+or a change in state subtree exclusion breaks the allocation comparison.
+If the stamps differ and history calls the scope `directory`, show
+that baseline label alongside the current `temp` or `worktree` label.
+
+`watch --timeline [--task-file ABSOLUTE]` adds timeline health to
+watch output. Read private task declarations as described in the README.
+`timeline [--incident ID] [--json]` reads existing frames without creating
+state. Take the ID from `alert_id=` on the text alert or
+`rapid_loss_alerts[].alert_id` in JSON. Both commands accept `--state-dir`.
+One two-second deadline covers state lookup, snapshot validation,
+incident selection and output. Query errors, including a closed stdout
+pipe, return 1. Diagnostics are generic and stop at the deadline.
+
+Malformed timeline arguments return 2 without echoing paths or IDs.
+This applies to both single and double dashes, even when another flag
+consumes the task file argument as its value.
+
+Scope workers retry after return. Only old history can say
+`disabled_after_timeout`. A timeout affects one slot.
+
+`timeline-task` emits a declaration array to stdout. Each object has
+`trigger`, `task`, `session`, `actor`, `project`, `pid`, `start_us` and
+optionally `root` with its own PID and start. Read only the five
+allowlisted IDs from the command's own environment. Declarations confer
+no authority. Require exact lowercase ASCII field names, including in
+`root`. Refuse duplicates after decoding escapes. A declared root must
+be a distinct ancestor of the worker. If several declarations share
+the same `pid` and `start_us`, watch reports `ambiguous` and gives
+that process no file links. This holds even if only one descriptor
+check succeeds. If distinct declared processes hold the same file
+open for writing, watch reports `ambiguous`. The change has no
+`task_link` and its `writer_evidence` is `unknown`. The incident
+reference omits `task` and reports `process_to_file` as `unknown`.
+Watch checks the task file's owner, mode 0600 and single link before
+and after reading. A failed check gives `task_unavailable`.
+
+Frame `at` anchors host comparisons. Each file ID appears at most once
+in the frame's changes. If a file grows while moving between comparable
+scopes, watch reports the difference and checks writable access at the
+destination. Overlapping walks share the latest measured baseline for
+each file. If the latest readings tie in time but differ in bytes,
+watch reports `partial`, skips that file's change and waits for a
+fresh baseline. A sighting in a recovering scope prevents a disappearance
+claim even when that scope lacks a baseline. A hard link can rule out
+disappearance or creation without contributing an allocation reading.
+On timeout, only device and inode pairs seen before the deadline can
+supply that evidence. Late results cannot supply a new baseline.
+Change `observed_at` records the start of the file metadata
+check, or pass completion for disappearance.
+Task `descriptor_at` records when the descriptor read attempt ended.
+Watch checks the boot ID and lineage on both sides of the read and
+keeps verified tasks even if the descriptor buffer fills or a vnode
+lookup fails. A missing or changed boot ID leaves the task unverified
+(`identity_unverified`).
+If any declaration fails identity checks or any descriptor scan is
+incomplete (`descriptor_gap`), the entire frame has unknown writers.
+This includes a vnode lookup that fails after watch finds a match.
+Queries omit the links in both frames and incident references, even
+for earlier recordings with either gap.
+A task that started after the file observation gets no link. Watch reports
+`timing_unverified` for a match that fails this check.
+
+Watch includes `timeline.status`, a change count and optional gaps.
+Each host frame keeps at most 64 readable devices after combining
+aliases. `volumes_capped` means watch omitted devices. It keeps the
+devices for the first 64 alerts, then fills remaining slots in target
+order. `alerts_capped` means additional IDs appear only in the rapid
+loss output and history. Watch includes each applicable marker in
+`timeline.gaps` and the recorded frame. A frame over 32 KiB gives `frame_limit` and
+stores no IDs for that sample.
+`timeline.recovered_scopes` lists each resumed slot once at the next
+host sample. A worktree with only protected entries excluded can
+recover here while its ordinary rapid loss scope stays incomplete.
+Watch excludes state and its `timeline` and `samples` directories even
+through bind mounts. It checks their identities before and after each
+walk and discards the result on replacement. Missing state or boot identity,
+including a stale boot ID on a file-only pass, gives `identity_unavailable`.
+An outstanding recorder gives `blocked`. After either skip the next
+recorded frame carries `sample_gap` and starts a new file baseline
+without changes. Reads and appends reject changes on such a frame,
+reused incident IDs and crossings at or below 2 GiB. They also reject
+a slot whose changed files together claim more `after_bytes` than its
+`allocated_bytes`.
+When both endpoints identify the same boot, device and volume, reads
+and appends reject a `lost_bytes` value that differs from the drop in
+`available_bytes`. A missing baseline leaves the incident partial.
+Timeline failures leave the history append result intact. Host samples
+carry the retained G claims.
+
+Linux checks mount IDs for the lock,
+database and journal against their parent directories. A file mount
+crossing or missing mount ID stops the operation. The timeline directory
+can use another filesystem. A same-device bind there fails the check.
+
+A file-only observation can record intermediate changes, task arrivals
+and exits, and changes in coverage. Query returns
+`confidence`, `frames`, `incidents` and `truncated`. Frame task references
+start at one. Each incident includes up to 64 references for the same
+device in frames after the baseline through the crossing. Reference
+`at` uses the file observation time. `evidence_capped` covers both the
+64-change frame limit and the incident limit. A later boot or volume
+break invalidates the references even after truncation. The default
+view sets `truncated` only when it omits frames beyond 100 or incidents
+beyond 16.
+
+Use the first host reading no more than one minute after each horizon.
+Check host intervals starting at the loss baseline. File-only frames
+do not count as host readings. A gap over two minutes through the
+crossing invalidates file references and marks all allocation readings
+partial. Available space uses the crossing as its baseline. After the
+crossing a different boot, volume key, capacity or gap over two minutes
+leaves recovery unknown. A missing scope endpoint or any scope gap
+through the reading sets `partial` to true. Check for added, missing
+and changed slots, including aliases, even on file-only frames.
+The query detects slot changes and `protected_excluded` even when
+the frame omits the summary marker.
+On measured scopes, `id` checks continuity within a slot,
+including the mount. The optional `root_id` identifies the physical
+directory across slots. Both are opaque. Use the first comparable
+slot for each directory, even across Linux bind mounts.
+Never infer pressure closure.

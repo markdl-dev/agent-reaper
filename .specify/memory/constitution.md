@@ -1,3 +1,4 @@
+<!-- 1.5.0 to 1.6.0. I and II add the timeline exception. State permits only that SQLite use. No removals or deferred items. -->
 # Agent Reaper Constitution
 
 ## Core Principles
@@ -6,7 +7,7 @@
 
 Every command, page and scheduled job MUST be read-only unless it is explicitly executing an
 authorized plan. The only exceptions are the plan workflow's own bookkeeping, as defined in
-Principle II, the monitoring-history exception, the dashboard-authentication exception
+Principle II, the monitoring-history and timeline exceptions, the dashboard-authentication exception
 and the disk request exception below. `scan`, `explain`, `status`, `report`, `doctor`, and the dashboard without
 actions enabled MUST NOT send signals, delete or move files, run Git commands that change
 state, fetch from remotes, or push. Read-only behaviour MUST be proven by tests, not by naming.
@@ -14,7 +15,7 @@ state, fetch from remotes, or push. Read-only behaviour MUST be proven by tests,
 **Monitoring-history exception.** `watch` is an explicit, foreground monitoring command. It may
 open, and when absent create, the private state directory and its state lock under the same
 state-directory rules that already apply to the plan workflow. This exception does not widen
-those rules. Its only other filesystem mutations are inside the dedicated monitoring-history
+those rules. Except for the timeline below, its only other filesystem mutations are inside the dedicated monitoring-history
 directory within the private state directory, where it may:
 
 - create that directory;
@@ -31,9 +32,19 @@ These writes and deletions are host filesystem mutations and MUST be treated as 
 - Ambiguous or damaged state stops recording rather than deleting.
 - Recording is serialized by the state lock.
 
-`watch` MUST NOT delete, rename or truncate anything else. That covers the audit ledger, plans
-and any file outside that directory. Its signalling is restricted exactly as for the observe
-commands named above.
+Outside the history and timeline exceptions, `watch` MUST NOT delete,
+rename or truncate any file. This protects the audit ledger and plans.
+Its signalling is restricted exactly as for the observe commands named above.
+
+**Timeline exception.** Only foreground `watch --timeline` may create the
+private `timeline` directory in validated state and maintain its SQLite
+`events.db` and transient `events.db-journal` there. Require the state
+lock, 0700 directory and 0600 files. Refuse links, unexpected entries,
+owners, permissions, damaged state or low space. Bound processing time,
+memory, file sizes including the journal, record count and retention.
+Only timeline observations may expire or be pruned. No migration,
+repair, workload actions or audit changes. Queries MUST be read-only.
+Tests MUST prove isolation and failure behaviour.
 
 **Dashboard-authentication exception.** Explicit foreground `serve` may open, and when
 absent create, the private state directory and its state lock under the existing
@@ -99,17 +110,18 @@ that lists exact targets, identity snapshots, reasons, evidence and the policy d
 The operator MUST authorize that plan by identifier and digest. Execution may only skip
 targets and MUST NOT add, broaden or substitute them.
 
-Four exceptions apply under Principle I:
+Five exceptions apply under Principle I:
 
 - the bookkeeping that the plan workflow itself requires: persisting plans, appending audit
   records, and atomically writing or replacing the tool's own integrity metadata (such as the
   audit anchor), including removing a temporary file that the same write just created;
 - the bounded monitoring-history maintenance permitted by Principle I;
+- the optional timeline maintenance permitted by Principle I;
 - the bounded dashboard-authentication bookkeeping permitted by Principle I, and
 - only the bounded disk records and explicit review requests permitted by Principle I.
 
 None may touch workloads, user data or any file the tool does not own. Outside plan execution,
-plans and audit records are never deleted. Only monitoring-history segments and expired closed disk records
+plans and audit records are never deleted. Only timeline observations, monitoring-history segments and expired closed disk records
 may be discarded under their respective Principle I limits.
 
 Rationale: a confirmation that differs from what runs is not consent.
@@ -200,7 +212,8 @@ Rationale: a small, auditable codebase is part of the safety story.
 - Primary platform: macOS (darwin/arm64 and darwin/amd64). Linux builds and collectors exist
   for CI and partial support; unsupported collectors report `unknown`, never guessed data.
 - State: plain files under the per-user application-support directory with 0700/0600
-  permissions; no database dependency.
+  permissions. The only database dependency permitted is optional local SQLite
+  for the timeline under Principle I.
 - Dashboard: `net/http`, `html/template`, `embed`; minimal hand-written JavaScript only where
   progressive enhancement needs it.
 - Third-party source reuse MUST keep license, copyright and attribution obligations and be
@@ -260,4 +273,4 @@ expanding guidance, PATCH for clarifications. Reviews of every specification, pl
 request MUST check compliance with these principles; deviations must be justified in writing
 or rejected.
 
-**Version**: 1.5.0 | **Ratified**: 2026-11-28 | **Last Amended**: 2026-12-30
+**Version**: 1.6.0 | **Ratified**: 2026-11-28 | **Last Amended**: 2027-01-02

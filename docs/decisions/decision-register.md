@@ -892,3 +892,94 @@ window per recognized process and resets on restart. Use the largest demand sign
 instead of adding overlapping measurements. Reserve one CPU for other work.
 The estimate cannot authorize actions. Revisit the reserve if workload measurements
 show systematic overestimates. See the F03 quickstart for regression tests.
+
+## DR-030. Private disk timeline
+
+2027-01-02. The owner approved opt-in SQLite evidence for #43 H.
+[ADR 0003](0003-local-timeline.md) records the proposed custody rules,
+costs, alternatives and review conditions. The proposed Go driver keeps
+SQLite off state paths and enforces a hard heap limit. Every build gains
+the pinned dependencies in go.mod. Supersede DR-029's permanent
+timeout stop with one outstanding walk per scope. A slow mount should
+not silence every other scope. No delivery, cleanup or migration.
+
+The loss detector can accept a baseline older than the timeline's
+two-minute limit between host samples. Keep the alert, mark allocation
+coverage partial and omit incident links across that gap. Available
+space changes since the crossing still use comparable host readings.
+The [CLI contract](../../specs/005-disk-requests/contracts/cli.md#increment-h)
+defines both windows. Revisit the limit if the host cadence changes.
+
+For H review, pair file observations before counting disappearances.
+Taking the first scope in policy order lost growth when an open file
+moved out of a nested directory. Use the latest measured allocation
+as the file's next baseline. Otherwise a change in walk order can
+count growth twice. Prefer a continuing scope when it saw the same
+allocation as the latest comparable walk. A sighting during recovery
+can rule out disappearance even when the slot cannot supply a delta.
+The indexes use the existing bounded samples. A matching descriptor
+still proves access alone. Revisit pairing if the sampler gains
+evidence of inode reuse between passes.
+
+Linux bind mounts can give one directory several mount IDs. Keep the
+mount in the comparison for each slot. Add an opaque physical root ID
+to measured timeline scopes so the incident counts that directory once.
+This costs one extra field per measured scope within the same frame
+limit. Earlier frames remain readable. If both endpoints lack the field,
+distinct bind mounts cannot be identified as aliases. Revisit this
+choice if the walker can distinguish independent views of a directory.
+See the [fixture results](../../specs/005-disk-requests/verification.md#h-review-of-3b429ef-2027-01-02).
+
+A sync can leave the expected inode in place with the wrong bytes.
+Compare the journal with the old image before overwriting the database,
+then check both images before removing the journal. This adds bounded
+reads through the open descriptors within the same append deadline.
+Recheck space on both mounts after SQLite builds the image. Revisit
+the cost if these reads interrupt sampling. The
+[review fixtures](../../specs/005-disk-requests/verification.md#h-review-of-e379aa2-2027-01-02)
+also cover changes in file visibility, competing task declarations
+and the loss calculation before pruning.
+
+A stalled walk can see a moved file before the deadline. Keep those
+device and inode pairs in memory so another slot cannot report a false
+disappearance. The shared entry limit bounds the extra list. Late
+results supply no measurements. Check the identities of `timeline` and
+`samples` separately because a bind mount can hide their parent.
+Derive partial coverage from scope gaps so older frames remain readable
+without a summary marker. Revisit the identity checks if the recorder
+adds another directory. See the
+[review fixtures](../../specs/005-disk-requests/verification.md#h-review-of-1617ff5-2027-01-02).
+
+When two walks report 4 KiB and 8 KiB for the same inode at the
+same time, choosing the first can invent 4 KiB of growth on the
+next pass. If the latest readings tie and disagree, keep the sighting
+and discard the size. Keep other files' baselines. Compare each
+frame's slots with the loss baseline before combining aliases so a
+new alias cannot hide a coverage gap. Both checks use the existing
+bounded observations. Revisit the tie rule if the walker gains a
+reliable order for simultaneous readings. See the
+[review fixtures](../../specs/005-disk-requests/verification.md#h-review-of-9c2a23a-2027-01-02).
+
+A Linux file bind can expose another database with its original
+device, inode and single link. Compare the mount IDs of the open
+file, directory entry and parent for the state lock, database and
+journal. This adds three Linux metadata calls per attachment check.
+Commands that open the state lock now need `statx` mount IDs. Keep
+support for a dedicated timeline filesystem. Reject a same-device
+bind of the directory. Revisit that distinction if state gains a
+persistent identifier that can tie a separate volume to its lock.
+
+A failed vnode lookup can hide a second writer. Withhold links
+for the whole frame when any declaration lacks coverage. This can
+hide a valid match on an unrelated file. If the lookup succeeds
+and only the link count differs, the device and inode still tell us
+which file to exclude. Queries apply the coverage rule to older
+frames without changing stored bytes.
+
+Keep the existing limit of 64 devices per frame. Taking the first
+64 targets could drop the only alert. Reserve slots for alerts first
+and report both device and alert omissions. The rapid loss output
+keeps every ID. Revisit this limit if operators need more simultaneous
+incidents within the 32 KiB frame budget. These choices are part of
+the H proposal under review. See the
+[review fixtures](../../specs/005-disk-requests/verification.md#h-review-of-7e07d06-2027-01-02).

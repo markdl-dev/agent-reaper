@@ -75,20 +75,22 @@ func HistoryWindow(p *policy.Policy) time.Duration {
 
 // View is everything status and watch render for one sample.
 type View struct {
-	LossGaps     []string
-	LossAlerts   []LossReport
-	Sample       Sample
-	Derived      Derived
-	Observations []alert.Observation
-	State        alert.State   // evaluated state (recorded by watch, display-only for status)
-	Transitions  []alert.Event // transitions this sample produced
-	Overall      string
-	History      HistoryView
-	Stale        bool
-	Recorded     bool
-	RecordReason string
-	Settings     []string
-	CapUnmet     bool
+	LossRecovered []int
+	Timeline      *TimelineHealth
+	LossGaps      []string
+	LossAlerts    []LossReport
+	Sample        Sample
+	Derived       Derived
+	Observations  []alert.Observation
+	State         alert.State   // evaluated state (recorded by watch, display-only for status)
+	Transitions   []alert.Event // transitions this sample produced
+	Overall       string
+	History       HistoryView
+	Stale         bool
+	Recorded      bool
+	RecordReason  string
+	Settings      []string
+	CapUnmet      bool
 	// Growth is each configured growth target from recorded history
 	// (increment C); status never measures.
 	Growth []GrowthTargetView
@@ -151,4 +153,12 @@ func RecentEvents(hv HistoryView, n int) []alert.Event {
 		ev = ev[len(ev)-n:]
 	}
 	return ev
+}
+
+// TimelineHealth is live watch output only. No timeline data enters F03.
+type TimelineHealth struct {
+	Status    string   `json:"status"`
+	Changes   int      `json:"changes"`
+	Gaps      []string `json:"gaps,omitempty"`
+	Recovered []int    `json:"recovered_scopes,omitempty"`
 }

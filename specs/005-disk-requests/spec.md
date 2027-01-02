@@ -157,3 +157,77 @@ links, mount changes and hostile input. Prove isolation and progress elsewhere.
 SC-006 Synthetic traces cover byte and time boundaries, healthy disks,
 interior peaks, restart, recovery, stale or absent history, changed identity,
 overlap, incomplete sweeps, redaction and watch alert output.
+
+## Increment H for US1 after G
+
+An operator investigating a rapid loss wants to see which tasks had
+write access to growing files, what persisted and where observation failed.
+
+- FR-021 Only explicit foreground watch may record the private local
+  timeline. Bound work, records, age and disk use including sidecars.
+  Validate all rows and their references before query or mutation.
+  Reject a database whose declared page count disagrees with its size.
+  Reject repeated file identities or volume devices within a frame and
+  crossings without a matching host reading. Keep up to 64 devices
+  per host frame. Give alerting devices priority and report any omitted
+  volumes or alerts. Preserve the full FR-018 output. Require the FR-018 loss
+  threshold and a unique incident ID across stored frames. Check the
+  reported loss against comparable endpoints before pruning. Refuse file
+  changes in a frame marked `sample_gap`. Reject a frame if the sum of
+  changed files' `after_bytes` in any slot exceeds that slot's allocation.
+  Open the lock relative to the checked state directory descriptor.
+  Refuse file mount crossings at the lock, database and journal.
+  Reject same-device bind mounts of the timeline directory.
+  Recheck the held lock before database writes, truncation and journal
+  removal. Bind writes to checked descriptors. Verify the synced
+  journal against the prior image before overwrite. Verify the synced
+  database before removing the journal or reporting success.
+  Start the append deadline on entry and check
+  cancellation before mutations. Refuse low space on either filesystem
+  and recheck both after building the image. Preserve G history
+  compatibility, audit and defaults.
+- FR-022 Capture opaque task context and recheck same-user boot, process
+  start and ancestry around writable descriptor evidence. A declared
+  root must be a distinct ancestor. State the confidence of each link.
+  Record file and descriptor times. A later process
+  cannot receive a link for an earlier observation. Keep timing-only and
+  ambiguous writers unknown. If multiple declarations share a PID
+  and start time, leave that process unlinked. If distinct declared
+  processes hold writable descriptors for one inode, leave that file
+  unlinked. If a descriptor scan fails, finish the identity checks
+  and keep each verified task. Withhold all writer links for a frame
+  if any declaration lacks verified identity or complete descriptor coverage.
+  Require a regular task file owned by the current user with
+  mode 0600 and one link before and after reading it.
+- FR-023 Observe allocated bytes and changes in selected trees, including
+  temporary and build worktrees. Exclude state and its `timeline` and
+  `samples` directories by identity, including through bind mounts.
+  Recheck those identities on each walk. Pair observations by device and
+  inode before inferring disappearance. A sighting in a recovering or
+  incomplete walk rules out disappearance even for a hard link. On
+  timeout keep only identities seen before the deadline.
+  Use each inode's latest measured allocation as its next baseline.
+  If measurements at the latest timestamp disagree, mark the pass
+  partial and reset that inode's baseline without reporting a change.
+  Moving a file between comparable roots
+  must give the same allocation change in either policy order. Never sum
+  overlapping roots or shared volume readings. Show gaps and start a
+  fresh file baseline after missed observations.
+  Retry timed-out roots independently with a fixed worker ceiling.
+  Report full and partial scope recoveries separately in host output.
+- FR-024 Show the G alert ID in text and JSON watch output. Support
+  read-only text and JSON queries by ID. Give each query two seconds,
+  including filesystem calls. Report observed
+  peaks, temporary and retained growth and signed available space changes
+  at five and fifteen minutes. Check mount continuity in each slot before
+  counting a physical directory once across aliases, including bind
+  mounts. Mark allocation coverage partial for any scope gap through
+  the reading, even if the frame omits the summary marker. Check for
+  added, missing or changed slots in every frame before combining aliases.
+  Report truncation only for omitted results.
+  Check host continuity from the loss baseline through each horizon.
+  No owner contact or incident closure.
+
+SC-007 Disposable tests join a small real write to its task while excluding
+a concurrent process. Exercise short lifetimes, gaps, aliasing, restart,
+PID reuse, timeout and recovery, privacy, hostile state, pruning and low space.

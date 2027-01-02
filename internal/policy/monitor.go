@@ -181,6 +181,11 @@ type LossTarget struct {
 }
 
 func ValidLossKind(k string) bool {
+	return k == "temp" || k == "worktree" || ValidHistoryLossKind(k)
+}
+
+// ValidHistoryLossKind is the closed v1 monitoring history vocabulary.
+func ValidHistoryLossKind(k string) bool {
 	switch k {
 	case "directory", "cache", "build", "emulator", "project", "agent":
 		return true
@@ -425,7 +430,7 @@ func (p *Policy) applyMonitor(f fileMonitor) error {
 			return errf("%s: expected exactly one path and one kind", what)
 		}
 		if !ValidLossKind(g.Kind) {
-			return errf("%s: expected directory, cache, build, emulator, project or agent", what)
+			return errf("%s: expected directory, cache, build, emulator, project, agent, temp or worktree", what)
 		}
 		path, err := monitorPath(g.Path, what)
 		if err != nil {

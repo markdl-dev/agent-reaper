@@ -141,6 +141,60 @@ func TestLockRefusesSymlink(t *testing.T) {
 	}
 }
 
+func TestLockAtUsesOpenDirectory(t *testing.T) {
+	path := privateDir(t)
+	dir, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	if err := os.Rename(path, path+"-original"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := LockAt(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	original, err := Open(path+"-original", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held, err := original.LockHeld(); err != nil || !held {
+		t.Fatal("original directory unlocked", err)
+	}
+	if entries, err := os.ReadDir(path); err != nil || len(entries) != 0 {
+		t.Fatal("locked replacement directory", entries, err)
+	}
+}
+
+func TestLockRefusesReplacedDirectory(t *testing.T) {
+	sd, err := Open(privateDir(t), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := privateDir(t)
+	if err := os.Rename(sd.Path, sd.Path+"-original"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, sd.Path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sd.LockHeld(); err == nil {
+		t.Error("probed through replacement symlink")
+	}
+	if lock, err := sd.Lock(); err == nil {
+		_ = lock.Release()
+		t.Error("acquired lock through replacement symlink")
+	}
+	if entries, err := os.ReadDir(other); err != nil || len(entries) != 0 {
+		t.Fatal("modified neighboring directory", entries, err)
+	}
+}
+
 func TestWriteFileAtomic(t *testing.T) {
 	sd, err := Open(privateDir(t), false)
 	if err != nil {
@@ -352,5 +406,67 @@ func TestCreateFlushesEveryNewLevel(t *testing.T) {
 	}
 	if got := mode(target); got != 0o700 {
 		t.Fatalf("state mode %o, want 0700", got)
+	}
+}
+
+// Simulate a file bind without creating a mount. The real descriptor
+// and name agree on owner, mode, link count, device and inode throughout.
+func TestTimelineMountIsolation(t *testing.T) {
+	defer func() { lookupMount = mountID }()
+	for _, name := range []string{"events.db", "events.db-journal", "lock", "timeline"} {
+		t.Run(name, func(t *testing.T) {
+			parent := privateDir(t)
+			dir, err := os.Open(parent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer dir.Close()
+			path := filepath.Join(parent, name)
+			check := PrivateFileAttached
+			if name == "timeline" {
+				err = os.Mkdir(path, 0700)
+				check = PrivateSubdirAttached
+			} else {
+				err = os.WriteFile(path, []byte("other state"), 0600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			file, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			lookupMount = mountID
+			if !check(dir, file) {
+				t.Fatal("ordinary child refused")
+			}
+			for _, tc := range []struct {
+				opened, named uint64
+			}{{2, 2}, {2, 1}, {1, 2}} {
+				lookupMount = func(fd int, entry string, _ uint64) (uint64, error) {
+					if fd == int(dir.Fd()) && entry == "" {
+						return 1, nil
+					}
+					if entry == name {
+						return tc.named, nil
+					}
+					return tc.opened, nil
+				}
+				if check(dir, file) {
+					t.Fatalf("accepted crossing: %+v", tc)
+				}
+				if name == "lock" {
+					if lock, err := LockAt(t.Context(), dir); err == nil {
+						lock.Release()
+						t.Fatal("locked through a bind mount")
+					}
+				}
+			}
+			lookupMount = func(int, string, uint64) (uint64, error) { return 0, os.ErrPermission }
+			if check(dir, file) {
+				t.Fatal("accepted missing mount identity")
+			}
+		})
 	}
 }

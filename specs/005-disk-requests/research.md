@@ -28,3 +28,18 @@ F uses the checked-in Bash helper with `SPECIFY_FEATURE_NO_PERSIST=1` and
 the full directory selector. This runs the prerequisite checks without
 writing the feature pointer. DR-028 explains why the walker rechecks file
 metadata on later passes. Directory timestamps miss in-place edits.
+
+## H
+
+G already provides a durable crossing ID. The E walker can expose device,
+inode and allocated blocks without another path inventory. F03's descriptor
+counts lack access mode. Darwin's proc_info exposes vnode metadata without
+requesting names. A descriptor establishes opportunity only.
+
+The macOS SQLite 3.51.0 shell returned zero for a 32 MiB hard limit
+and allowed a larger allocation. Its path-based open also loses the
+identity checked by Go. The cached Go driver accepts the limit but
+defaults to memory accounting off. Enabling SQLITE_CONFIG_MEMSTATUS
+before initialization made the oversized query fail with SQLITE_NOMEM.
+Use a read-only virtual filesystem for the validated bytes and serialize
+the next image in memory. See ADR 0003 for costs and interruption rules.

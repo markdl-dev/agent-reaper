@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // Error is a state-directory problem that makes plan/apply refuse.
@@ -164,11 +166,31 @@ func (d *Dir) Join(name string) (string, error) {
 // CheckPrivateDirPath validates an existing directory path (Lstat: a symlink
 // is refused). A missing path returns an error wrapping fs.ErrNotExist.
 func CheckPrivateDirPath(path string) error {
+	_, _, err := PrivateDirIdentity(path)
+	return err
+}
+
+// PrivateDirIdentity returns the device and inode from the same lookup
+// that verified the directory's type, owner and mode.
+func PrivateDirIdentity(path string) (device, inode uint64, err error) {
 	fi, err := os.Lstat(path)
+	if err != nil {
+		return 0, 0, err
+	}
+	if err := checkPrivate(fi, path, true); err != nil {
+		return 0, 0, err
+	}
+	st := fi.Sys().(*syscall.Stat_t)
+	return uint64(st.Dev), st.Ino, nil
+}
+
+// CheckPrivateOpenDir checks ownership and mode on the pinned directory.
+func CheckPrivateOpenDir(d *os.File) error {
+	fi, err := d.Stat()
 	if err != nil {
 		return err
 	}
-	return checkPrivate(fi, path, true)
+	return checkPrivate(fi, d.Name(), true)
 }
 
 // CheckPrivateOpen validates an already opened regular file through its
@@ -179,4 +201,51 @@ func CheckPrivateOpen(f *os.File) error {
 		return err
 	}
 	return checkPrivate(fi, f.Name(), false)
+}
+
+// PrivateSingleLink checks type, owner, mode and link count from one stat.
+func PrivateSingleLink(info os.FileInfo) bool {
+	return checkPrivate(info, info.Name(), false) == nil && info.Sys().(*syscall.Stat_t).Nlink == 1
+}
+
+// PrivateFileAttached checks the open file and its directory entry.
+// A bind mount can preserve device, inode and link count.
+func PrivateFileAttached(dir, f *os.File) bool {
+	info, err := f.Stat()
+	if err != nil || !PrivateSingleLink(info) {
+		return false
+	}
+	return attached(dir, f, info)
+}
+
+// PrivateSubdirAttached permits a separate filesystem for the timeline,
+// but rejects a same-device bind of another state's timeline directory.
+func PrivateSubdirAttached(dir, child *os.File) bool {
+	info, err := child.Stat()
+	return err == nil && checkPrivate(info, child.Name(), true) == nil && attached(dir, child, info)
+}
+
+var lookupMount = mountID
+
+func attached(dir, f *os.File, info os.FileInfo) bool {
+	st := info.Sys().(*syscall.Stat_t)
+	fd, name := int(dir.Fd()), filepath.Base(f.Name())
+	var entry, parent unix.Stat_t
+	if unix.Fstat(fd, &parent) != nil || unix.Fstatat(fd, name, &entry, unix.AT_SYMLINK_NOFOLLOW) != nil ||
+		entry.Dev != st.Dev || entry.Ino != st.Ino || !info.IsDir() && (parent.Dev != st.Dev || entry.Nlink != 1) {
+		return false
+	}
+	opened, err := lookupMount(int(f.Fd()), "", uint64(st.Dev))
+	if err != nil {
+		return false
+	}
+	named, err := lookupMount(fd, name, uint64(entry.Dev))
+	if err != nil || opened != named {
+		return false
+	}
+	if parent.Dev != st.Dev {
+		return true // Only a directory can be on a separate filesystem.
+	}
+	base, err := lookupMount(fd, "", uint64(parent.Dev))
+	return err == nil && opened == base
 }

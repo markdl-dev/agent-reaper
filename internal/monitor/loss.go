@@ -13,14 +13,30 @@ import (
 const lossWindow = 15 * time.Minute
 const lossLimit = 2 << 30
 
+// ExceedsLossLimit applies the same strict threshold to live and stored crossings.
+func ExceedsLossLimit(lost uint64) bool { return lost > lossLimit }
+
 // LossScope contains only a policy category, opaque root identity and a
 // complete allocation. A failed walk has neither a size nor an identity.
 type LossScope struct {
+	Root   string `json:"-"` // Physical root for timeline aliases only.
 	Kind   string `json:"kind"`
 	Stamp  string `json:"stamp,omitempty"`
 	Device uint64 `json:"device,omitempty"`
 	Bytes  *int64 `json:"bytes,omitempty"`
 	Gap    string `json:"gap,omitempty"`
+}
+
+// G reads only the original kinds. Include the policy kind in the
+// stamp so comparisons break on reclassification, even after rollback.
+func (x LossScope) forHistory() LossScope {
+	if x.Kind == "temp" || x.Kind == "worktree" {
+		if x.Bytes != nil && defRe.MatchString(x.Stamp) {
+			x.Stamp = GrowthDef(x.Stamp, x.Kind)
+		}
+		x.Kind = "directory"
+	}
+	return x
 }
 
 func validLoss(r Record) bool {
@@ -45,7 +61,7 @@ func validLoss(r Record) bool {
 		return false
 	}
 	for _, x := range r.LossScopes {
-		if !policy.ValidLossKind(x.Kind) {
+		if !policy.ValidHistoryLossKind(x.Kind) {
 			return false
 		}
 		if x.Bytes == nil {
@@ -218,7 +234,7 @@ func lossCrossings(s Sample, hist []Sample, p alert.Params) map[uint64]lossPeak 
 			if base <= end {
 				continue
 			}
-			if lost := base - end; lost > lossLimit && lost > peaks[dev].lost {
+			if lost := base - end; ExceedsLossLimit(lost) && lost > peaks[dev].lost {
 				peaks[dev] = lossPeak{i, lost}
 			}
 		}
@@ -310,6 +326,10 @@ func intermediateGaps(a, b Sample, middle []Sample) []string {
 	kindChanged := make(map[int]bool)
 	lastComplete := make(map[int]LossScope)
 	compare := func(i int, x LossScope, final bool) {
+		label := x.Kind
+		if final {
+			x = x.forHistory()
+		}
 		kind, complete := lastKind[i], lastComplete[i]
 		// Endpoint pairs alone are handled by explainLoss.
 		if !final && i < len(a.LossScopes) {
@@ -322,7 +342,7 @@ func intermediateGaps(a, b Sample, middle []Sample) []string {
 		}
 		if !kindChanged[i] && kind != "" && kind != x.Kind {
 			kindChanged[i] = true
-			gaps = append(gaps, fmt.Sprintf("scope %d intermediate kind changed from %s to %s", i+1, kind, x.Kind))
+			gaps = append(gaps, fmt.Sprintf("scope %d intermediate kind changed from %s to %s", i+1, kind, label))
 		}
 		lastKind[i] = x.Kind
 		if x.Bytes == nil {
@@ -404,15 +424,21 @@ func explainLoss(history []Sample, b Sample, dev, lost uint64) LossReport {
 			continue
 		}
 		y := a.LossScopes[i]
-		if x.Kind != y.Kind {
+		// Compare v1 stamps and keep the current policy label for output.
+		recorded := x.forHistory()
+		if recorded.Kind != y.Kind {
 			r.Gaps = append(r.Gaps, fmt.Sprintf("scope %d changed from %s to %s", i+1, y.Kind, x.Kind))
 			continue
 		}
 		if x.Bytes == nil || y.Bytes == nil {
 			continue
 		}
-		if x.Stamp != y.Stamp || x.Device != dev || y.Device != dev {
-			r.Gaps = append(r.Gaps, fmt.Sprintf("scope %d changed or on another device", i+1))
+		if recorded.Stamp != y.Stamp || x.Device != dev || y.Device != dev {
+			gap := fmt.Sprintf("scope %d changed or on another device", i+1)
+			if y.Kind != x.Kind {
+				gap += fmt.Sprintf(" (baseline %s, current %s)", y.Kind, x.Kind)
+			}
+			r.Gaps = append(r.Gaps, gap)
 			continue
 		}
 		delta := *x.Bytes - *y.Bytes
@@ -422,7 +448,7 @@ func explainLoss(history []Sample, b Sample, dev, lost uint64) LossReport {
 				return 0, false
 			}
 			z := s.LossScopes[i]
-			if z.Bytes == nil || z.Kind != x.Kind || z.Stamp != x.Stamp || z.Device != dev {
+			if z.Bytes == nil || z.Kind != recorded.Kind || z.Stamp != recorded.Stamp || z.Device != dev {
 				return 0, false
 			}
 			return *z.Bytes, true
@@ -475,4 +501,17 @@ func lossHarnesses(v *AgentView) map[AgentIdentity]string {
 		}
 	}
 	return seen
+}
+
+// LossReadings shares the rapid-loss comparator's identity and alias rules.
+func LossReadings(s Sample) []Filesystem {
+	byDevice := lossVolumes(s)
+	var out []Filesystem
+	for _, f := range s.Filesystems {
+		if v, ok := byDevice[f.Device]; ok {
+			out = append(out, v)
+			delete(byDevice, f.Device)
+		}
+	}
+	return out
 }

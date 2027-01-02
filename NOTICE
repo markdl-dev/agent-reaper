@@ -39,6 +39,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Go module dependencies (see go.mod) are fetched at build time and carry their
-own licenses: github.com/BurntSushi/toml (MIT) and golang.org/x/sys
-(BSD-3-Clause). Binary distributions must include those notices.
+Go module dependencies carry their own licenses. Binary distributions
+must include the notices for the versions pinned in go.mod and go.sum.
+These include github.com/BurntSushi/toml, golang.org/x/sys and the
+timeline dependencies modernc.org/sqlite, modernc.org/libc and their
+transitive modules. See docs/decisions/0003-local-timeline.md for the
+SQLite driver choice. SQLite itself is in the public domain.

@@ -39,24 +39,26 @@ type historyJSON struct {
 
 // StatusJSON is the status document (and the body of a watch record).
 type StatusJSON struct {
-	LossGaps    []string               `json:"rapid_loss_gaps,omitempty"`
-	LossAlerts  []monitor.LossReport   `json:"rapid_loss_alerts,omitempty"`
-	V           int                    `json:"v"`
-	Type        string                 `json:"type,omitempty"`
-	Time        time.Time              `json:"time"`
-	Platform    string                 `json:"platform"`
-	Boot        string                 `json:"boot"`
-	Overall     string                 `json:"overall"`
-	Recorded    bool                   `json:"recorded"`
-	Reason      string                 `json:"reason,omitempty"`
-	History     historyJSON            `json:"history"`
-	Sample      monitor.Sample         `json:"sample"`
-	Derived     monitor.Derived        `json:"derived"`
-	States      map[string]subjectJSON `json:"states"`
-	Transitions []alert.Event          `json:"transitions"`
-	Events      []alert.Event          `json:"events"`
-	CapUnmet    bool                   `json:"history_cap_unmet,omitempty"`
-	Settings    map[string][]string    `json:"settings"`
+	LossRecovered []int                   `json:"rapid_loss_recovered_scopes,omitempty"`
+	Timeline      *monitor.TimelineHealth `json:"timeline,omitempty"`
+	LossGaps      []string                `json:"rapid_loss_gaps,omitempty"`
+	LossAlerts    []monitor.LossReport    `json:"rapid_loss_alerts,omitempty"`
+	V             int                     `json:"v"`
+	Type          string                  `json:"type,omitempty"`
+	Time          time.Time               `json:"time"`
+	Platform      string                  `json:"platform"`
+	Boot          string                  `json:"boot"`
+	Overall       string                  `json:"overall"`
+	Recorded      bool                    `json:"recorded"`
+	Reason        string                  `json:"reason,omitempty"`
+	History       historyJSON             `json:"history"`
+	Sample        monitor.Sample          `json:"sample"`
+	Derived       monitor.Derived         `json:"derived"`
+	States        map[string]subjectJSON  `json:"states"`
+	Transitions   []alert.Event           `json:"transitions"`
+	Events        []alert.Event           `json:"events"`
+	CapUnmet      bool                    `json:"history_cap_unmet,omitempty"`
+	Settings      map[string][]string     `json:"settings"`
 	// Growth is each configured growth target, from recorded history
 	// (increment C). Labels and subdirectory names are already redacted.
 	Growth []monitor.GrowthTargetView `json:"growth,omitempty"`
@@ -157,7 +159,7 @@ func Status(v monitor.View, home string, docType string) StatusJSON {
 	if tr == nil {
 		tr = []alert.Event{}
 	}
-	return StatusJSON{LossGaps: v.LossGaps, LossAlerts: v.LossAlerts, V: MonitorSchemaVersion, Type: docType, Time: s.Time, Platform: s.Platform, Boot: s.Boot,
+	return StatusJSON{LossRecovered: v.LossRecovered, Timeline: v.Timeline, LossGaps: v.LossGaps, LossAlerts: v.LossAlerts, V: MonitorSchemaVersion, Type: docType, Time: s.Time, Platform: s.Platform, Boot: s.Boot,
 		Overall: v.Overall, Recorded: v.Recorded, Reason: r.String(v.RecordReason), History: hj, Sample: s, Derived: v.Derived,
 		States: states, Transitions: redactEvents(r, tr), Events: redactEvents(r, recentWithCurrent(v, 20)),
 		CapUnmet: v.CapUnmet, Settings: map[string][]string{"non_default": nd}, Growth: v.Growth}
@@ -494,13 +496,19 @@ func WriteWatchLine(w io.Writer, v monitor.View, home string) error {
 	if s.Overrun {
 		parts = append(parts, "[overrun: "+r.String(strings.Join(s.BudgetReasons, ","))+"]")
 	}
+	if len(v.LossRecovered) > 0 {
+		parts = append(parts, fmt.Sprintf("[rapid loss scopes recovered %v]", v.LossRecovered))
+	}
+	if h := v.Timeline; h != nil {
+		parts = append(parts, fmt.Sprintf("[timeline %s changes=%d gaps=%v recovered=%v]", h.Status, h.Changes, h.Gaps, h.Recovered))
+	}
 	if len(v.LossGaps) > 0 {
 		parts = append(parts, "[rapid loss: "+r.String(strings.Join(v.LossGaps, ", "))+"]")
 	}
 	var b strings.Builder
 	b.WriteString(strings.Join(parts, "  ") + "\n")
 	for _, a := range v.LossAlerts {
-		fmt.Fprintf(&b, "    RAPID LOSS device %d %s to %s lost %d bytes, %d unattributed\n", a.Device, a.Start.Format(time.RFC3339Nano), a.End.Format(time.RFC3339Nano), a.Lost, a.Unattributed)
+		fmt.Fprintf(&b, "    RAPID LOSS device %d %s to %s lost %d bytes, %d unattributed  alert_id=%s\n", a.Device, a.Start.Format(time.RFC3339Nano), a.End.Format(time.RFC3339Nano), a.Lost, a.Unattributed, a.ID)
 		if a.SwapDelta != nil {
 			fmt.Fprintf(&b, "    Host swap used %+d bytes\n", *a.SwapDelta)
 		}
