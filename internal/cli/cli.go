@@ -80,6 +80,7 @@ Usage:
   agent-reaper explain <pid> [--sample <dur>] [--json]
   agent-reaper doctor [--json]
   agent-reaper status [--json]
+  agent-reaper capacity-sim < scenario.txt (report only)
   agent-reaper disk-preview [--json]
   agent-reaper ` + sweepUsage + `
   agent-reaper watch [--interval <dur>] [--count <n>] [--json]
@@ -153,6 +154,7 @@ var commandFlags = map[string]map[string]bool{
 	"plan":         {"policy": true, "json": true, "no-color": true, "only": true, "runaway": true, "state-dir": true, "escalate": true},
 	"audit":        {"json": true, "no-color": true, "plan": true, "since": true, "until": true, "outcome": true, "state-dir": true},
 	"apply":        {"policy": true, "json": true, "no-color": true, "digest": true, "state-dir": true},
+	"capacity-sim": {"no-color": true},
 	"disk-preview": {"policy": true, "json": true, "no-color": true, "state-dir": true},
 	"status":       {"policy": true, "json": true, "no-color": true, "state-dir": true},
 	"watch":        {"policy": true, "json": true, "no-color": true, "state-dir": true, "interval": true, "count": true},
@@ -350,7 +352,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	// when the default policy path cannot be resolved.
 	pid := 0
 	switch o.cmd {
-	case "scan", "doctor", "status", "disk-preview", "watch", "serve":
+	case "scan", "doctor", "status", "capacity-sim", "disk-preview", "watch", "serve":
 		if len(o.positional) > 0 {
 			return syntaxError(o.cmd + " takes no arguments")
 		}
@@ -394,6 +396,9 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		pid = n
 	default:
 		return syntaxError("unknown command " + strconv.Quote(o.cmd))
+	}
+	if o.cmd == "capacity-sim" {
+		return runCapacity(os.Stdin, stdout, stderr)
 	}
 	needsPolicy := o.cmd != "audit" && !(o.cmd == "plan" && len(o.positional) > 0)
 	if !o.policySet && needsPolicy {

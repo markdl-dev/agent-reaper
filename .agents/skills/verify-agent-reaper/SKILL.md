@@ -1,6 +1,6 @@
 ---
 name: verify-agent-reaper
-description: Verify Agent Reaper (the agent-reaper Go CLI) by building it from a chosen checkout and driving its real commands (scan, explain, doctor, status, disk-preview, watch, plan, apply, audit, and the serve dashboard) against disposable, run-owned fixture processes with an isolated HOME, policy and state directory. Use it to prove a CLI behavior end to end, collect evidence for a PR or acceptance check, or confirm which checkout and head a result came from.
+description: Verify Agent Reaper (the agent-reaper Go CLI) by building it from a chosen checkout and driving its real commands (scan, explain, doctor, status, capacity-sim, disk-preview, watch, plan, apply, audit, and the serve dashboard) against disposable, run-owned fixture processes with an isolated HOME, policy and state directory. Use it to prove a CLI behavior end to end, collect evidence for a PR or acceptance check, or confirm which checkout and head a result came from.
 ---
 
 # Verify Agent Reaper

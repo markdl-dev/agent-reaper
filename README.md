@@ -11,7 +11,7 @@
 >
 > The software is provided "AS IS" under Apache-2.0, without warranty.
 
-Source version [0.1.0-alpha.7](VERSION) · [Changelog](CHANGELOG.md).
+Source version [0.1.0-alpha.8](VERSION) · [Changelog](CHANGELOG.md).
 This version identifies the development source. No binary release has been tagged.
 
 Agent Reaper helps you inspect and clean up processes on hosts that run AI
@@ -89,6 +89,28 @@ are refused at start (exit 5). Every request passes a Host check, every form an 
 CSRF check, and every response carries a restrictive content security policy. A busy state
 lock at start (for example during `apply`) exits 6 without writing a token. Remote use through
 `tailscale serve`, refused exposures and the full rules: [docs/dashboard.md](docs/dashboard.md).
+
+## Simulate competing builds
+
+`capacity-sim` reads a scenario from standard input. It doesn't inspect the
+host, reserve real space, start or stop jobs, or authorize cleanup. Put all
+sessions in one scenario. Separate runs share nothing.
+
+```sh
+agent-reaper capacity-sim <<'END'
+12288 4096 0 normal 0 35 healthy
+0 request 1 5120 60 10
+0 request 2 5120 60 10
+10 tick
+END
+```
+
+With 12 GiB free and a 4 GiB floor, only the first 5 GiB build fits.
+The second waits until the first lease expires at 10 seconds. The simulator
+also accounts for projected disk loss, memory pressure, swap growth, CPU
+load and protected service health. Use `?` for unknown readings to see why
+a request would wait. See the [scenario format](specs/006-capacity-reservations/contracts/cli.md)
+for cancellations and handoff to a simulated process.
 
 ## Disk pressure preview
 

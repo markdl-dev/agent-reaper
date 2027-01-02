@@ -892,3 +892,14 @@ window per recognized process and resets on restart. Use the largest demand sign
 instead of adding overlapping measurements. Reserve one CPU for other work.
 The estimate cannot authorize actions. Revisit the reserve if workload measurements
 show systematic overestimates. See the F03 quickstart for regression tests.
+
+## DR-030. Simulate contention without shared files
+
+Delegated project choice, proposed for #48. Replay one ordered stream of
+session events instead of writing cross-process leases. This keeps the
+report read-only and makes ties reproducible. The fixed snapshot projects
+one minute of disk loss and defers at 90% CPU, on pressure or on missing
+evidence. These are simulation assumptions, not host policy. See the
+[example](../../specs/006-capacity-reservations/quickstart.md) and
+`internal/capacity` tests. Live coordination would need separate approval
+and a review of storage, identity, recovery and unknown capacity.

@@ -3,6 +3,11 @@
 [VERSION](VERSION) tracks the development source. The default Makefile build
 uses Git metadata for its version. The alpha entry covers source only.
 
+## 0.1.0-alpha.8 - 2027-01-02
+
+- `capacity-sim` shows which builds would fit, wait or time out in a
+  shared queue. It reads a scenario and makes no reservations on the host.
+
 ## 0.1.0-alpha.7 - 2027-01-02
 
 - `status` and `watch` show CPU and memory changes during awake time and
