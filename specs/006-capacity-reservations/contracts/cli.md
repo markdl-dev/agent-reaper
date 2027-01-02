@@ -5,7 +5,7 @@ unsigned decimal integers up to 1,000,000,000. First line:
 
     free_MiB floor_MiB loss_MiB_per_min memory swap_growth_MiB_per_min cpu_percent protected_services
 
-Memory is normal or high. Services are healthy or unhealthy. Any field
+CPU ranges from 0 to 100. Memory is normal or high. Services are healthy or unhealthy. Any field
 may be ? (unknown). Unknowns, high memory pressure, positive swap growth,
 CPU at least 90% or unhealthy services defer all requests. Otherwise the
 budget is free minus floor minus one minute of loss, at least zero.
